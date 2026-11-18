@@ -37,7 +37,7 @@ app identity across rebuilds. macOS may ask for Documents-folder access at first
 `python3 scripts/release.py` builds a self-contained `build/dist/JimCoil.app`
 and `build/dist/JimCoil-<commit>-macos-arm64.zip` from a clean tree. It runs
 on an Apple silicon Mac without this checkout, Coil, or LLVM: Jim is built with
-`jit = "tpde"` (`Coil.toml`), so its widget JIT links no LLVM, and nothing it
+`jit = "native"` (`Coil.toml`), so its widget JIT links no LLVM, and nothing it
 does at run time needs a compiler.
 
 - `Contents/Resources/coil` holds the standard library of the `coil` that built
@@ -269,7 +269,7 @@ Widgets never block Jim's main thread for long work:
   version keeps running and responding. When it is ready, the main thread saves
   the running widget's state, boots the new version from it and switches over;
   that swap costs one render. Each save compiles once, with Coil's native JIT
-  backend (tpde), live in 0.15–0.3 s. A save made during a compile is compiled
+  backend, live in 0.15–0.3 s. A save made during a compile is compiled
   after it. The old generation retires once any background
   tasks it started have finished, then its session is reset, which unmaps its
   code. A compile error or API misuse leaves the previous version running and

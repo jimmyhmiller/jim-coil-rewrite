@@ -4,10 +4,11 @@ entry = "src/main.coil"
 source-roots = ["src", "tests"]
 exclude = ["src/session/server.coil", "src/jimc/main.coil"]
 
-# Widgets compile through tpde alone, so Jim links no LLVM. Jim itself is still
-# compiled with LLVM.
+# Widgets compile through the native backend alone, so Jim links no LLVM. Jim
+# itself is compiled by the native backend too (`coil build`), or by LLVM with
+# `--release`.
 [build]
-jit = "tpde"
+jit = "native"
 
 [link]
 frameworks = ["AppKit", "QuartzCore", "CoreGraphics", "CoreFoundation", "Metal", "CoreText", "Carbon", "IOKit", "AudioToolbox", "AVFoundation", "IOSurface", "Security", "UniformTypeIdentifiers", "CoreServices", "Quartz"]

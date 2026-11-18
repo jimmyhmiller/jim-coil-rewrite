@@ -26,8 +26,8 @@
 ;;; A crash that isn't recovered writes the widget's name to the marker file before
 ;;; the process ends, so the next launch doesn't start that widget by itself.
 ;;;
-;;; Coil can't mark a function as returning twice, so `enter` makes the sigsetjmp
-;;; call in LLVM IR, whose `returns_twice` tells the optimizer.
+;;; Coil knows sigsetjmp returns twice, so `enter`, which calls it, keeps its frame
+;;; until it returns: none of its calls is a tail call, and it is not inlined.
 
 ;;; ---- Darwin ABI, read with clang's sizeof/offsetof ------------------------------
 (const SIGACTION-SIZE 16)
@@ -490,17 +490,14 @@
              (arg (ptr i8))
              (g (ptr Guard))
              (cell (ptr (ptr Guard)))] (-> i32)
-  (p/llvm-ir i32
-             [env f arg (p/cast (ptr i8) (fnptr-of sigsetjmp)) g cell]
-             "%r = call i32 $3(ptr $0, i32 1) returns_twice
-%again = icmp ne i32 %r, 0
-br i1 %again, label %jumped, label %first
-first:
-store volatile ptr $4, ptr $5
-call void $1(ptr $2)
-ret i32 0
-jumped:
-ret i32 %r"))
+  (let [r (sigsetjmp env 1)]
+    (if (!= r 0)
+        r
+        (do
+          ; the signal handler reads CELL: G is current only once ENV holds the jump
+          (p/volatile-store! cell g)
+          (call-ptr (p/cast (fnptr (cc/C) [(ptr i8)] void) f) arg)
+          0))))
 
 ;;; Run F, a C function taking one pointer, with ARG, on behalf of the widget NAME.
 ;;; 0 when F returned; otherwise the signal that stopped it, and F's work is

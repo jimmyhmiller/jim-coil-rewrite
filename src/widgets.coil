@@ -327,8 +327,8 @@
       0)
     (p/make-dyn alloc/Allocator z)))
 
-;;; A new session, publishing through the native backend (tpde): Jim is built
-;;; with `jit = "tpde"`, so its JIT links no LLVM. A save shows in about half a
+;;; A new session, publishing through the native backend: Jim is built with
+;;; `jit = "native"`, so its JIT links no LLVM. A save shows in about half a
 ;;; second.
 ;;; A new session reads Jim's Coil.toml (from the working directory, the project
 ;;; root) so widget imports such as jim.widget-api resolve from its source roots.

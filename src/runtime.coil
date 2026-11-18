@@ -42,7 +42,7 @@
 ;;; The toolchain a release's widget sessions name, as a C string that lives as
 ;;; long as Jim, or null in a development build. coil.jit finds the standard
 ;;; library from a compiler's path, <prefix>/bin/coil beside <prefix>/lib/coil. A
-;;; tpde session only reads that library and never runs the compiler, so the
+;;; native-backend session only reads that library and never runs the compiler, so the
 ;;; release ships the library alone (scripts/release.py).
 (defn toolchain [] (-> (ptr i8))
   (let [cell (p/alloc-static (ptr i8))

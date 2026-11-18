@@ -5,7 +5,7 @@ A development build runs inside this checkout and uses the `coil` on PATH. The
 release carries everything Jim reads at run time instead, so it runs on a Mac
 with neither (see src/runtime.coil):
 
-  Contents/MacOS/jim-coil      the app; built with `jit = "tpde"`, so its widget
+  Contents/MacOS/jim-coil      the app; built with `jit = "native"`, so its widget
                                JIT links no LLVM
   Contents/Frameworks/         any libraries the app links that macOS lacks
                                (none today, so it is left out)
@@ -43,7 +43,7 @@ exclude = ["src/session/server.coil", "src/jimc/main.coil"]
 '''
 
 # The parts of an installed toolchain a running Jim uses. Widgets import only
-# the standard library, and their sessions publish through tpde, which reads it
+# the standard library, and their sessions publish through the native backend, which reads it
 # and never runs a compiler, so bin/ is left out with the rest:
 #   compiler/       the compiler's sources, read only by programs that import
 #                   coil.jit, which no widget does
