@@ -5,13 +5,18 @@ Each widgets/NAME.coil, followed by src/widget_shim.txt, is compiled with
 coil.safety into build/widget-cache/NAME.dylib. Beside it NAME.key hashes the
 inputs, and Jim loads the library only while the sources on disk still hash to it
 (see "widgets built ahead of time" in src/widgets.coil, which computes the same
-key). A widget whose key already matches is left alone.
+key). NAME.compiler names the coil that built it: a library is compiled for the
+compiler that compiles Jim, whose generic instances and static cells it shares
+by name, so a new toolchain builds every widget again. A widget whose key and
+compiler both match is left alone.
 
 Usage: widget_cache.py [--sign IDENTITY]
 """
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import hashlib
 import os
+import shutil
 import subprocess
 import sys
 
@@ -47,13 +52,31 @@ def key(source):
     return '%016x' % h
 
 
-def build(widget, sign):
+def compiler_identity():
+    """The coil on PATH: its version line and a digest of the binary, so a
+    reinstall at the same commit still counts as a different compiler."""
+    found = shutil.which('coil')
+    if found is None:
+        raise SystemExit('widget_cache.py: no coil on PATH')
+    binary = Path(found).resolve()
+    version = subprocess.run(['coil', '--version'], capture_output=True, text=True,
+                             check=True).stdout.strip()
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    return version + '\n' + digest
+
+
+def current(path, wanted):
+    return path.exists() and path.read_text().strip() == wanted
+
+
+def build(widget, sign, compiler):
     name = widget.stem
     source = widget.read_bytes()
     wanted = key(source)
     key_file = CACHE / (name + '.key')
+    compiler_file = CACHE / (name + '.compiler')
     library = CACHE / (name + '.dylib')
-    if library.exists() and key_file.exists() and key_file.read_text().strip() == wanted:
+    if library.exists() and current(key_file, wanted) and current(compiler_file, compiler):
         return name, 'current'
     entry = CACHE / 'src' / (name + '.coil')
     entry.write_bytes(source + b'\n' + (ROOT / 'src/widget_shim.txt').read_bytes())
@@ -70,7 +93,9 @@ def build(widget, sign):
         subprocess.run(['codesign', '--force', '--sign', sign, '--timestamp=none', str(staged)], check=True)
     # A stale key never names a new library: drop it first, write it last.
     key_file.unlink(missing_ok=True)
+    compiler_file.unlink(missing_ok=True)
     staged.replace(library)
+    compiler_file.write_text(compiler + '\n')
     key_file.write_text(wanted + '\n')
     return name, 'built'
 
@@ -88,8 +113,9 @@ def main():
     for stale in CACHE.iterdir():
         if stale.is_file() and stale.name.split('.')[0] not in names:
             stale.unlink()
+    compiler = compiler_identity()
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        for name, what in pool.map(lambda w: build(w, sign), widgets):
+        for name, what in pool.map(lambda w: build(w, sign, compiler), widgets):
             if what == 'built':
                 print('[widget-cache] built ' + name)
 
