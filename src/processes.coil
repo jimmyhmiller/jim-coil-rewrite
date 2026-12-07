@@ -287,7 +287,7 @@
           program
             (if (> (len (.argv proc)) 0)
                 (let [b (get (.argv proc) 0)]
-                  (String::sub (cast String (slice b)) 0 (- (len b) 1)))
+                  (cast String (subslice (slice b) 0 (- (len b) 1))))
                 "")]
       (extend! (mut out) (data message) (len message))
       (extend! (mut out) (data program) (len program))

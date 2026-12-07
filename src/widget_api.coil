@@ -190,7 +190,7 @@
   (elem (field ui nodes) index))
 
 (defn bytes-at [(ui (ptr Ui)) (at i64) (n i64)] (-> String)
-  (String::sub (cast String (slice (.bytes ui))) at (+ at n)))
+  (cast String (subslice (slice (.bytes ui)) at (+ at n))))
 
 (defn node-text [(ui (ptr Ui)) (n (ptr Node))] (-> String)
   (bytes-at ui (.text-at n) (.text-len n)))
@@ -681,12 +681,12 @@
   (do))
 
 (defn request-text [(r (ptr Requests)) (item Request)] (-> String)
-  (String::sub (cast String (slice (.bytes r))) (.at item) (+ (.at item) (.len item))))
+  (cast String
+        (subslice (slice (.bytes r)) (.at item) (+ (.at item) (.len item)))))
 
 (defn request-text2 [(r (ptr Requests)) (item Request)] (-> String)
-  (String::sub (cast String (slice (.bytes r)))
-               (.at2 item)
-               (+ (.at2 item) (.len2 item))))
+  (cast String
+        (subslice (slice (.bytes r)) (.at2 item) (+ (.at2 item) (.len2 item)))))
 
 (defn push-request! [(r (ptr Requests))
                      (kind i64)
@@ -947,7 +947,7 @@
     at))
 
 (defn snapshot-slice [(s (ptr Snapshot)) (at i64) (n i64)] (-> String)
-  (String::sub (cast String (slice (.bytes s))) at (+ at n)))
+  (cast String (subslice (slice (.bytes s)) at (+ at n))))
 
 (defn put-entry! [(s (ptr Snapshot))
                   (key String)
