@@ -85,7 +85,7 @@
     at))
 
 (defn text-at [(m (ptr Model)) (at i64) (n i64)] (-> String)
-  (cast String (subslice (slice (.text m)) at (+ at n))))
+  (String::sub (cast String (slice (.text m))) at (+ at n)))
 
 (defn file-count [(m (ptr Model))] (-> i64)
   (len (.files m)))
