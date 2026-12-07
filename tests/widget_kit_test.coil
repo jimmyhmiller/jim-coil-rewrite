@@ -8,7 +8,7 @@
 (import "jim.widget-kit.highlight" :as hl)
 (import "jim.widget-kit.wall" :as wall)
 
-(defn sample [] (-> (slice u8))
+(defn sample [] (-> String)
   "diff --git a/src/a.rs b/src/a.rs
 index 1..2 100644
 --- a/src/a.rs
@@ -87,7 +87,7 @@ Binary files a/img.png and b/img.png differ
         (mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (assert (json/ok? (mut r)))
     (json/field-into! (mut r) (json/root (mut r)) "s" (mut out) "")
-    (assert (= (slice out) "a\tb \"q\" é 😀"))
+    (assert (= (text/str out) "a\tb \"q\" é 😀"))
     (assert (= (json/field-i64 (mut r) (json/root (mut r)) "n" 0) 42))
     (assert (= (json/count (mut r)
                            (json/get (mut r) (json/root (mut r)) "xs"))
@@ -101,7 +101,7 @@ Binary files a/img.png and b/img.png differ
         (mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (assert (not (json/ok? (mut r))))
     (json/error-into! (mut r) (mut out))
-    (assert (= (slice out) "stale"))
+    (assert (= (text/str out) "stale"))
     (free! (mut out))
     (json/free! (mut r))))
 
@@ -110,13 +110,13 @@ Binary files a/img.png and b/img.png differ
     (assert (= (text/basename "a/b/c.rs") "c.rs"))
     (assert (= (text/dirname "a/b/c.rs") "a/b"))
     (text/push-padded! (mut out) 42 5)
-    (assert (= (slice out) "   42"))
+    (assert (= (text/str out) "   42"))
     (clear! (mut out))
     (text/push-ago! (mut out) 1000 3601000)
-    (assert (= (slice out) "1h ago"))
+    (assert (= (text/str out) "1h ago"))
     (clear! (mut out))
     (text/push-truncated! (mut out) "héllo world" 2)
-    (assert (= (slice out) "h…"))
+    (assert (= (text/str out) "h…"))
     (free! (mut out))))
 
 (deftest runs-never-span-lines
@@ -135,7 +135,7 @@ Binary files a/img.png and b/img.png differ
 
 ;;; ---- the diff wall ------------------------------------------------------------
 
-(defn wall-sample [] (-> (slice u8))
+(defn wall-sample [] (-> String)
   "diff --git a/src/a.rs b/src/a.rs
 index 1..2 100644
 --- a/src/a.rs
@@ -166,7 +166,7 @@ old mode 100644
 new mode 100755
 ")
 
-(defn tiles-of [(text (slice u8)) (spec (ptr wall/Spec))]
+(defn tiles-of [(text String) (spec (ptr wall/Spec))]
   (-> (ArrayList wall/Tile))
   (let [(mut out) (ArrayList::new [wall/Tile] (alloc/malloc-allocator))
         (mut filtered) 0]
@@ -179,23 +179,23 @@ new mode 100755
     ; The bare mode change says nothing a reviewer reads, so it has no tile.
     (assert (= (len tiles) 4))
     (let [a (elem (mut tiles) 0)]
-      (assert (= (slice (.key a)) "src/a.rs"))
+      (assert (= (text/str (.key a)) "src/a.rs"))
       (assert (= (.adds a) 2))
       (assert (= (.dels a) 1))
       ; Two hunk headers and seven lines.
       (assert (= (.rows a) 9))
-      (assert (text/starts-with? (slice (.patch a)) "diff --git a/src/a.rs"))
-      (assert (text/ends-with? (slice (.patch a)) "+    let y = 3;\n }\n"))
+      (assert (text/starts-with? (text/str (.patch a)) "diff --git a/src/a.rs"))
+      (assert (text/ends-with? (text/str (.patch a)) "+    let y = 3;\n }\n"))
       ; Its own patch parses back to the same file.
       (let [(mut m) (d/model-new)]
-        (d/parse-unified! (mut m) (slice (.patch a)))
+        (d/parse-unified! (mut m) (text/str (.patch a)))
         (assert (= (d/file-count (mut m)) 1))
         (assert (= (.adds (d/file (mut m) 0)) 2))
         (d/free! (mut m))))
-    (assert (= (slice (.key (elem (mut tiles) 1))) "img.png"))
-    (assert (= (slice (.key (elem (mut tiles) 2))) "gone.txt"))
+    (assert (= (text/str (.key (elem (mut tiles) 1))) "img.png"))
+    (assert (= (text/str (.key (elem (mut tiles) 2))) "gone.txt"))
     (assert (= (.dels (elem (mut tiles) 2)) 1))
-    (assert (= (slice (.key (elem (mut tiles) 3))) "moved.txt"))
+    (assert (= (text/str (.key (elem (mut tiles) 3))) "moved.txt"))
     (wall/tiles-clear! (mut tiles))
     (wall/spec-free! (mut spec))))
 
@@ -205,14 +205,14 @@ new mode 100755
     (assert (= (len tiles) 2))
     (let [one (elem (mut tiles) 0)
           two (elem (mut tiles) 1)]
-      (assert (= (slice (.key one)) "src/a.rs#0"))
+      (assert (= (text/str (.key one)) "src/a.rs#0"))
       ; Titled by the first change in the hunk, not where its context starts.
-      (assert (= (slice (.title one)) "src/a.rs:2"))
-      (assert (= (slice (.key two)) "src/a.rs#1"))
-      (assert (= (slice (.title two)) "src/a.rs:21"))
-      (assert (text/starts-with? (slice (.patch two)) "diff --git"))
+      (assert (= (text/str (.title one)) "src/a.rs:2"))
+      (assert (= (text/str (.key two)) "src/a.rs#1"))
+      (assert (= (text/str (.title two)) "src/a.rs:21"))
+      (assert (text/starts-with? (text/str (.patch two)) "diff --git"))
       (let [(mut m) (d/model-new)]
-        (d/parse-unified! (mut m) (slice (.patch two)))
+        (d/parse-unified! (mut m) (text/str (.patch two)))
         (assert (= (d/path (mut m) (d/file (mut m) 0)) "src/a.rs"))
         (assert (= (.hunks-len (d/file (mut m) 0)) 1))
         (assert (= (.new (d/line (mut m) 2)) 21))
@@ -220,7 +220,7 @@ new mode 100755
     (wall/tiles-clear! (mut tiles))
     (wall/spec-free! (mut spec))))
 
-(defn keeps? [(spec-text (slice u8)) (path (slice u8))] (-> bool)
+(defn keeps? [(spec-text String) (path String)] (-> bool)
   (let [(mut spec) (wall/parse-spec spec-text)]
     (assert (= (len (.problem spec)) 0))
     (let [kept (wall/selected? (mut spec) path)]
@@ -253,7 +253,7 @@ new mode 100755
   (assert (not (wall/glob-match? "[!a-c]?.rs" "bz.rs")))
   (assert (not (wall/glob-match? "a?b" "a/b"))))
 
-(defn problem-of [(input (slice u8))] (-> bool)
+(defn problem-of [(input String)] (-> bool)
   (let [(mut spec) (wall/parse-spec input)
         bad (> (len (.problem spec)) 0)]
     (wall/spec-free! (mut spec))
@@ -275,20 +275,20 @@ new mode 100755
         (mut p) (wall/parse-spec "pr 42 per=hunk")
         (mut d) (wall/parse-spec "range main path=b")
         (mut name) (ArrayList::new [u8] (alloc/malloc-allocator))]
-    (assert (= (slice (.repo r)) "/x"))
+    (assert (= (text/str (.repo r)) "/x"))
     (assert (= (.source r) wall/RANGE))
-    (assert (= (slice (.base r)) "main"))
-    (assert (= (slice (.head r)) "dev"))
+    (assert (= (text/str (.base r)) "main"))
+    (assert (= (text/str (.head r)) "dev"))
     (assert (= (.source p) wall/PR))
     (assert (.per-hunk p))
     ; A word with = is never taken for the head.
-    (assert (= (slice (.head d)) "HEAD"))
+    (assert (= (text/str (.head d)) "HEAD"))
     (assert (= (len (.include d)) 1))
     (wall/push-name! (mut r) "/x" (mut name))
-    (assert (= (slice name) "diff main..dev"))
+    (assert (= (text/str name) "diff main..dev"))
     (clear! (mut name))
     (wall/push-name! (mut p) "/repo/jim" (mut name))
-    (assert (= (slice name) "diff jim PR 42"))
+    (assert (= (text/str name) "diff jim PR 42"))
     (free! (mut name))
     (wall/spec-free! (mut r))
     (wall/spec-free! (mut p))
@@ -300,14 +300,14 @@ new mode 100755
     (wall/push-new-file! (mut out) "a b.txt" "one\ntwo")
     (wall/push-new-file! (mut out) "empty.txt" "")
     (wall/push-new-file! (mut out) "x.bin" "a\x00;b\n")
-    (let [(mut tiles) (tiles-of (slice out) (mut spec))]
+    (let [(mut tiles) (tiles-of (text/str out) (mut spec))]
       (assert (= (len tiles) 3))
-      (assert (= (slice (.key (elem (mut tiles) 0))) "a b.txt"))
+      (assert (= (text/str (.key (elem (mut tiles) 0))) "a b.txt"))
       (assert (= (.adds (elem (mut tiles) 0)) 2))
-      (assert (text/contains? (slice (.patch (elem (mut tiles) 0)))
+      (assert (text/contains? (text/str (.patch (elem (mut tiles) 0)))
                               "@@ -0,0 +1,2 @@"))
-      (assert (= (slice (.key (elem (mut tiles) 1))) "empty.txt"))
-      (assert (text/contains? (slice (.patch (elem (mut tiles) 2)))
+      (assert (= (text/str (.key (elem (mut tiles) 1))) "empty.txt"))
+      (assert (text/contains? (text/str (.patch (elem (mut tiles) 2)))
                               "Binary files"))
       (wall/tiles-clear! (mut tiles)))
     (free! (mut out))
@@ -364,7 +364,7 @@ new mode 100755
         (mut count) 0]
     (wall/push-comments! reply "/repo" (mut out) (mut count))
     (assert (= (load count) 2))
-    (assert (= (slice out)
+    (assert (= (text/str out)
                "Review comments for /repo:\n\na.rs:9 (thread #4)\nCode: let x = 1;\nuser: why?\nagent:c: fixed\n\nc.rs:2 (thread #6)\nuser: no context"))
     (clear! (mut out))
     (wall/push-comments! "{\"ok\":true,\"threads\":[]}"

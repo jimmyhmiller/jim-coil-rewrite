@@ -80,7 +80,7 @@
   (bounded? x 0.0 1.0))
 
 ;;; The name of the first value of T outside its range, or "" when there is none.
-(defn out-of-range [(t Theme)] (-> (slice u8))
+(defn out-of-range [(t Theme)] (-> String)
   (cond (not (bounded? (.duration t) 0.05 2.0)) "duration"
         (not (unit? (.accent-r t))) "accent-r"
         (not (unit? (.accent-g t))) "accent-g"
@@ -111,7 +111,7 @@
 (defn valid? [(t Theme)] (-> bool)
   (= (len (out-of-range t)) 0))
 
-(defn push-str! [(l (ptr (ArrayList u8))) (s (slice u8))] (-> void)
+(defn push-str! [(l (ptr (ArrayList u8))) (s String)] (-> void)
   (extend! (mut l) (data s) (len s))
   (do))
 
@@ -121,7 +121,7 @@
   (do))
 
 ;;; The line of TEXT that byte OFFSET is on, counting from 1.
-(defn line-of [(text (slice u8)) (offset i64)] (-> i64)
+(defn line-of [(text String) (offset i64)] (-> i64)
   (let [(mut line) 1]
     (for [i 0 (if (< offset (len text)) offset (len text))]
       (when (= (get text i) (: 10 u8)) (set! line (+ (load line) 1)) 0))
@@ -129,7 +129,7 @@
 
 ;;; Read TEXT, a theme, into OUT. False, with why appended to PROBLEM, when it
 ;;; is not one or a value is out of range; OUT is then unchanged.
-(defn parse! [(text (slice u8))
+(defn parse! [(text String)
               (out (ptr Theme))
               (problem (ptr (ArrayList u8)))] (-> bool)
   (match (sexp/from-sexp [Theme] (alloc/malloc-allocator) text)
@@ -161,12 +161,12 @@
                 false))))))
 
 ;;; Read the theme file at PATH into OUT, as parse! does.
-(defn load! [(path (slice u8))
+(defn load! [(path String)
              (out (ptr Theme))
              (problem (ptr (ArrayList u8)))] (-> bool)
   (match (fs/read-file (alloc/malloc-allocator) path)
     (Err [_] (push-str! problem "cannot read it") false)
     (Ok [text]
-        (let [ok (parse! text out problem)]
+        (let [ok (parse! (cast String text) out problem)]
           (alloc/free [u8] (alloc/malloc-allocator) text)
           ok))))

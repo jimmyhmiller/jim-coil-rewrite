@@ -67,11 +67,11 @@
   (run [(self (ptr Parse))]
     (-> void)
     (set! (.unstaged-ok self)
-          (read-diff! (slice (.unstaged-raw self))
+          (read-diff! (text/str (.unstaged-raw self))
                       (field self unstaged)
                       (field self error)))
     (set! (.staged-ok self)
-          (read-diff! (slice (.staged-raw self))
+          (read-diff! (text/str (.staged-raw self))
                       (field self staged)
                       (field self error)))
     (do)))
@@ -85,11 +85,11 @@
   (alloc/destroy [Parse] (alloc/malloc-allocator) t)
   (do))
 
-(defn say! [(s (ptr Stage)) (message (slice u8))] (-> void)
+(defn say! [(s (ptr Stage)) (message String)] (-> void)
   (text/set-str! (field s status) message))
 
-(defn repo [(s (ptr Stage))] (-> (slice u8))
-  (slice (.repo s)))
+(defn repo [(s (ptr Stage))] (-> String)
+  (text/str (.repo s)))
 
 (defn refresh! [(s (ptr Stage))] (-> void)
   (live/started! (field s outside))
@@ -110,7 +110,7 @@
 
 ;;; jimctl's structured diff (files → hunks → lines) into model M, or the
 ;;; reason it could not be read into ERROR. Pure, so it can run on a task.
-(defn read-diff! [(raw (slice u8))
+(defn read-diff! [(raw String)
                   (m (ptr d/Model))
                   (error (ptr (ArrayList u8)))] (-> bool)
   (let [(mut r) (json/parse raw)
@@ -133,20 +133,20 @@
               (clear! (mut old))
               (clear! (mut change))
               (json/field-into! (mut r) f "path" (mut path) "")
-              (json/field-into! (mut r) f "old_path" (mut old) (slice path))
+              (json/field-into! (mut r) f "old_path" (mut old) (text/str path))
               (json/field-into! (mut r) f "change" (mut change) "modified")
               (d/begin-file! m
-                             (slice old)
-                             (slice path)
-                             (slice change)
+                             (text/str old)
+                             (text/str path)
+                             (text/str change)
                              (json/field-bool (mut r) f "binary" false))
               (for [h 0 (json/count (mut r) hunks)]
                 (let [hk (json/nth (mut r) hunks h)
                       lines (json/get (mut r) hk "lines")]
                   (clear! (mut body))
                   (json/field-into! (mut r) hk "header" (mut body) "@@")
-                  (let [starts (d/hunk-starts (slice body))]
-                    (d/add-hunk! m (slice body) (.a starts) (.b starts)))
+                  (let [starts (d/hunk-starts (text/str body))]
+                    (d/add-hunk! m (text/str body) (.a starts) (.b starts)))
                   (for [n 0 (json/count (mut r) lines)]
                     (let [l (json/nth (mut r) lines n)
                           (mut kind)
@@ -155,12 +155,12 @@
                       (clear! (mut body))
                       (json/field-into! (mut r) l "text" (mut body) "")
                       (d/add-line! m
-                                   (cond (= (slice kind) "added") d/ADD
-                                         (= (slice kind) "removed") d/DEL
+                                   (cond (= (text/str kind) "added") d/ADD
+                                         (= (text/str kind) "removed") d/DEL
                                          :else d/CONTEXT)
                                    (json/field-i64 (mut r) l "old" 0)
                                    (json/field-i64 (mut r) l "new" 0)
-                                   (slice body))
+                                   (text/str body))
                       (free! (mut kind))))))
               (d/set-counts! m
                              (json/field-i64 (mut r) f "added" 0)
@@ -174,10 +174,10 @@
     (json/free! (mut r))
     ok))
 
-(defn entry-path [(s (ptr Stage)) (e (ptr Entry))] (-> (slice u8))
-  (subslice (slice (.names s)) (.path-at e) (+ (.path-at e) (.path-len e))))
+(defn entry-path [(s (ptr Stage)) (e (ptr Entry))] (-> String)
+  (String::sub (text/str (.names s)) (.path-at e) (+ (.path-at e) (.path-len e))))
 
-(defn find-entry [(s (ptr Stage)) (path (slice u8))] (-> i64)
+(defn find-entry [(s (ptr Stage)) (path String)] (-> i64)
   (let [(mut found) NONE]
     (for [i 0 (len (.entries s))]
       (when (= (entry-path s (elem (field s entries) i)) path)
@@ -245,7 +245,7 @@
         (set! (.staged s) (.staged t))
         (set! (.staged t) old))
       0)
-    (say! s (slice (.error t)))
+    (say! s (text/str (.error t)))
     (rebuild! s)
     (release-task (.host s) (.parse-handle s))
     (parse-free! t)
@@ -302,9 +302,9 @@
                   (do (say! s "") (emit! e "git.changed" (repo s)))
                   (let [(mut e) (ArrayList::new [u8] (alloc/malloc-allocator))]
                     (json/error-into! (mut r) (mut e))
-                    (if (= (slice e) "stale")
+                    (if (= (text/str e) "stale")
                         (say! s "index changed under us — refreshed")
-                        (say! s (slice e)))
+                        (say! s (text/str e)))
                     (free! (mut e))
                     (do)))
               (json/free! (mut r)))))
@@ -317,13 +317,13 @@
 (defn entry [(s (ptr Stage))] (-> (ptr Entry))
   (elem (field s entries) (.file (.state s))))
 
-(defn mutate! [(s (ptr Stage)) (argv (slice (slice u8))) (message (slice u8))]
+(defn mutate! [(s (ptr Stage)) (argv (slice String)) (message String)]
   (-> void)
   (if (proc/running? (field s write-job))
       (say! s "busy…")
       (do (proc/start! (field s write-job) argv (repo s) 0) (say! s message))))
 
-(defn hunk-header [(m (ptr d/Model)) (f (ptr d/File)) (j i64)] (-> (slice u8))
+(defn hunk-header [(m (ptr d/Model)) (f (ptr d/File)) (j i64)] (-> String)
   (d/hunk-header m (d/hunk m (+ (.hunks-at f) j))))
 
 (defn act! [(s (ptr Stage)) (e (ptr Event))] (-> void)
@@ -391,7 +391,7 @@
   (do))
 
 (defn commit! [(s (ptr Stage))] (-> void)
-  (let [message (text/trim (slice (.message (.state s))))]
+  (let [message (text/trim (text/str (.message (.state s))))]
     (cond (= (len message) 0) (say! s "commit message is empty")
           (= (staged-count s) 0) (say! s "nothing staged")
           (proc/running? (field s write-job)) (say! s "busy…")
@@ -409,7 +409,7 @@
   (let [change (d/change m f)]
     (not (or (.binary f) (= change "untracked") (= change "renamed")))))
 
-(defn note [(m (ptr d/Model)) (f (ptr d/File))] (-> (slice u8))
+(defn note [(m (ptr d/Model)) (f (ptr d/File))] (-> String)
   (let [change (d/change m f)]
     (cond (= change "untracked") "untracked file — stage adds the whole file"
           (= change "renamed") "renamed — staged/unstaged as a whole file"
@@ -417,10 +417,10 @@
           :else "")))
 
 (defn section-head! [(ui (ptr Ui))
-                     (label (slice u8))
+                     (label String)
                      (f (ptr d/File))
-                     (id (slice u8))
-                     (button (slice u8))] (-> void)
+                     (id String)
+                     (button String)] (-> void)
   (hstack! ui 8.0 0.0)
   (text! ui label 12.0 gv/INK true)
   (text! ui "+" 11.0 gv/MUTED false)
@@ -434,8 +434,8 @@
 (defn side! [(ui (ptr Ui))
              (m (ptr d/Model))
              (f (ptr d/File))
-             (prefix (slice u8))
-             (label (slice u8))] (-> void)
+             (prefix String)
+             (label String)] (-> void)
   (let [(mut hunk) 0
         (mut id) (ArrayList::new [u8] (alloc/malloc-allocator))]
     ; Rows sit flush against each other, like the diff pane's.
@@ -454,7 +454,7 @@
               (gv/mono-text! ui (d/line-text m l) 11.0 gv/ACCENT)
               (grow! ui 1.0)
               (clip! ui)
-              (button! ui (slice id) label)
+              (button! ui (text/str id) label)
               (end! ui)
               (set! hunk (+ (load hunk) 1))
               0)
@@ -497,7 +497,7 @@
     (vstack! ui 1.0 0.0)
     (pad! ui 5.0 8.0 5.0 8.0)
     (radius! ui 6.0)
-    (clickable! ui (slice id) selected)
+    (clickable! ui (text/str id) selected)
     (text! ui (text/basename (entry-path s en)) 12.0 gv/INK selected)
     (mono! ui)
     (hstack! ui 6.0 0.0)
@@ -518,7 +518,7 @@
   (hstack! ui 8.0 0.0)
   (textarea! ui
              "msg"
-             (slice (.message (.state s)))
+             (text/str (.message (.state s)))
              "Commit message… (⌘Return to commit staged)"
              2)
   (grow! ui 1.0)
@@ -527,7 +527,7 @@
         (text/push-str! (mut label) "Commit staged (")
         (text/push-i64! (mut label) (staged-count s))
         (text/push-str! (mut label) ")")
-        (button! ui "commit" (slice label))
+        (button! ui "commit" (text/str label))
         (variant! ui PRIMARY)
         (free! (mut label))
         (do))
@@ -544,7 +544,7 @@
     (text! ui "± stage" 13.0 gv/INK true)
     (text! ui (text/basename (repo self)) 11.0 gv/MUTED false)
     (button! ui "refresh" "↻")
-    (text! ui (slice (.status self)) 11.0 gv/WARN false)
+    (text! ui (text/str (.status self)) 11.0 gv/WARN false)
     (end! ui)
     (divider! ui)
     (if (= (len (.entries self)) 0)

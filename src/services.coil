@@ -78,7 +78,7 @@
               sig
                 (guard/call! (p/cast (ptr i8) (fnptr-of run-task))
                              (p/cast (ptr i8) record)
-                             (slice (.name owner)))]
+                             (cast String (slice (.name owner))))]
           ; The widget hears of it on its next call, and stops.
           (when (!= sig 0) (atomic/cas (field owner crashed) 0 sig) 0)
           (when (!= (atomic/cas (field record state) PENDING FINISHED)
@@ -145,7 +145,7 @@
     (do)))
 
 (impl api/Host Services
-  (spawn [(self (ptr Services)) (argv (slice (slice u8))) (cwd (slice u8))]
+  (spawn [(self (ptr Services)) (argv (slice String)) (cwd String)]
     (-> i64)
     (processes/spawn-process argv cwd))
   (poll [(self (ptr Services)) (process i64) (out (ptr (ArrayList u8)))]
@@ -164,7 +164,7 @@
     (-> void)
     (release-task task)))
 
-(defn services-new [(name (slice u8))] (-> (ptr Services))
+(defn services-new [(name String)] (-> (ptr Services))
   (let [a (alloc/malloc-allocator)
         (mut owned) (ArrayList::new [u8] a)]
     (extend! (mut owned) (data name) (len name))

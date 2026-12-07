@@ -23,7 +23,7 @@
                      ["sh" "-c" "printf 'a\\nb'; echo err 1>&2; exit 3"]
                      "/tmp")]
     (assert (= (wait h handle (mut out)) 3))
-    (assert (= (slice out) "a\nberr\n"))
+    (assert (= (cast String (slice out)) "a\nberr\n"))
     (api/release h handle)
     (free! (mut out))))
 
@@ -32,7 +32,7 @@
         (mut out) (ArrayList::new [u8] (alloc/malloc-allocator))
         handle (api/spawn h ["jim-no-such-program-anywhere"] "/tmp")]
     (assert (= (wait h handle (mut out)) -1))
-    (assert (= (slice out)
+    (assert (= (cast String (slice out))
                "could not start jim-no-such-program-anywhere"))
     (api/release h handle)
     (free! (mut out))))
@@ -54,7 +54,7 @@
                      ["sh" "-c" "printf %s \"$GIT_OPTIONAL_LOCKS\""]
                      "/tmp")]
     (assert (= (wait h handle (mut out)) 0))
-    (assert (= (slice out) "0"))
+    (assert (= (cast String (slice out)) "0"))
     (api/release h handle)
     (free! (mut out))))
 

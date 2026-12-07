@@ -11,14 +11,14 @@
 
 (extern usleep :cc (cc/C) [u32] (-> i32))
 
-(defn find-id [(r (ptr widgets/Runtime)) (id (slice u8))] (-> i64)
+(defn find-id [(r (ptr widgets/Runtime)) (id String)] (-> i64)
   (let [ui (field r ui)
         (mut found) -1]
     (for [i 0 (len (.nodes (.ui r)))]
       (when (= (api/node-id ui (api/node ui i)) id) (set! found i)))
     (load found)))
 
-(defn has-text? [(r (ptr widgets/Runtime)) (text (slice u8))] (-> bool)
+(defn has-text? [(r (ptr widgets/Runtime)) (text String)] (-> bool)
   (let [ui (field r ui)
         (mut found) false]
     (for [i 0 (len (.nodes (.ui r)))]
@@ -27,7 +27,7 @@
           (set! found true))))
     (load found)))
 
-(defn click! [(r (ptr widgets/Runtime)) (id (slice u8))] (-> void)
+(defn click! [(r (ptr widgets/Runtime)) (id String)] (-> void)
   (assert (widgets/activate! r (find-id r id)))
   (assert (widgets/render! r 400.0 300.0 0.0)))
 
@@ -46,7 +46,7 @@
     (assert (has-text? r "toggle: dark"))
     (widgets/free! r)))
 
-(defn boots? [(name (slice u8))] (-> bool)
+(defn boots? [(name String)] (-> bool)
   (let [r (widgets/create name "." "")]
     (widgets/reload! r)
     (let [ok (and (widgets/settle! r) (widgets/render! r 400.0 300.0 0.0))]
@@ -79,7 +79,7 @@
   (assert (boots? "diffwall"))
   (widgets/set-cache! true))
 
-(defn probe-source [(label (slice u8)) (extra bool)] (-> (slice u8))
+(defn probe-source [(label String) (extra bool)] (-> String)
   (let [(mut b) (StrBuf::new (alloc/malloc-allocator))]
     (push-str! (mut b)
                "(module widgets.probe)\n(import \"coil.primitive\" :as p)\n(import \"coil.alloc\" :as alloc)\n(import \"jim.widget-api\" :use *)\n")
@@ -103,7 +103,7 @@
     (push-str! (mut b) "))))\n")
     (str b)))
 
-(defn write-probe! [(source (slice u8))] (-> void)
+(defn write-probe! [(source String)] (-> void)
   (assert (try (let [_
                        (try-or! (fs/write-file (alloc/malloc-allocator)
                                                "build/widget-tests/probe.coil"
@@ -200,14 +200,14 @@
 
 ;;; A widget whose state is a struct deriving Serialize and Deserialize.
 ;;; FIELDS, OPTIONS, STEP and FRESH vary the struct between versions.
-(defn tally-source [(label (slice u8))
-                    (fields (slice u8))
-                    (options (slice u8))
-                    (step (slice u8))
-                    (fresh (slice u8))] (-> (slice u8))
+(defn tally-source [(label String)
+                    (fields String)
+                    (options String)
+                    (step String)
+                    (fresh String)] (-> String)
   (let [(mut b) (StrBuf::new (alloc/malloc-allocator))]
     (push-str! (mut b)
-               "(module widgets.tally)\n(import \"coil.alloc\" :as alloc)\n(import \"coil.arraylist\" :use *)\n(import \"jim.widget-kit.text\" :use [push-str!])\n(import \"coil.serde\" :use *)\n(import \"coil.serde.derive\" :use *)\n(import \"jim.widget-api\" :use *)\n(defstruct Tally [(n i64) (note (ArrayList u8)) ")
+               "(module widgets.tally)\n(import \"coil.alloc\" :as alloc)\n(import \"coil.arraylist\" :use *)\n(import \"jim.widget-kit.text\" :use [push-str! str])\n(import \"coil.serde\" :use *)\n(import \"coil.serde.derive\" :use *)\n(import \"jim.widget-api\" :use *)\n(defstruct Tally [(n i64) (note (ArrayList u8)) ")
     (push-str! (mut b) fields)
     (push-str! (mut b)
                "])\n(derive (Serialize (field note (with text-ser text-de)))\n        (Deserialize (field note (with text-ser text-de)) ")
@@ -216,7 +216,7 @@
                ")\n        Tally)\n(impl Widget Tally\n  (render [(self (ptr Tally)) (ui (ptr Ui))] (-> void)\n    (hstack! ui 4.0 0.0) (text! ui \"")
     (push-str! (mut b) label)
     (push-str! (mut b)
-               " \" 12.0 0 false) (append-i64! ui (.n self))\n    (text! ui (slice (.note self)) 12.0 0 false) (button! ui \"go\" \"go\") (end! ui))\n  (event [(self (ptr Tally)) (e (ptr Event))] (-> void)\n    (when (clicked? e \"go\") (set! (.n self) (+ (.n self) ")
+               " \" 12.0 0 false) (append-i64! ui (.n self))\n    (text! ui (str (.note self)) 12.0 0 false) (button! ui \"go\" \"go\") (end! ui))\n  (event [(self (ptr Tally)) (e (ptr Event))] (-> void)\n    (when (clicked? e \"go\") (set! (.n self) (+ (.n self) ")
     (push-str! (mut b) step)
     (push-str! (mut b)
                ")) (push-str! (mut (.note self)) \"!\") 0))\n  (save [(self (ptr Tally)) (s (ptr Snapshot))] (-> void) (save-state! s (load self)))\n  (animating? [(self (ptr Tally))] (-> bool) false)\n  (destroy! [(self (ptr Tally))] (-> void)\n    (free! (mut (.note self)))\n    (alloc/destroy [Tally] (alloc/malloc-allocator) self)\n    (do)))\n(defn boot [(saved (ptr Snapshot)) (out (ptr (dyn Widget)))] (-> void)\n  (match (load-state [Tally] saved)\n    (Fresh [] (set! out (alloc/box! (alloc/malloc-allocator) Tally (Tally :n 0 :note (ArrayList::new [u8] (alloc/malloc-allocator)) ")
@@ -225,7 +225,7 @@
                "))))\n    (Loaded [t] (set! out (alloc/box! (alloc/malloc-allocator) Tally t)))\n    (Refused [] (do))))\n")
     (str b)))
 
-(defn write-tally! [(source (slice u8))] (-> void)
+(defn write-tally! [(source String)] (-> void)
   (assert (try (let [_
                        (try-or! (fs/write-file (alloc/malloc-allocator)
                                                "build/widget-tests/tally.coil"
@@ -233,10 +233,10 @@
                                 false)]
                  true))))
 
-(defn contains? [(s (slice u8)) (needle (slice u8))] (-> bool)
+(defn contains? [(s String) (needle String)] (-> bool)
   (let [(mut found) false]
     (for [i 0 (+ (- (len s) (len needle)) 1)]
-      (when (= (subslice s i (+ i (len needle))) needle) (set! found true)))
+      (when (= (String::sub s i (+ i (len needle))) needle) (set! found true)))
     (load found)))
 
 (deftest derived-state-reloads-and-refuses-what-no-longer-fits
@@ -404,7 +404,7 @@
         (assert (has-text? again "n = 3"))
         (widgets/free! again)))))
 
-(defn listener-source [] (-> (slice u8))
+(defn listener-source [] (-> String)
   "(module widgets.listener)
 (import \"coil.alloc\" :as alloc)
 (import \"jim.widget-api\" :use *)
@@ -448,12 +448,12 @@
     (widgets/free! r)))
 
 ;;; The text the widget gave element ID.
-(defn element-text [(r (ptr widgets/Runtime)) (id (slice u8))] (-> (slice u8))
+(defn element-text [(r (ptr widgets/Runtime)) (id String)] (-> String)
   (let [i (find-id r id)]
     (assert (>= i 0))
     (api/node-text (field r ui) (api/node (field r ui) i))))
 
-(defn write-note! [(text (slice u8))] (-> void)
+(defn write-note! [(text String)] (-> void)
   (assert (try (let [_
                        (try-or! (fs/write-file (alloc/malloc-allocator)
                                                "build/widget-tests/note.txt"
@@ -462,19 +462,19 @@
                  true))))
 
 ;;; The file at PATH, or "" when it can't be read.
-(defn read-text [(path (slice u8))] (-> (slice u8))
+(defn read-text [(path String)] (-> String)
   (try (let [bytes (try-or! (fs/read-file (alloc/malloc-allocator) path) "")]
-         bytes)))
+         (cast String bytes))))
 
-(defn note [] (-> (slice u8))
+(defn note [] (-> String)
   (read-text "build/widget-tests/note.txt"))
 
-(defn type! [(r (ptr widgets/Runtime)) (text (slice u8)) (submit bool)]
+(defn type! [(r (ptr widgets/Runtime)) (text String) (submit bool)]
   (-> void)
   (widgets/input! r "text" text submit)
   (assert (widgets/render! r 400.0 300.0 0.0)))
 
-(defn editor-in [(args (slice u8))] (-> (ptr widgets/Runtime))
+(defn editor-in [(args String)] (-> (ptr widgets/Runtime))
   (let [r (widgets/create "editor" "build/widget-tests" args)]
     (widgets/reload! r)
     (assert (widgets/settle! r))
@@ -482,7 +482,7 @@
     r))
 
 ;;; R saved and booted again in a new runtime, as after relaunching Jim.
-(defn relaunched [(r (ptr widgets/Runtime)) (args (slice u8))]
+(defn relaunched [(r (ptr widgets/Runtime)) (args String)]
   (-> (ptr widgets/Runtime))
   (let [(mut saved) (api/snapshot-new (alloc/malloc-allocator))]
     (assert (widgets/save-state! r (mut saved)))
@@ -495,7 +495,7 @@
       again)))
 
 ;;; Press the shortcut! for ID, as ⌘ and its key do.
-(defn shortcut! [(r (ptr widgets/Runtime)) (key i64) (id (slice u8))] (-> void)
+(defn shortcut! [(r (ptr widgets/Runtime)) (key i64) (id String)] (-> void)
   (let [u (field r ui)
         (mut found) false]
     (for [i 0 (len (.shortcuts (.ui r)))]
@@ -611,7 +611,7 @@
     (widgets/free! r))
   (unlink c"build/widget-tests/new-note.txt"))
 
-(defn sleeper-source [(label (slice u8))] (-> (slice u8))
+(defn sleeper-source [(label String)] (-> String)
   (let [(mut b) (StrBuf::new (alloc/malloc-allocator))]
     (push-str! (mut b)
                "(module widgets.sleeper)
@@ -713,7 +713,7 @@
     (load found)))
 
 (defn nth-request [(r (ptr widgets/Runtime)) (kind i64) (n i64)]
-  (-> (slice u8))
+  (-> String)
   (let [q (widgets/requests r)
         (mut seen) 0
         (mut out) ""]
@@ -731,14 +731,14 @@
       (when (= (.kind (get (.items q) i)) kind) (set! seen (+ (load seen) 1))))
     (load seen)))
 
-(defn after-space [(s (slice u8))] (-> (slice u8))
+(defn after-space [(s String)] (-> String)
   (let [(mut at) 0]
     (for [i 0 (len s)]
       (when (and (= (load at) 0) (= (get s i) (: 32 u8))) (set! at (+ i 1))))
-    (subslice s (load at) (len s))))
+    (String::sub s (load at) (len s))))
 
 ;;; Tick R, rendering, until its text includes NEEDLE.
-(defn shows? [(r (ptr widgets/Runtime)) (needle (slice u8))] (-> bool)
+(defn shows? [(r (ptr widgets/Runtime)) (needle String)] (-> bool)
   (let [t0 (now-ms)
         (mut found) false]
     (while (and (not (load found)) (< (- (now-ms) t0) 20000))
@@ -760,7 +760,7 @@
 (defn forwards-until-shown? [(wall (ptr widgets/Runtime))
                              (tile (ptr widgets/Runtime))
                              (other (ptr widgets/Runtime))
-                             (needle (slice u8))] (-> bool)
+                             (needle String)] (-> bool)
   (let [t0 (now-ms)
         (mut found) false]
     (while (and (not (load found)) (< (- (now-ms) t0) 20000))
@@ -781,7 +781,7 @@
       (usleep (: 5000 u32)))
     (load found)))
 
-(defn shows-now? [(r (ptr widgets/Runtime)) (needle (slice u8))] (-> bool)
+(defn shows-now? [(r (ptr widgets/Runtime)) (needle String)] (-> bool)
   (widgets/tick! r 0.016)
   (let [(mut found) false]
     (when (widgets/render! r 800.0 600.0 0.0)
@@ -794,8 +794,8 @@
       0)
     (load found)))
 
-(defn contains-text? [(s (slice u8)) (needle (slice u8))] (-> bool)
-  (match (find s needle) (Some [_] true) (None [] false)))
+(defn contains-text? [(s String) (needle String)] (-> bool)
+  (match (String::find s needle) (Some [_] true) (None [] false)))
 
 (deftest the-diff-wall-tiles-a-repository-and-stays-current
   (make-wall-repo!)
@@ -819,13 +819,13 @@
             (assert (>= (.y item) 40.0))
             (set! placed-tile (.h item)))))
       (assert (> (load placed-tile) 0.0))
-      (assert (= (subslice (slice first) 0 10) "diff tile "))
+      (assert (= (String::sub (widgets/str first) 0 10) "diff tile "))
       (api/requests-clear! q)
       ; The tiles show what the wall left for them.
       (assert (shows? wall "a.txt"))
       (assert (shows? wall "new.txt"))
-      (let [tile (widgets/create "diff" WALL-REPO (after-space (slice first)))
-            other (widgets/create "diff" WALL-REPO (after-space (slice second)))]
+      (let [tile (widgets/create "diff" WALL-REPO (after-space (widgets/str first)))
+            other (widgets/create "diff" WALL-REPO (after-space (widgets/str second)))]
         ; Same source as each other: already compiled for the first, booted
         ; together for the second.
         (widgets/reload! tile)
@@ -845,7 +845,7 @@
         (in-wall-repo! c"cd build/widget-tests/wall-repo && git checkout -q a.txt && printf 'more\n' > more.txt")
         (widgets/message! wall "git.changed" WALL-REPO)
         (assert (= (tick-for! wall api/CLOSE-WIDGET 1) 1))
-        (assert (= (nth-request wall api/CLOSE-WIDGET 0) (slice first)))
+        (assert (= (nth-request wall api/CLOSE-WIDGET 0) (widgets/str first)))
         (assert (>= (tick-for! wall api/OPEN-WIDGET-AT 1) 1))
         (assert (shows? wall "more.txt"))
         ; A live update does not take the camera away from anyone.
@@ -888,14 +888,14 @@
     (widgets/free! bad)
     (widgets/free! outside)))
 
-(defn text-copy [(s (slice u8))] (-> (ArrayList u8))
+(defn text-copy [(s String)] (-> (ArrayList u8))
   (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (extend! (mut out) (data s) (len s))
     (load out)))
 
 ;;; A widget that crashes on request: "jim.args" names how. Its count survives
 ;;; reloads, so a restart can show it kept its state.
-(defn crasher-source [] (-> (slice u8))
+(defn crasher-source [] (-> String)
   "(module widgets.crasher)
 (import \"coil.primitive\" :as p)
 (import \"coil.alloc\" :as alloc)
@@ -904,7 +904,7 @@
 (defstruct Fault [(n i64)])
 (impl Task Fault (run [(self (ptr Fault))] (-> void) (set! (.n self) (load (p/cast (ptr i64) 0))) (do)))
 (defstruct Crasher [(how (array u8 32)) (len i64) (n i64) (host (dyn Host)) (task i64)])
-(defn how [(self (ptr Crasher))] (-> (slice u8)) (slice::new (p/cast (ptr u8) (field self how)) (.len self)))
+(defn how [(self (ptr Crasher))] (-> String) (cast String (slice::new (p/cast (ptr u8) (field self how)) (.len self))))
 (defn spin [(n i64)] (-> i64) (let [(mut i) n] (while (>= (load i) 0) (set! i (+ (load i) 1))) (load i)))
 (impl Widget Crasher
   (render [(self (ptr Crasher)) (ui (ptr Ui))] (-> void)
@@ -929,13 +929,13 @@
     (set! out c)))
 ")
 
-(defn crasher [(how (slice u8))] (-> (ptr widgets/Runtime))
+(defn crasher [(how String)] (-> (ptr widgets/Runtime))
   (let [r (widgets/create-in "build/widget-tests" "crasher" "." how)]
     (widgets/reload! r)
     (widgets/settle! r)
     r))
 
-(defn stopped-while? [(r (ptr widgets/Runtime)) (doing (slice u8))] (-> bool)
+(defn stopped-while? [(r (ptr widgets/Runtime)) (doing String)] (-> bool)
   (and (widgets/crashed? r)
        (not (widgets/live? r))
        (contains? (widgets/diagnostic r) doing)))
@@ -1045,7 +1045,7 @@
 
 ;;; The source of the guide's widget NAME: the ```coil block after
 ;;; "<!-- widget: NAME -->" in docs/widgets.md.
-(defn guide-widget [(guide (slice u8)) (name (slice u8))] (-> (slice u8))
+(defn guide-widget [(guide String) (name String)] (-> String)
   (let [(mut marker) (StrBuf::new (alloc/malloc-allocator))]
     (push-str! (mut marker) "<!-- widget: ")
     (push-str! (mut marker) name)
@@ -1053,18 +1053,18 @@
     (let [m (str marker)
           (mut at) -1]
       (for [i 0 (+ (- (len guide) (len m)) 1)]
-        (when (and (< (load at) 0) (= (subslice guide i (+ i (len m))) m))
+        (when (and (< (load at) 0) (= (String::sub guide i (+ i (len m))) m))
           (set! at (+ i (len m)))))
       (assert (>= (load at) 0))
-      (let [rest (subslice guide (load at) (len guide))
+      (let [rest (String::sub guide (load at) (len guide))
             (mut end) -1]
         (for [i 0 (- (len rest) 3)]
-          (when (and (< (load end) 0) (= (subslice rest i (+ i 4)) "\n```"))
+          (when (and (< (load end) 0) (= (String::sub rest i (+ i 4)) "\n```"))
             (set! end (+ i 1))))
         (assert (> (load end) 0))
-        (subslice rest 0 (load end))))))
+        (String::sub rest 0 (load end))))))
 
-(defn write-guide-widget! [(guide (slice u8)) (name (slice u8))] (-> void)
+(defn write-guide-widget! [(guide String) (name String)] (-> void)
   (let [(mut path) (StrBuf::new (alloc/malloc-allocator))]
     (push-str! (mut path) "build/widget-tests/")
     (push-str! (mut path) name)

@@ -63,11 +63,12 @@
   (match e
     (Errno [code]
            (let [m (strerror (p/cast i32 code))]
-             (text/push-str! out (slice::new m (p/cast i64 (strlen m))))))
+             (text/push-str! out
+                             (cast String (slice::new m (p/cast i64 (strlen m)))))))
     (OutOfMemory [] (text/push-str! out "out of memory"))
     (_ (text/push-str! out "I/O error"))))
 
-(defn say! [(s (ptr Editor)) (message (slice u8))] (-> void)
+(defn say! [(s (ptr Editor)) (message String)] (-> void)
   (text/set-str! (field s status) message))
 
 (defn note? [(s (ptr Editor))] (-> bool)
@@ -81,29 +82,29 @@
 (const DISK-FAILED 2)
 
 ;;; Read the file at FULL into OUT. On DISK-FAILED the reason is in OUT.
-(defn read-disk [(full (slice u8)) (out (ptr (ArrayList u8)))] (-> i64)
+(defn read-disk [(full String) (out (ptr (ArrayList u8)))] (-> i64)
   (clear! (mut out))
   (match (fs/read-file (alloc/malloc-allocator) full)
     (Ok [bytes]
-        (text/push-str! out bytes)
+        (text/push-str! out (cast String bytes))
         (alloc/free [u8] (alloc/malloc-allocator) bytes)
         DISK-READ)
     (Err [(Errno [2])] DISK-MISSING)
     (Err [e] (push-io-error! out e) DISK-FAILED)))
 
 ;;; Attach the pane to PATH: kept relative to the project when it is inside it.
-(defn attach! [(s (ptr Editor)) (path (slice u8))] (-> void)
-  (let [(mut prefix) (text/owned (slice (.project s)))]
+(defn attach! [(s (ptr Editor)) (path String)] (-> void)
+  (let [(mut prefix) (text/owned (text/str (.project s)))]
     (text/push-str! (mut prefix) "/")
     (text/set-str! (field (field s state) path)
-                   (if (and (text/starts-with? path (slice prefix))
+                   (if (and (text/starts-with? path (text/str prefix))
                             (> (len path) (len prefix)))
                        (text/from path (len prefix))
                        path))
     (clear! (mut (.full s)))
     (text/push-resolved! (field s full)
-                         (slice (.project s))
-                         (slice (.path (.state s))))
+                         (text/str (.project s))
+                         (text/str (.path (.state s))))
     (free! (mut prefix))
     (do)))
 
@@ -111,13 +112,13 @@
 (defn load-file! [(s (ptr Editor))] (-> void)
   (let [st (field s state)
         (mut disk) (ArrayList::new [u8] (alloc/malloc-allocator))
-        result (read-disk (slice (.full s)) (mut disk))]
+        result (read-disk (text/str (.full s)) (mut disk))]
     (set! (.conflict s) false)
     (set! (.dirty st) false)
     (cond (= result DISK-FAILED)
             (do
               (say! s "Cannot read it: ")
-              (text/push-str! (field s status) (slice disk)))
+              (text/push-str! (field s status) (text/str disk)))
           (= result DISK-MISSING)
             (do
               (clear! (mut (.text st)))
@@ -125,8 +126,8 @@
               (clear! (mut (.status s))))
           :else
             (do
-              (text/set-str! (field st text) (slice disk))
-              (text/set-str! (field st base) (slice disk))
+              (text/set-str! (field st text) (text/str disk))
+              (text/set-str! (field st base) (text/str disk))
               (clear! (mut (.status s)))))
     (free! (mut disk))
     (do)))
@@ -136,18 +137,18 @@
 (defn save! [(s (ptr Editor)) (force bool)] (-> void)
   (let [st (field s state)
         (mut disk) (ArrayList::new [u8] (alloc/malloc-allocator))
-        result (read-disk (slice (.full s)) (mut disk))]
+        result (read-disk (text/str (.full s)) (mut disk))]
     (cond (and (= result DISK-READ)
                (not force)
-               (not (= (slice disk) (slice (.base st))))
-               (not (= (slice disk) (slice (.text st)))))
+               (not (= (text/str disk) (text/str (.base st))))
+               (not (= (text/str disk) (text/str (.text st)))))
             (do
               (set! (.conflict s) true)
               (say! s "Changed on disk since you opened it"))
           (and (= result DISK-FAILED) (not force))
             (do
               (say! s "Cannot read it to check before saving: ")
-              (text/push-str! (field s status) (slice disk)))
+              (text/push-str! (field s status) (text/str disk)))
           :else (write! s))
     (free! (mut disk))
     (do)))
@@ -155,10 +156,10 @@
 (defn write! [(s (ptr Editor))] (-> void)
   (let [st (field s state)]
     (match (fs/write-file (alloc/malloc-allocator)
-                          (slice (.full s))
-                          (slice (.text st)))
+                          (text/str (.full s))
+                          (text/str (.text st)))
       (Ok [_]
-          (text/set-str! (field st base) (slice (.text st)))
+          (text/set-str! (field st base) (text/str (.text st)))
           (set! (.dirty st) false)
           (set! (.conflict s) false)
           (clear! (mut (.status s))))
@@ -166,7 +167,7 @@
 
 ;;; The Save sheet chose PATH for a note (or a file saved under a new name):
 ;;; attach the pane to it and write it. The sheet already asked before replacing.
-(defn save-as! [(s (ptr Editor)) (path (slice u8))] (-> void)
+(defn save-as! [(s (ptr Editor)) (path String)] (-> void)
   (attach! s path)
   (write! s))
 
@@ -175,25 +176,25 @@
 (defn disk-changed! [(s (ptr Editor))] (-> void)
   (let [st (field s state)
         (mut disk) (ArrayList::new [u8] (alloc/malloc-allocator))
-        result (read-disk (slice (.full s)) (mut disk))]
+        result (read-disk (text/str (.full s)) (mut disk))]
     (cond (= result DISK-MISSING)
             (when (> (len (.base st)) 0)
               (say! s "Deleted on disk: Save writes it again"))
           (= result DISK-FAILED)
             (do
               (say! s "Cannot read: ")
-              (text/push-str! (field s status) (slice disk)))
+              (text/push-str! (field s status) (text/str disk)))
           ; Our own save, or someone made the same edit.
-          (= (slice disk) (slice (.text st)))
+          (= (text/str disk) (text/str (.text st)))
             (do
-              (text/set-str! (field st base) (slice disk))
+              (text/set-str! (field st base) (text/str disk))
               (set! (.dirty st) false)
               (set! (.conflict s) false))
-          (= (slice disk) (slice (.base st))) (do)
+          (= (text/str disk) (text/str (.base st))) (do)
           (not (.dirty st))
             (do
-              (text/set-str! (field st text) (slice disk))
-              (text/set-str! (field st base) (slice disk))
+              (text/set-str! (field st text) (text/str disk))
+              (text/set-str! (field st base) (text/str disk))
               (clear! (mut (.status s))))
           :else
             (do
@@ -202,22 +203,22 @@
     (free! (mut disk))
     (do)))
 
-(defn edited! [(s (ptr Editor)) (value (slice u8))] (-> void)
+(defn edited! [(s (ptr Editor)) (value String)] (-> void)
   (let [st (field s state)]
     (text/set-str! (field st text) value)
     (set! (.dirty st)
-          (and (not (note? s)) (not (= value (slice (.base st))))))
+          (and (not (note? s)) (not (= value (text/str (.base st))))))
     (do)))
 
 ;;; ⌘S: write the file, or for a note ask where.
 (defn save-pressed! [(s (ptr Editor)) (e (ptr Event))] (-> void)
   (if (note? s)
-      (choose-save-path! e (slice (.project s)) "Note.md")
+      (choose-save-path! e (text/str (.project s)) "Note.md")
       (save! s false)))
 
 ;;; Where the Open sheet starts: the file's directory, or the project's.
-(defn open-directory [(s (ptr Editor))] (-> (slice u8))
-  (if (note? s) (slice (.project s)) (text/dirname (slice (.full s)))))
+(defn open-directory [(s (ptr Editor))] (-> String)
+  (if (note? s) (text/str (.project s)) (text/dirname (text/str (.full s)))))
 
 ;;; ---- the pane --------------------------------------------------------------
 (const PAD 10.0)
@@ -231,9 +232,9 @@
   (let [st (field s state)
         (mut t) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (text/push-str! (mut t)
-                    (if (note? s) "Note" (text/basename (slice (.path st)))))
+                    (if (note? s) "Note" (text/basename (text/str (.path st)))))
     (when (.dirty st) (text/push-str! (mut t) " •") 0)
-    (title! ui (slice t))
+    (title! ui (text/str t))
     (free! (mut t))
     (do)))
 
@@ -241,7 +242,7 @@
   (render [(self (ptr Editor)) (ui (ptr Ui))]
     (-> void)
     (let [st (field self state)]
-      (when (not (note? self)) (watch! ui (slice (.full self))) 0)
+      (when (not (note? self)) (watch! ui (text/str (.full self))) 0)
       (render-title! self ui)
       (shortcut! ui "s" "save")
       (shortcut! ui "o" "open")
@@ -250,7 +251,7 @@
       (let [strip (or (.conflict self) (> (len (.status self)) 0))]
         (when strip
           (hstack! ui 6.0 0.0)
-          (text! ui (slice (.status self)) 11.0 0xf0b4b4 false)
+          (text! ui (text/str (.status self)) 11.0 0xf0b4b4 false)
           (spacer! ui 0.0)
           (grow! ui 1.0)
           (when (.conflict self)
@@ -260,7 +261,7 @@
             0)
           (end! ui)
           0)
-        (textarea! ui "text" (slice (.text st)) "" 0)
+        (textarea! ui "text" (text/str (.text st)) "" 0)
         (height! ui
                  (max-f 80.0
                         (- (.height ui)
@@ -281,7 +282,7 @@
           (file-chosen? e "open")
             (let [(mut spec) (text/owned "editor ")]
               (text/push-str! (mut spec) (.text e))
-              (open-widget! e (slice spec))
+              (open-widget! e (text/str spec))
               (free! (mut spec))
               (do))
           (file-chosen? e "save") (save-as! self (.text e))
@@ -337,8 +338,8 @@
 (defn restored [(saved (ptr Snapshot)) (state State)] (-> (ptr Editor))
   (let [s (new-editor saved state)]
     (when (> (len (.path (.state s))) 0)
-      (let [(mut path) (text/owned (slice (.path (.state s))))]
-        (attach! s (slice path))
+      (let [(mut path) (text/owned (text/str (.path (.state s))))]
+        (attach! s (text/str path))
         (free! (mut path)))
       (disk-changed! s)
       0)

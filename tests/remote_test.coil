@@ -49,10 +49,10 @@
   (rmdir (p/cast (ptr i8) (field p directory)))
   (do))
 
-(defn send! [(fd i32) (bytes (slice u8))] (-> void)
+(defn send! [(fd i32) (text String)] (-> void)
   (transport/send fd
-                  (p/cast (ptr i8) (data bytes))
-                  (p/cast isize (len bytes))
+                  (p/cast (ptr i8) (data text))
+                  (p/cast isize (len text))
                   (: 0 i32))
   (do))
 
@@ -99,20 +99,21 @@
     (wire/open-object! (mut out) "inner")
     (wire/close-object! (mut out))
     (wire/close-object! (mut out))
-    (assert (= (slice out)
+    (assert (= (cast String (slice out))
                "{\"text\":\"a\\\"b\\\\c\\n\\t\\u0001é\",\"low\":-120,\"zero\":0,\"on\":true,\"list\":[{\"a\":1},{}],\"inner\":{}}"))
     (ArrayList::free! (mut out))))
 
 (deftest replies-say-whether-a-request-worked
   (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (wire/push-success! (mut out) "")
-    (assert (= (slice out) "{\"ok\":true}"))
+    (assert (= (cast String (slice out)) "{\"ok\":true}"))
     (set! (.len out) 0)
     (wire/push-success! (mut out) "\"id\":3")
-    (assert (= (slice out) "{\"ok\":true,\"id\":3}"))
+    (assert (= (cast String (slice out)) "{\"ok\":true,\"id\":3}"))
     (set! (.len out) 0)
     (wire/push-failure! (mut out) "No such \"pane\"")
-    (assert (= (slice out) "{\"ok\":false,\"error\":\"No such \\\"pane\\\"\"}"))
+    (assert (= (cast String (slice out))
+               "{\"ok\":false,\"error\":\"No such \\\"pane\\\"\"}"))
     (ArrayList::free! (mut out))))
 
 (deftest a-request-gets-one-reply-and-the-connection-ends
@@ -127,7 +128,7 @@
         (assert (= (p/cast i64 (remote/take-request! s)) 0))
         (remote/answer! s c "{\"ok\":true}"))
       (let [(mut reply) (reply-of s client)]
-        (assert (= (slice reply) "{\"ok\":true}\n"))
+        (assert (= (cast String (slice reply)) "{\"ok\":true}\n"))
         (ArrayList::free! (mut reply)))
       (assert (= (len (.connections s)) 0))
       (transport/close client)
@@ -199,7 +200,7 @@
                   :else (do))
             (remote/pump! s 1.0))))
       (let [(mut reply) (reply-of s client)]
-        (assert (= (slice reply)
+        (assert (= (cast String (slice reply))
                    "{\"ok\":false,\"error\":\"Request is too long\"}\n"))
         (ArrayList::free! (mut reply)))
       (assert (= (p/cast i64 (remote/take-request! s)) 0))
@@ -216,7 +217,7 @@
           (mut big) (ArrayList::new [u8] (alloc/malloc-allocator))]
       (for [i 0 3000000] (push! (mut big) (: 121 u8)))
       (send! client "{}\n")
-      (remote/answer! s (pumped-request s) (slice big))
+      (remote/answer! s (pumped-request s) (cast String (slice big)))
       (let [(mut reply) (reply-of s client)]
         (assert (= (len reply) 3000001))
         (assert (= (get reply 2999999) (: 121 u8)))
@@ -295,7 +296,7 @@
           (assert (= (remote/request c) "{}"))
           (remote/answer! s c "{\"ok\":true}"))
         (let [(mut reply) (reply-of s client)]
-          (assert (= (slice reply) "{\"ok\":true}\n"))
+          (assert (= (cast String (slice reply)) "{\"ok\":true}\n"))
           (ArrayList::free! (mut reply)))
         (transport/close client))
       (remote/close! s))

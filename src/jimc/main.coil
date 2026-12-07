@@ -71,20 +71,20 @@ SPEC is what the palette's Diff: Open diff wall takes:
 The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
 ")
 
-(defstruct Flag [(name (slice u8)) (value (slice u8))])
+(defstruct Flag [(name String) (value String)])
 
 ;;; A command line after the words that chose the command.
 (defstruct Parsed
-  [(words (ArrayList (slice u8)))
+  [(words (ArrayList String))
    (flags (ArrayList Flag))
    ;; The first thing wrong with the line, or "".
-   (problem (slice u8))])
+   (problem String)])
 
-(defn print! [(fd i32) (text (slice u8))] (-> void)
+(defn print! [(fd i32) (text String)] (-> void)
   (write fd (p/cast (ptr i8) (data text)) (p/cast u64 (len text)))
   (do))
 
-(defn usage-failure [(problem (slice u8)) (detail (slice u8))] (-> i64)
+(defn usage-failure [(problem String) (detail String)] (-> i64)
   (print! (: 2 i32) "jimc: ")
   (print! (: 2 i32) problem)
   (print! (: 2 i32) detail)
@@ -93,30 +93,30 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
   USAGE-EXIT)
 
 ;;; Whether WORD is one of the space-separated words in LIST.
-(defn listed? [(list (slice u8)) (word (slice u8))] (-> bool)
+(defn listed? [(list String) (word String)] (-> bool)
   (let [(mut start) 0
         (mut found) false]
     (for [i 0 (+ (len list) 1)]
       (when (or (= i (len list)) (= (get list i) (: 32 u8)))
-        (when (= (subslice list (load start) i) word) (set! found true))
+        (when (= (String::sub list (load start) i) word) (set! found true))
         (set! start (+ i 1))))
     (load found)))
 
-;;; A and B as one slice, which lasts as long as the process does.
-(defn joined-text [(a (slice u8)) (b (slice u8))] (-> (slice u8))
+;;; A and B as one String, which lasts as long as the process does.
+(defn joined-text [(a String) (b String)] (-> String)
   (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (wire/push-str! (mut out) a)
     (wire/push-str! (mut out) b)
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
 ;;; Sort the arguments from index FIRST into words and flags. VALUED flags take the next
 ;;; argument, BARE flags stand alone, and everything after `--` is a word, so text that
 ;;; starts with dashes can be sent.
-(defn parse-from [(first i64) (valued (slice u8)) (bare (slice u8))] (-> Parsed)
+(defn parse-from [(first i64) (valued String) (bare String)] (-> Parsed)
   (let [a (alloc/malloc-allocator)
         (mut out)
           (Parsed
-            :words (ArrayList::new [(slice u8)] a)
+            :words (ArrayList::new [String] a)
             :flags (ArrayList::new [Flag] a)
             :problem "")
         (mut i) first
@@ -126,7 +126,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
             dashed
               (and (not (load literal))
                    (>= (len word) 2)
-                   (= (subslice word 0 2) "--"))]
+                   (= (String::sub word 0 2) "--"))]
         (cond (and dashed (= (len word) 2)) (set! literal true)
               (and dashed (listed? valued word))
                 (if (>= (+ (load i) 1) (args/count))
@@ -147,29 +147,29 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
       (set! i (+ (load i) 1)))
     out))
 
-(defn flag-at [(line (ptr Parsed)) (name (slice u8))] (-> i64)
+(defn flag-at [(line (ptr Parsed)) (name String)] (-> i64)
   (let [(mut found) -1]
     (for [i 0 (len (.flags line))]
       (when (= (.name (get (.flags line) i)) name) (set! found i)))
     (load found)))
 
-(defn flag? [(line (ptr Parsed)) (name (slice u8))] (-> bool)
+(defn flag? [(line (ptr Parsed)) (name String)] (-> bool)
   (>= (flag-at line name) 0))
 
-(defn flag-value [(line (ptr Parsed)) (name (slice u8))] (-> (slice u8))
+(defn flag-value [(line (ptr Parsed)) (name String)] (-> String)
   (let [at (flag-at line name)]
     (if (>= at 0) (.value (get (.flags line) at)) "")))
 
-(defn word [(line (ptr Parsed)) (i i64)] (-> (slice u8))
+(defn word [(line (ptr Parsed)) (i i64)] (-> String)
   (if (< i (len (.words line))) (get (.words line) i) ""))
 
 (defn word-count [(line (ptr Parsed))] (-> i64)
   (len (.words line)))
 
-(defn integer? [(text (slice u8))] (-> bool)
+(defn integer? [(text String)] (-> bool)
   (let [digits
           (if (and (> (len text) 0) (= (get text 0) (: 45 u8)))
-              (subslice text 1 (len text))
+              (String::sub text 1 (len text))
               text)
         (mut ok) (and (> (len digits) 0) (<= (len digits) 15))]
     (for [i 0 (len digits)]
@@ -177,7 +177,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
         (set! ok false)))
     (load ok)))
 
-(defn integer-of [(text (slice u8))] (-> i64)
+(defn integer-of [(text String)] (-> i64)
   (let [negative (and (> (len text) 0) (= (get text 0) (: 45 u8)))
         (mut value) 0]
     (for [i (if negative 1 0) (len text)]
@@ -185,14 +185,14 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
             (+ (* (load value) 10) (p/cast i64 (- (get text i) (: 48 u8))))))
     (if negative (- 0 (load value)) (load value))))
 
-(defn begin! [(out (ptr (ArrayList u8))) (action (slice u8))] (-> void)
+(defn begin! [(out (ptr (ArrayList u8))) (action String)] (-> void)
   (wire/open-object! out "")
   (wire/field-string! out "action" action))
 
 (defn string-flag! [(out (ptr (ArrayList u8)))
                     (line (ptr Parsed))
-                    (flag (slice u8))
-                    (key (slice u8))] (-> void)
+                    (flag String)
+                    (key String)] (-> void)
   (when (flag? line flag) (wire/field-string! out key (flag-value line flag))))
 
 (defn project-flag! [(out (ptr (ArrayList u8))) (line (ptr Parsed))] (-> void)
@@ -200,12 +200,12 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
 
 (defn bool-flag! [(out (ptr (ArrayList u8)))
                   (line (ptr Parsed))
-                  (flag (slice u8))
-                  (key (slice u8))] (-> void)
+                  (flag String)
+                  (key String)] (-> void)
   (when (flag? line flag) (wire/field-bool! out key true)))
 
 ;;; PATH as the app should see it: its working directory is not this one.
-(defn push-absolute! [(out (ptr (ArrayList u8))) (path (slice u8))] (-> bool)
+(defn push-absolute! [(out (ptr (ArrayList u8))) (path String)] (-> bool)
   (if (and (> (len path) 0) (= (get path 0) (: 47 u8)))
       (do (wire/push-str! out path) true)
       (let [(mut buffer) (zeroed (array i8 4096))
@@ -221,22 +221,22 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
 
 ;;; KEY: PATH, made absolute. False if this directory can't be known.
 (defn directory-field! [(out (ptr (ArrayList u8)))
-                        (key (slice u8))
-                        (path (slice u8))] (-> bool)
+                        (key String)
+                        (path String)] (-> bool)
   (let [(mut full) (ArrayList::new [u8] (alloc/malloc-allocator))
         ok (push-absolute! (mut full) path)]
-    (when ok (wire/field-string! out key (slice full)))
+    (when ok (wire/field-string! out key (cast String (slice full))))
     (ArrayList::free! (mut full))
     ok))
 
 ;;; Up to four numbers separated by commas as x, y, w and h. False if TEXT isn't that.
-(defn at-fields! [(out (ptr (ArrayList u8))) (text (slice u8))] (-> bool)
+(defn at-fields! [(out (ptr (ArrayList u8))) (text String)] (-> bool)
   (let [(mut start) 0
         (mut field) 0
         (mut ok) true]
     (for [i 0 (+ (len text) 1)]
       (when (or (= i (len text)) (= (get text i) (: 44 u8)))
-        (let [number (subslice text (load start) i)]
+        (let [number (String::sub text (load start) i)]
           (if (and (integer? number) (< (load field) 4))
               (wire/field-i64! out
                                (cond (= (load field) 0) "x"
@@ -255,8 +255,8 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
 ;;; command's own arguments start after its noun and verb, at NOUN-FROM.
 (const NOUN-FROM 3)
 
-(defn project-command! [(out (ptr (ArrayList u8))) (verb (slice u8))]
-  (-> (slice u8))
+(defn project-command! [(out (ptr (ArrayList u8))) (verb String)]
+  (-> String)
   (let [(mut line) (parse-from NOUN-FROM "--dir --project" "--background --yes")
         l (p/cast (ptr Parsed) (mut line))]
     (cond (> (len (.problem line)) 0) (.problem line)
@@ -303,8 +303,8 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
                       ""))
           :else "project takes list, new, activate, set-dir or delete")))
 
-(defn pane-command! [(out (ptr (ArrayList u8))) (verb (slice u8))]
-  (-> (slice u8))
+(defn pane-command! [(out (ptr (ArrayList u8))) (verb String)]
+  (-> String)
   (let [(mut line) (parse-from NOUN-FROM "--project" "")
         l (p/cast (ptr Parsed) (mut line))
         id-needed (not (= verb "list"))
@@ -360,8 +360,8 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
                     "")))
           :else "pane takes list, focus, move, pin, unpin, move-to or close")))
 
-(defn term-command! [(out (ptr (ArrayList u8))) (verb (slice u8))]
-  (-> (slice u8))
+(defn term-command! [(out (ptr (ArrayList u8))) (verb String)]
+  (-> String)
   (let [(mut line) (parse-from NOUN-FROM "--project --dir --at" "--enter")
         l (p/cast (ptr Parsed) (mut line))]
     (cond (> (len (.problem line)) 0) (.problem line)
@@ -415,18 +415,18 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
 
 ;;; The words from FIRST, joined by spaces, as member KEY.
 (defn joined-field! [(out (ptr (ArrayList u8)))
-                     (key (slice u8))
+                     (key String)
                      (line (ptr Parsed))
                      (first i64)] (-> void)
   (let [(mut joined) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (for [i first (word-count line)]
       (when (> i first) (wire/push-byte! (mut joined) (: 32 u8)))
       (wire/push-str! (mut joined) (word line i)))
-    (wire/field-string! out key (slice joined))
+    (wire/field-string! out key (cast String (slice joined)))
     (ArrayList::free! (mut joined))))
 
-(defn widget-command! [(out (ptr (ArrayList u8))) (verb (slice u8))]
-  (-> (slice u8))
+(defn widget-command! [(out (ptr (ArrayList u8))) (verb String)]
+  (-> String)
   (let [(mut line) (parse-from NOUN-FROM "--project --at" "")
         l (p/cast (ptr Parsed) (mut line))]
     (cond (> (len (.problem line)) 0) (.problem line)
@@ -449,11 +449,11 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
   (let [(mut found) false]
     (for [i 0 (word-count line)]
       (let [w (word line i)]
-        (when (and (>= (len w) 5) (= (subslice w 0 5) "repo="))
+        (when (and (>= (len w) 5) (= (String::sub w 0 5) "repo="))
           (set! found true))))
     (load found)))
 
-(defn diff-wall-command! [(out (ptr (ArrayList u8)))] (-> (slice u8))
+(defn diff-wall-command! [(out (ptr (ArrayList u8)))] (-> String)
   (let [(mut line) (parse-from 2 "" "--background")
         l (p/cast (ptr Parsed) (mut line))]
     (if (> (len (.problem line)) 0)
@@ -466,16 +466,16 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
               ""
               "this directory can't be read")))))
 
-(defn canvas-command! [(out (ptr (ArrayList u8))) (verb (slice u8))]
-  (-> (slice u8))
+(defn canvas-command! [(out (ptr (ArrayList u8))) (verb String)]
+  (-> String)
   (let [(mut line) (parse-from NOUN-FROM "--project" "")
         l (p/cast (ptr Parsed) (mut line))]
     (cond (> (len (.problem line)) 0) (.problem line)
           (= verb "fit") (do (begin! out "fit_canvas") (project-flag! out l) "")
           :else "canvas takes fit")))
 
-(defn action-command! [(out (ptr (ArrayList u8))) (verb (slice u8))]
-  (-> (slice u8))
+(defn action-command! [(out (ptr (ArrayList u8))) (verb String)]
+  (-> String)
   (let [(mut line) (parse-from NOUN-FROM "--answer" "")
         l (p/cast (ptr Parsed) (mut line))]
     (cond (> (len (.problem line)) 0) (.problem line)
@@ -492,7 +492,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
                   ""))
           :else "action takes list or run")))
 
-(defn message-command! [(out (ptr (ArrayList u8)))] (-> (slice u8))
+(defn message-command! [(out (ptr (ArrayList u8)))] (-> String)
   (let [(mut line) (parse-from 2 "" "")
         l (p/cast (ptr Parsed) (mut line))]
     (cond (> (len (.problem line)) 0) (.problem line)
@@ -517,11 +517,11 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
           (wire/push-str! out "/.jim-coil/control/socket")))
     (push! out (: 0 u8))))
 
-(defn failed [(problem (slice u8))] (-> i64)
+(defn failed [(problem String)] (-> i64)
   (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (wire/push-failure! (mut out) problem)
     (wire/push-byte! (mut out) (: 10 u8))
-    (print! (: 1 i32) (slice out))
+    (print! (: 1 i32) (cast String (slice out)))
     (ArrayList::free! (mut out))
     FAILED-EXIT))
 
@@ -558,7 +558,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
     (load ok)))
 
 ;;; Whether REPLY is an object whose "ok" is true.
-(defn reply-ok? [(reply (slice u8))] (-> bool)
+(defn reply-ok? [(reply String)] (-> bool)
   (try (let [(mut doc)
                (try-or! (json/parse (alloc/malloc-allocator) reply) false)
              at (json/object-get doc 0 "ok")
@@ -569,12 +569,12 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
          (json/doc-free! (mut doc))
          ok)))
 
-(defn trimmed-line [(bytes (slice u8))] (-> (slice u8))
-  (if (and (> (len bytes) 0) (= (get bytes (- (len bytes) 1)) (: 10 u8)))
-      (subslice bytes 0 (- (len bytes) 1))
-      bytes))
+(defn trimmed-line [(text String)] (-> String)
+  (if (and (> (len text) 0) (= (get text (- (len text) 1)) (: 10 u8)))
+      (String::sub text 0 (- (len text) 1))
+      text))
 
-(defn exchange [(request (slice u8))] (-> i64)
+(defn exchange [(request String)] (-> i64)
   (let [a (alloc/malloc-allocator)
         (mut path) (ArrayList::new [u8] a)
         (mut line) (ArrayList::new [u8] a)
@@ -599,8 +599,9 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
             :else
               (do
                 (transport/close fd)
-                (print! (: 1 i32) (slice reply))
-                (if (reply-ok? (trimmed-line (slice reply))) 0 FAILED-EXIT))))))
+                (let [text (cast String (slice reply))]
+                  (print! (: 1 i32) text)
+                  (if (reply-ok? (trimmed-line text)) 0 FAILED-EXIT)))))))
 
 (defn main [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
   (args/init! argc argv)
@@ -632,4 +633,4 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
           :else
             (do
               (wire/close-object! (mut out))
-              (exchange (slice out))))))
+              (exchange (cast String (slice out)))))))

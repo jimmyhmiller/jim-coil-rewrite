@@ -11,7 +11,7 @@
 ;;; source text, so keep that alive while reading.
 (defstruct Reply [(doc json/Doc) (ok bool)])
 
-(defn parse [(source (slice u8))] (-> Reply)
+(defn parse [(source String)] (-> Reply)
   (try (let [d
                (try-or! (json/parse (alloc/malloc-allocator) (text/trim source))
                         (Reply
@@ -38,7 +38,7 @@
   (json/kind (token r i)))
 
 ;;; Member KEY of object I, or -1.
-(defn get [(r (ptr Reply)) (i i64) (key (slice u8))] (-> i64)
+(defn get [(r (ptr Reply)) (i i64) (key String)] (-> i64)
   (if (or (< i 0) (not (json/is-object? (token r i))))
       -1
       (json/object-get (.doc r) i key)))
@@ -72,7 +72,7 @@
           (and (>= c 65) (<= c 70)) (+ 10 (- c 65))
           :else -1)))
 
-(defn hex4 [(s (slice u8)) (at i64)] (-> i64)
+(defn hex4 [(s String) (at i64)] (-> i64)
   (if (> (+ at 4) (len s))
       -1
       (let [(mut v) 0
@@ -101,7 +101,7 @@
             (text/push-byte! out (p/cast u8 (| 128 (% cp 64)))))))
 
 ;;; Append the decoded contents of RAW (a JSON string body, escapes intact).
-(defn decode-into! [(raw (slice u8)) (out (ptr (ArrayList u8)))] (-> void)
+(defn decode-into! [(raw String) (out (ptr (ArrayList u8)))] (-> void)
   (let [(mut i) 0
         n (len raw)]
     (while (< (load i) n)
@@ -153,17 +153,17 @@
 ;;; Member KEY of object I decoded into OUT; appends DEFAULT when absent.
 (defn field-into! [(r (ptr Reply))
                    (i i64)
-                   (key (slice u8))
+                   (key String)
                    (out (ptr (ArrayList u8)))
-                   (default (slice u8))] (-> void)
+                   (default String)] (-> void)
   (when (not (string-into! r (get r i key) out)) (text/push-str! out default) 0)
   (do))
 
-(defn field-i64 [(r (ptr Reply)) (i i64) (key (slice u8)) (default i64)]
+(defn field-i64 [(r (ptr Reply)) (i i64) (key String) (default i64)]
   (-> i64)
   (i64-of r (get r i key) default))
 
-(defn field-bool [(r (ptr Reply)) (i i64) (key (slice u8)) (default bool)]
+(defn field-bool [(r (ptr Reply)) (i i64) (key String) (default bool)]
   (-> bool)
   (bool-of r (get r i key) default))
 

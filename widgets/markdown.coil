@@ -35,11 +35,11 @@
    ;; The resolved path of the open file, watched so edits show up live.
    (full (ArrayList u8))])
 
-(defn say! [(s (ptr Markdown)) (message (slice u8))] (-> void)
+(defn say! [(s (ptr Markdown)) (message String)] (-> void)
   (text/set-str! (field s status) message))
 
 ;;; ---- loading -----------------------------------------------------------------
-(defn load! [(s (ptr Markdown)) (path (slice u8))] (-> void)
+(defn load! [(s (ptr Markdown)) (path String)] (-> void)
   (if (= (len path) 0)
       (do
         (text/set-str! (field s doc) (welcome))
@@ -47,22 +47,22 @@
         (clear! (mut (.full s)))
         (say! s "welcome"))
       (let [(mut full) (ArrayList::new [u8] (alloc/malloc-allocator))]
-        (text/push-resolved! (mut full) (slice (.project s)) path)
-        (text/set-str! (field s full) (slice full))
+        (text/push-resolved! (mut full) (text/str (.project s)) path)
+        (text/set-str! (field s full) (text/str full))
         (try (let [bytes
                      (try-or! (fs/read-file (alloc/malloc-allocator)
-                                            (slice full))
+                                            (text/str full))
                               (do
                                 (text/set-str! (field s doc)
                                                "# Could not read file\n\n`")
-                                (text/push-str! (field s doc) (slice full))
+                                (text/push-str! (field s doc) (text/str full))
                                 (text/push-str! (field s doc) "`\n")
                                 (text/set-str! (field (field s state) path)
                                                path)
                                 (say! s "read failed")
                                 0))]
                (do
-                 (text/set-str! (field s doc) bytes)
+                 (text/set-str! (field s doc) (cast String bytes))
                  (alloc/free [u8] (alloc/malloc-allocator) bytes)
                  (text/set-str! (field (field s state) path) path)
                  (text/set-str! (field s draft) path)
@@ -77,12 +77,12 @@
 
 ;;; Drop MARKER where it appears an even number of times; an odd count is not
 ;;; emphasis (e.g. "5 * 3"), so the text stays as written.
-(defn strip-pair [(s (slice u8)) (marker (slice u8)) (out (ptr (ArrayList u8)))]
+(defn strip-pair [(s String) (marker String) (out (ptr (ArrayList u8)))]
   (-> void)
   (let [(mut count) 0
         (mut i) 0]
     (while (<= (+ (load i) (len marker)) (len s))
-      (if (= (subslice s (load i) (+ (load i) (len marker))) marker)
+      (if (= (String::sub s (load i) (+ (load i) (len marker))) marker)
           (do
             (set! count (+ (load count) 1))
             (set! i (+ (load i) (len marker))))
@@ -93,7 +93,7 @@
           (set! i 0)
           (while (< (load i) (len s))
             (if (and (<= (+ (load i) (len marker)) (len s))
-                     (= (subslice s (load i) (+ (load i) (len marker))) marker))
+                     (= (String::sub s (load i) (+ (load i) (len marker))) marker))
                 (set! i (+ (load i) (len marker)))
                 (do
                   (text/push-byte! out (get s (load i)))
@@ -101,7 +101,7 @@
           (do)))))
 
 ;;; [text](url) → "text (url)", ![alt](url) → "🖼 alt".
-(defn replace-links [(s (slice u8)) (out (ptr (ArrayList u8)))] (-> void)
+(defn replace-links [(s String) (out (ptr (ArrayList u8)))] (-> void)
   (let [(mut rest) s]
     (loop (let [r (load rest)
                 open (text/index-of r "](")]
@@ -112,21 +112,21 @@
                     (when (= (get r k) (: 91 u8)) (set! lb k) 0))
                   (if (< (load lb) 0)
                       (do
-                        (text/push-str! out (subslice r 0 (+ open 2)))
+                        (text/push-str! out (String::sub r 0 (+ open 2)))
                         (set! rest (text/from r (+ open 2)))
                         0)
                       (let [after (text/from r (+ open 2))
                             close (text/index-of after ")")]
                         (if (< close 0)
                             (do (text/push-str! out r) (break))
-                            (let [label (subslice r (+ (load lb) 1) open)
-                                  url (subslice after 0 close)
+                            (let [label (String::sub r (+ (load lb) 1) open)
+                                  url (String::sub after 0 close)
                                   image
                                     (and (> (load lb) 0)
                                          (= (get r (- (load lb) 1))
                                             (: 33 u8)))]
                               (text/push-str! out
-                                              (subslice r
+                                              (String::sub r
                                                         0
                                                         (if image
                                                             (- (load lb) 1)
@@ -144,34 +144,34 @@
                               0))))))))
     (do)))
 
-(defn clean-inline [(s (slice u8)) (out (ptr (ArrayList u8)))] (-> void)
+(defn clean-inline [(s String) (out (ptr (ArrayList u8)))] (-> void)
   (let [a (alloc/malloc-allocator)
         (mut one) (ArrayList::new [u8] a)
         (mut two) (ArrayList::new [u8] a)
         (mut three) (ArrayList::new [u8] a)]
     (replace-links s (mut one))
-    (strip-pair (slice one) "**" (mut two))
-    (strip-pair (slice two) "*" (mut three))
-    (strip-pair (slice three) "`" out)
+    (strip-pair (text/str one) "**" (mut two))
+    (strip-pair (text/str two) "*" (mut three))
+    (strip-pair (text/str three) "`" out)
     (free! (mut one))
     (free! (mut two))
     (free! (mut three))
     (do)))
 
 ;;; ---- block predicates ------------------------------------------------------
-(defn lead-spaces [(s (slice u8))] (-> i64)
+(defn lead-spaces [(s String)] (-> i64)
   (let [(mut i) 0]
     (while (and (< (load i) (len s)) (= (get s (load i)) (: 32 u8)))
       (set! i (+ (load i) 1)))
     (load i)))
 
-(defn bullet? [(s (slice u8))] (-> bool)
+(defn bullet? [(s String)] (-> bool)
   (or (text/starts-with? s "- ")
       (text/starts-with? s "* ")
       (text/starts-with? s "+ ")))
 
 ;;; Length of a leading "N." marker, or 0.
-(defn ordered-marker [(s (slice u8))] (-> i64)
+(defn ordered-marker [(s String)] (-> i64)
   (let [(mut i) 0]
     (while (and (< (load i) (len s))
                 (let [c (p/cast i64 (get s (load i)))]
@@ -183,7 +183,7 @@
         (+ (load i) 1)
         0)))
 
-(defn rule? [(s (slice u8))] (-> bool)
+(defn rule? [(s String)] (-> bool)
   (let [t (text/trim s)
         (mut count) 0
         (mut ok) (> (len t) 0)
@@ -200,7 +200,7 @@
               :else (set! ok false))))
     (and (load ok) (>= (load count) 3))))
 
-(defn table-separator? [(s (slice u8))] (-> bool)
+(defn table-separator? [(s String)] (-> bool)
   (let [t (text/trim s)
         (mut ok) (and (> (len t) 0) (text/contains? t "-"))]
     (for [i 0 (len t)]
@@ -208,7 +208,7 @@
         (when (not (or (= c 124) (= c 58) (= c 45) (= c 32))) (set! ok false) 0)))
     (load ok)))
 
-(defn heading-level [(s (slice u8))] (-> i64)
+(defn heading-level [(s String)] (-> i64)
   (let [(mut n) 0]
     (while (and (< (load n) (len s)) (= (get s (load n)) (: 35 u8)))
       (set! n (+ (load n) 1)))
@@ -218,7 +218,7 @@
         (load n)
         0)))
 
-(defn starts-block? [(raw (slice u8))] (-> bool)
+(defn starts-block? [(raw String)] (-> bool)
   (let [s (text/trim raw)]
     (or (= (len s) 0)
         (> (heading-level s) 0)
@@ -230,34 +230,34 @@
         (> (ordered-marker s) 0))))
 
 ;;; Cells of a pipe-table row, cleaned, appended to CELLS as byte ranges of OUT.
-(defn row-cells [(line (slice u8))
+(defn row-cells [(line String)
                  (out (ptr (ArrayList u8)))
                  (cells (ptr (ArrayList text/Span)))] (-> void)
   (let [t0 (text/trim line)
         t1 (if (text/starts-with? t0 "|") (text/from t0 1) t0)
-        t (if (text/ends-with? t1 "|") (subslice t1 0 (- (len t1) 1)) t1)
+        t (if (text/ends-with? t1 "|") (String::sub t1 0 (- (len t1) 1)) t1)
         (mut start) 0]
     (clear! (mut cells))
     (for [i 0 (+ (len t) 1)]
       (when (or (= i (len t)) (= (get t i) (: 124 u8)))
         (let [at (len (load out))]
-          (clean-inline (text/trim (subslice t (load start) i)) out)
+          (clean-inline (text/trim (String::sub t (load start) i)) out)
           (push! (mut cells) (text/Span :at at :len (- (len (load out)) at)))
           (set! start (+ i 1)))
         0))
     (do)))
 
 ;;; ---- rendering ---------------------------------------------------------------
-(defn paragraph! [(ui (ptr Ui)) (raw (slice u8)) (size f64) (color i64)]
+(defn paragraph! [(ui (ptr Ui)) (raw String) (size f64) (color i64)]
   (-> void)
   (let [(mut clean) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (clean-inline raw (mut clean))
-    (text! ui (slice clean) size color false)
+    (text! ui (text/str clean) size color false)
     (wrap! ui)
     (free! (mut clean))
     (do)))
 
-(defn heading! [(ui (ptr Ui)) (level i64) (raw (slice u8))] (-> void)
+(defn heading! [(ui (ptr Ui)) (level i64) (raw String)] (-> void)
   (let [(mut clean) (ArrayList::new [u8] (alloc/malloc-allocator))
         size
           (cond (= level 1) 25.0
@@ -269,14 +269,14 @@
     (clean-inline raw (mut clean))
     (vstack! ui 4.0 0.0)
     (margin! ui (if (<= level 2) 10.0 6.0) 0.0 0.0 0.0)
-    (text! ui (slice clean) size gv/INK true)
+    (text! ui (text/str clean) size gv/INK true)
     (wrap! ui)
     (when (<= level 2) (divider! ui) 0)
     (end! ui)
     (free! (mut clean))
     (do)))
 
-(defn code-block! [(ui (ptr Ui)) (code (slice u8))] (-> void)
+(defn code-block! [(ui (ptr Ui)) (code String)] (-> void)
   (vstack! ui 0.0 0.0)
   (bg! ui gv/PANEL)
   (radius! ui 8.0)
@@ -287,7 +287,7 @@
   (end! ui))
 
 (defn table-block! [(ui (ptr Ui))
-                    (doc (slice u8))
+                    (doc String)
                     (lines (ptr (ArrayList text/Span)))
                     (first i64)
                     (last i64)] (-> void)
@@ -314,7 +314,7 @@
                (cond (= row first) 0x1e2530 (= (% row 2) 0) 0x161a21 :else NONE))
           (text! ui
                  (if (< c (len cells))
-                     (text/span-text (slice out) (get cells c))
+                     (text/span-text (text/str out) (get cells c))
                      "")
                  13.0
                  gv/INK
@@ -329,8 +329,8 @@
 
 (defn list-item! [(ui (ptr Ui))
                   (indent i64)
-                  (marker (slice u8))
-                  (content (slice u8))] (-> void)
+                  (marker String)
+                  (content String)] (-> void)
   (hstack! ui 6.0 0.0)
   (align! ui START)
   (when (> indent 0) (spacer! ui (* 8.0 (p/cast f64 indent))) 0)
@@ -340,7 +340,7 @@
   (end! ui))
 
 ;;; Render the Markdown in DOC as a column of blocks.
-(defn blocks! [(ui (ptr Ui)) (doc (slice u8))] (-> void)
+(defn blocks! [(ui (ptr Ui)) (doc String)] (-> void)
   (let [a (alloc/malloc-allocator)
         (mut lines) (ArrayList::new [text/Span] a)
         (mut buffer) (ArrayList::new [u8] a)
@@ -353,7 +353,7 @@
             n (len lines)]
         (cond (= (len s) 0) (set! i (+ (load i) 1))
               (or (text/starts-with? s "```") (text/starts-with? s "~~~"))
-                (let [fence (subslice s 0 3)
+                (let [fence (String::sub s 0 3)
                       (mut j) (+ (load i) 1)]
                   (clear! (mut buffer))
                   (while (and (< (load j) n)
@@ -367,7 +367,7 @@
                     (text/push-str! (mut buffer)
                                     (text/span-text doc (get lines (load j))))
                     (set! j (+ (load j) 1)))
-                  (code-block! ui (slice buffer))
+                  (code-block! ui (text/str buffer))
                   (set! i (+ (load j) 1)))
               (> (heading-level s) 0)
                 (let [level (heading-level s)]
@@ -412,10 +412,10 @@
                   (bg! ui gv/ACCENT)
                   (radius! ui 2.0)
                   (end! ui)
-                  (let [(mut inner) (text/owned (slice buffer))]
+                  (let [(mut inner) (text/owned (text/str buffer))]
                     (vstack! ui 0.0 0.0)
                     (grow! ui 1.0)
-                    (blocks! ui (slice inner))
+                    (blocks! ui (text/str inner))
                     (end! ui)
                     (free! (mut inner)))
                   (end! ui)
@@ -438,7 +438,7 @@
                           (list-item! ui indent "•" (text/from s2 2))
                           (list-item! ui
                                       indent
-                                      (subslice s2 0 m)
+                                      (String::sub s2 0 m)
                                       (text/trim (text/from s2 m)))))
                     (set! j (+ (load j) 1)))
                   (end! ui)
@@ -457,7 +457,7 @@
                                                                (get lines
                                                                     (load j)))))
                     (set! j (+ (load j) 1)))
-                  (paragraph! ui (slice buffer) 14.0 gv/INK)
+                  (paragraph! ui (text/str buffer) 14.0 gv/INK)
                   (set! i (load j))))))
     (end! ui)
     (free! (mut lines))
@@ -467,42 +467,42 @@
 (impl Widget Markdown
   (render [(self (ptr Markdown)) (ui (ptr Ui))]
     (-> void)
-    (when (> (len (.full self)) 0) (watch! ui (slice (.full self))) 0)
+    (when (> (len (.full self)) 0) (watch! ui (text/str (.full self))) 0)
     (title! ui
             (if (> (len (.path (.state self))) 0)
-                (text/basename (slice (.path (.state self))))
+                (text/basename (text/str (.path (.state self))))
                 "Markdown"))
     (vstack! ui 12.0 14.0)
     (hstack! ui 8.0 0.0)
     (text! ui "▤ markdown" 13.0 gv/INK true)
     (input! ui
             "path"
-            (slice (.draft self))
+            (text/str (.draft self))
             "path to .md … (Return to load)")
     (grow! ui 1.0)
     (button! ui "load" "Load")
     (button! ui "reload" "↻")
-    (text! ui (slice (.status self)) 11.0 gv/MUTED false)
+    (text! ui (text/str (.status self)) 11.0 gv/MUTED false)
     (end! ui)
     (divider! ui)
-    (blocks! ui (slice (.doc self)))
+    (blocks! ui (text/str (.doc self)))
     (end! ui))
   (event [(self (ptr Markdown)) (e (ptr Event))]
     (-> void)
     (cond (changed? e "path") (text/set-str! (field self draft) (.text e))
           (files-changed? e)
-            (let [(mut path) (text/owned (slice (.path (.state self))))]
-              (load! self (slice path))
+            (let [(mut path) (text/owned (text/str (.path (.state self))))]
+              (load! self (text/str path))
               (free! (mut path))
               (do))
           (or (clicked? e "load") (submitted? e "path"))
-            (let [(mut path) (text/owned (text/trim (slice (.draft self))))]
-              (load! self (slice path))
+            (let [(mut path) (text/owned (text/trim (text/str (.draft self))))]
+              (load! self (text/str path))
               (free! (mut path))
               (do))
           (clicked? e "reload")
-            (let [(mut path) (text/owned (slice (.path (.state self))))]
-              (load! self (slice path))
+            (let [(mut path) (text/owned (text/str (.path (.state self))))]
+              (load! self (text/str path))
               (free! (mut path))
               (do))
           :else (do)))
@@ -523,7 +523,7 @@
     (alloc/destroy [Markdown] (alloc/malloc-allocator) self)
     (do)))
 
-(defn welcome [] (-> (slice u8))
+(defn welcome [] (-> String)
   "# Markdown widget
 
 Renders **Markdown** as widget elements, written in *Coil*. Type a path in
@@ -547,7 +547,7 @@ long documents just keep going.
 ## Code
 
 ```
-(defn hello [(name (slice u8))] (-> void)
+(defn hello [(name String)] (-> void)
   (println \"hi, {}\" name))
 ```
 
@@ -573,18 +573,18 @@ Open something real: try `README.md` in this project.
   (let [a (alloc/malloc-allocator)
         args (text/trim (get-text saved "jim.args" ""))
         ; Owned: load! rewrites the state's path from it.
-        (mut path) (text/owned (if (> (len args) 0) args (slice (.path state))))
+        (mut path) (text/owned (if (> (len args) 0) args (text/str (.path state))))
         s
           (alloc/box! a
                       Markdown
                       (Markdown
                         :doc (ArrayList::new [u8] a)
                         :state state
-                        :draft (text/owned (slice path))
+                        :draft (text/owned (text/str path))
                         :project (text/owned (get-text saved "jim.dir" "."))
                         :status (ArrayList::new [u8] a)
                         :full (ArrayList::new [u8] a)))]
-    (load! s (slice path))
+    (load! s (text/str path))
     (free! (mut path))
     s))
 

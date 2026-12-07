@@ -51,10 +51,10 @@
 
 (defstruct Lexer [(lang i64) (in-block bool)])
 
-(defn ext? [(path (slice u8)) (e (slice u8))] (-> bool)
+(defn ext? [(path String) (e String)] (-> bool)
   (text/ends-with? path e))
 
-(defn language [(path (slice u8))] (-> i64)
+(defn language [(path String)] (-> i64)
   (cond (ext? path ".rs") LANG-RUST
         (or (ext? path ".coil")
             (ext? path ".clj")
@@ -90,7 +90,7 @@
           LANG-TOML
         :else LANG-NONE))
 
-(defn lexer [(path (slice u8))] (-> Lexer)
+(defn lexer [(path String)] (-> Lexer)
   (Lexer :lang (language path) :in-block false))
 
 (defn c-like? [(lang i64)] (-> bool)
@@ -104,13 +104,13 @@
 (defn hash-comments? [(lang i64)] (-> bool)
   (or (= lang LANG-PYTHON) (= lang LANG-SHELL) (= lang LANG-TOML)))
 
-(defn one-of? [(word (slice u8)) (words (slice (slice u8)))] (-> bool)
+(defn one-of? [(word String) (words (slice String))] (-> bool)
   (let [(mut found) false]
     (for [i 0 (len words)]
       (when (= word (get words i)) (set! found true) 0))
     (load found)))
 
-(defn keyword? [(lang i64) (w (slice u8))] (-> bool)
+(defn keyword? [(lang i64) (w String)] (-> bool)
   (cond (= lang LANG-RUST)
           (one-of? w
                    ["fn"
@@ -444,13 +444,13 @@
                (= c 61)
                (= c 43)))))
 
-(defn byte-at [(line (slice u8)) (i i64)] (-> i64)
+(defn byte-at [(line String) (i i64)] (-> i64)
   (if (< i (len line)) (p/cast i64 (get line i)) -1))
 
 (defn upper? [(c i64)] (-> bool)
   (and (>= c 65) (<= c 90)))
 
-(defn all-caps? [(w (slice u8))] (-> bool)
+(defn all-caps? [(w String)] (-> bool)
   (let [(mut ok) (> (len w) 1)]
     (for [i 0 (len w)]
       (let [c (p/cast i64 (get w i))]
@@ -488,7 +488,7 @@
 ;;; Append runs covering LINE to OUT. Run offsets are BASE + index into LINE,
 ;;; so a caller whose lines live in one big buffer can pass their offset.
 (defn line! [(lx (ptr Lexer))
-             (line (slice u8))
+             (line String)
              (base i64)
              (out (ptr (ArrayList Run)))] (-> void)
   (let [lang (.lang lx)
@@ -557,7 +557,7 @@
                   (while (and (< (load j) n)
                               (word-char? lang (byte-at line (load j))))
                     (set! j (+ (load j) 1)))
-                  (let [w (subslice line start (load j))
+                  (let [w (String::sub line start (load j))
                         next (byte-at line (load j))
                         kind
                           (cond (keyword? lang w) KEYWORD

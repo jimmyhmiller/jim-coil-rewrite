@@ -52,9 +52,9 @@ restarts. Save it as `widgets/guide-hello.coil` and open it with
     (title! ui "Hello")
     (vstack! ui 10.0 14.0)
     (text! ui "Hello, " 15.0 0xe6e9f0 true)
-    (append! ui (slice (.name (.state self))))
+    (append! ui (text/str (.name (.state self))))
     (hstack! ui 8.0 0.0)
-    (input! ui "name" (slice (.name (.state self))) "your name")
+    (input! ui "name" (text/str (.name (.state self))) "your name")
     (grow! ui 1.0)
     (button! ui "wave" "Wave")
     (key! ui "w")
@@ -109,6 +109,14 @@ Every widget has the same parts:
   - `destroy!` frees everything the widget owns.
 - **`boot`**, which builds the widget from a saved `Snapshot` and stores it in `out`.
   Jim calls it when the pane opens, after each save of the file, and after a restart.
+
+## Text
+
+The API takes and gives text as `String`, Coil's immutable text; a string literal is
+one. Text a widget keeps and changes lives in an `(ArrayList u8)` built with
+`jim.widget-kit.text` (`set-str!`, `push-str!`, `push-i64!`, …), and `(text/str buf)`
+hands it to the API. A file's contents arrive from `fs/read-file` as bytes, a
+`(slice u8)`: `(cast String bytes)` once, where you read them as text.
 
 ## Rendering
 
@@ -256,14 +264,14 @@ This widget shows the project's latest commit. Open it with `guide-head`.
 (defstruct Head [(job proc/Job) (dir (ArrayList u8)) (line (ArrayList u8))])
 
 (defn refresh! [(h (ptr Head))] (-> void)
-  (proc/start! (field h job) ["git" "log" "-1" "--oneline"] (slice (.dir h)) 0))
+  (proc/start! (field h job) ["git" "log" "-1" "--oneline"] (text/str (.dir h)) 0))
 
 (impl Widget Head
   (render [(self (ptr Head)) (ui (ptr Ui))]
     (-> void)
     (vstack! ui 8.0 14.0)
     (text! ui
-           (if (proc/running? (field self job)) "Reading…" (slice (.line self)))
+           (if (proc/running? (field self job)) "Reading…" (text/str (.line self)))
            13.0
            0xe6e9f0
            false)
@@ -315,7 +323,7 @@ To keep up with changes outside the widget:
 
 | Module | Has |
 |---|---|
-| `jim.widget-kit.text` | byte-string helpers: `set-str!`, `push-str!`, `owned`, `trim`, `lines!`, `basename`, `dirname`, `push-resolved!` (a path relative to the project) |
+| `jim.widget-kit.text` | text helpers: `str` (the text in an owned buffer), `set-str!`, `push-str!`, `owned`, `trim`, `lines!`, `basename`, `dirname`, `push-resolved!` (a path relative to the project) |
 | `jim.widget-kit.proc` | child processes that never block |
 | `jim.widget-kit.live` | coalescing refreshes after outside changes |
 | `jim.widget-kit.json` | reading JSON replies, such as `jimctl`'s |
