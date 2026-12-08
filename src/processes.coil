@@ -102,7 +102,7 @@
   (try (let [_ (try-or! (sync/Mutex::unlock! (field l lock)) 0)] 0))
   (do))
 
-(defn owned [(s (slice u8))] (-> (ArrayList u8))
+(defn owned [(s String)] (-> (ArrayList u8))
   (let [(mut b) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (extend! (mut b) (data s) (len s))
     (push! (mut b) (: 0 u8))
@@ -276,7 +276,7 @@
 (defn proc-of [(handle i64)] (-> (ptr Proc))
   (p/cast (ptr Proc) handle))
 
-(defn spawn-process [(argv (slice (slice u8))) (cwd (slice u8))] (-> i64)
+(defn spawn-process [(argv (slice String)) (cwd String)] (-> i64)
   (let [l (launcher)
         a (alloc/malloc-allocator)
         proc (alloc/box! a Proc (zeroed Proc))]
@@ -304,7 +304,7 @@
           program
             (if (> (len (.argv proc)) 0)
                 (let [b (get (.argv proc) 0)]
-                  (subslice (slice b) 0 (- (len b) 1)))
+                  (cast String (subslice (slice b) 0 (- (len b) 1))))
                 "")]
       (extend! (mut out) (data message) (len message))
       (extend! (mut out) (data program) (len program))

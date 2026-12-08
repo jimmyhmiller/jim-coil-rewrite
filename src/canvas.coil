@@ -761,9 +761,10 @@
           0)))
     (load edge)))
 
-(defn bytes-of [(s (ptr i8))] (-> (slice u8))
+(defn text-of [(s (ptr i8))] (-> String)
   (let [bytes (utf8 s)]
-    (slice::new (p/cast (ptr u8) bytes) (p/cast i64 (strlen bytes)))))
+    (cast String
+          (slice::new (p/cast (ptr u8) bytes) (p/cast i64 (strlen bytes))))))
 
 (defn widget-title [(v (ptr Pane))] (-> (ptr i8))
   (let [chosen (widget-view/title (.widget v))]
@@ -786,8 +787,8 @@
     (set! (.widget v)
           (widget-view/create! (.view v)
                                (content-bounds bounds)
-                               (bytes-of spec)
-                               (bytes-of (.directory c))
+                               (text-of spec)
+                               (text-of (.directory c))
                                state))
     (widget-view/take-title-change! (.widget v))
     (add-chrome! c v (widget-title v))
@@ -801,8 +802,8 @@
     (set! (.widget v)
           (widget-view/create! (.view v)
                                (content-bounds bounds)
-                               (bytes-of spec)
-                               (bytes-of (.directory c))
+                               (text-of spec)
+                               (text-of (.directory c))
                                (nil)))
     (widget-view/take-title-change! (.widget v))
     (attach-chrome! c v (widget-title v))
@@ -817,7 +818,7 @@
     (load found)))
 
 ;;; The widget pane running SPEC, or no-pane.
-(defn widget-pane [(c (ptr Canvas)) (spec (slice u8))] (-> (ptr Pane))
+(defn widget-pane [(c (ptr Canvas)) (spec String)] (-> (ptr Pane))
   (let [(mut found) (no-pane)]
     (for [i 0 (count c)]
       (let [v (pane c i)]
@@ -851,7 +852,7 @@
   (take-keyboard! c v)
   (project! c))
 
-(defn copy-to-clipboard! [(text (slice u8))] (-> void)
+(defn copy-to-clipboard! [(text String)] (-> void)
   (let [board
           (msg (ptr i8) (class c"NSPasteboard") (sel c"generalPasteboard") [])]
     (msg i64 board (sel c"clearContents") [])

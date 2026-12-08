@@ -7,7 +7,7 @@
 ;;; connection that carries one request and one reply. Both sides build their JSON here.
 (const MAX-REQUEST 1048576)
 
-(defn push-str! [(out (ptr (ArrayList u8))) (s (slice u8))] (-> void)
+(defn push-str! [(out (ptr (ArrayList u8))) (s String)] (-> void)
   (extend! out (data s) (len s)))
 
 (defn push-byte! [(out (ptr (ArrayList u8))) (b u8)] (-> void)
@@ -18,7 +18,7 @@
 
 ;;; The length of the well-formed UTF-8 sequence at S[I], or 0 if none starts there:
 ;;; shortest form, no surrogates, nothing past U+10FFFF (RFC 3629 §4).
-(defn utf8-sequence [(s (slice u8)) (i i64)] (-> i64)
+(defn utf8-sequence [(s String) (i i64)] (-> i64)
   (let [lead (p/cast i64 (get s i))
         width
           (cond
@@ -51,7 +51,7 @@
 
 ;;; S as a JSON string. Well-formed UTF-8 passes through, and each byte that isn't
 ;;; part of it becomes U+FFFD, so the reply is valid JSON whatever S holds.
-(defn push-string! [(out (ptr (ArrayList u8))) (s (slice u8))] (-> void)
+(defn push-string! [(out (ptr (ArrayList u8))) (s String)] (-> void)
   (push-byte! out (: 34 u8))
   (let [(mut i) 0]
     (while (< (load i) (len s))
@@ -70,7 +70,7 @@
             (push-byte! out (hex-digit (/ value 16)))
             (push-byte! out (hex-digit (% value 16))))
           (= width 0) (push-str! out "\\ufffd")
-          :else (push-str! out (subslice s (load i) (+ (load i) width))))
+          :else (push-str! out (String::sub s (load i) (+ (load i) width))))
         (set! i (+ (load i) (if (= width 0) 1 width)))))
     (push-byte! out (: 34 u8))))
 
@@ -98,46 +98,46 @@
                  (!= last (: 58 u8)))
         (push-byte! out (: 44 u8))))))
 
-(defn key! [(out (ptr (ArrayList u8))) (name (slice u8))] (-> void)
+(defn key! [(out (ptr (ArrayList u8))) (name String)] (-> void)
   (comma! out)
   (push-string! out name)
   (push-byte! out (: 58 u8)))
 
 (defn field-string! [(out (ptr (ArrayList u8)))
-                     (name (slice u8))
-                     (value (slice u8))] (-> void)
+                     (name String)
+                     (value String)] (-> void)
   (key! out name)
   (push-string! out value))
 
-(defn field-i64! [(out (ptr (ArrayList u8))) (name (slice u8)) (value i64)]
+(defn field-i64! [(out (ptr (ArrayList u8))) (name String) (value i64)]
   (-> void)
   (key! out name)
   (push-i64! out value))
 
-(defn field-bool! [(out (ptr (ArrayList u8))) (name (slice u8)) (value bool)]
+(defn field-bool! [(out (ptr (ArrayList u8))) (name String) (value bool)]
   (-> void)
   (key! out name)
   (push-str! out (if value "true" "false")))
 
-(defn field-null! [(out (ptr (ArrayList u8))) (name (slice u8))] (-> void)
+(defn field-null! [(out (ptr (ArrayList u8))) (name String)] (-> void)
   (key! out name)
   (push-str! out "null"))
 
 ;;; A string element of the array just opened.
-(defn element-string! [(out (ptr (ArrayList u8))) (value (slice u8))] (-> void)
+(defn element-string! [(out (ptr (ArrayList u8))) (value String)] (-> void)
   (comma! out)
   (push-string! out value))
 
 ;;; Open a container as a new member or element: pass the member's name, or "" for an
 ;;; element of an array.
-(defn open-object! [(out (ptr (ArrayList u8))) (name (slice u8))] (-> void)
+(defn open-object! [(out (ptr (ArrayList u8))) (name String)] (-> void)
   (if (> (len name) 0) (key! out name) (comma! out))
   (push-byte! out (: 123 u8)))
 
 (defn close-object! [(out (ptr (ArrayList u8)))] (-> void)
   (push-byte! out (: 125 u8)))
 
-(defn open-array! [(out (ptr (ArrayList u8))) (name (slice u8))] (-> void)
+(defn open-array! [(out (ptr (ArrayList u8))) (name String)] (-> void)
   (key! out name)
   (push-byte! out (: 91 u8)))
 
@@ -145,14 +145,14 @@
   (push-byte! out (: 93 u8)))
 
 ;;; A whole reply saying the request failed because of PROBLEM.
-(defn push-failure! [(out (ptr (ArrayList u8))) (problem (slice u8))] (-> void)
+(defn push-failure! [(out (ptr (ArrayList u8))) (problem String)] (-> void)
   (push-byte! out (: 123 u8))
   (field-bool! out "ok" false)
   (field-string! out "error" problem)
   (close-object! out))
 
 ;;; A whole reply saying the request worked, with FIELDS as its members after "ok".
-(defn push-success! [(out (ptr (ArrayList u8))) (fields (slice u8))] (-> void)
+(defn push-success! [(out (ptr (ArrayList u8))) (fields String)] (-> void)
   (push-byte! out (: 123 u8))
   (field-bool! out "ok" true)
   (when (> (len fields) 0)

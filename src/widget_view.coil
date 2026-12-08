@@ -68,7 +68,7 @@
 
 ;;; ---- AppKit helpers --------------------------------------------------------
 ;;; BYTES as an NSString, or nil when they are not UTF-8.
-(defn utf8-string [(bytes (slice u8))] (-> (ptr i8))
+(defn utf8-string [(bytes String)] (-> (ptr i8))
   (let [s
           (msg (ptr i8)
                (msg (ptr i8) (class c"NSString") (sel c"alloc") [])
@@ -80,7 +80,7 @@
     (if (= (p/cast i64 s) 0) s (msg (ptr i8) s (sel c"autorelease") []))))
 
 ;;; The length of the well-formed UTF-8 sequence at I in BYTES, or 0 if none starts there.
-(defn utf8-sequence [(bytes (slice u8)) (i i64)] (-> i64)
+(defn utf8-sequence [(bytes String) (i i64)] (-> i64)
   (let [b (p/cast i64 (get bytes i))
         need
           (cond
@@ -105,7 +105,7 @@
 
 ;;; BYTES as an NSString, each byte that is not part of well-formed UTF-8 shown as
 ;;; U+FFFD, so output from a program never goes missing for one stray byte.
-(defn string [(bytes (slice u8))] (-> (ptr i8))
+(defn string [(bytes String)] (-> (ptr i8))
   (let [s (utf8-string bytes)]
     (if (!= (p/cast i64 s) 0)
         s
@@ -121,18 +121,18 @@
                     (set! i (+ (load i) 1)))
                   (do
                     (extend! (mut clean)
-                             (data (subslice bytes (load i) (+ (load i) n)))
+                             (data (String::sub bytes (load i) (+ (load i) n)))
                              n)
                     (set! i (+ (load i) n))))))
-          (let [result (utf8-string (slice clean))]
+          (let [result (utf8-string (cast String (slice clean)))]
             (ArrayList::free! (mut clean))
             result)))))
 
-(defn string-bytes [(s (ptr i8))] (-> (slice u8))
+(defn string-bytes [(s (ptr i8))] (-> String)
   (let [c (utf8 s)]
     (if (= (p/cast i64 c) 0)
         ""
-        (slice::new (p/cast (ptr u8) c) (p/cast i64 (strlen c))))))
+        (cast String (slice::new (p/cast (ptr u8) c) (p/cast i64 (strlen c)))))))
 
 (defn rgb [(value i64)] (-> (ptr i8))
   (color (/ (p/cast f64 (% (/ value 65536) 256)) 255.0)
@@ -225,20 +225,20 @@
 (defn node-font [(n (ptr api/Node))] (-> (ptr i8))
   (font (.size n) (.bold n) (.mono n)))
 
-(defn measure-line [(text (slice u8)) (f (ptr i8))] (-> Size)
+(defn measure-line [(text String) (f (ptr i8))] (-> Size)
   (msg Size (string text) (sel c"sizeWithAttributes:") [(ptr i8)] (attrs f 0)))
 
-(defn text-w [(text (slice u8)) (f (ptr i8))] (-> f64)
+(defn text-w [(text String) (f (ptr i8))] (-> f64)
   (let [s (line-size text f)] (.w s)))
 
-(defn text-h [(text (slice u8)) (f (ptr i8))] (-> f64)
+(defn text-h [(text String) (f (ptr i8))] (-> f64)
   (let [s (line-size text f)] (.h s)))
 
 (defn rect-h [(r Rect)] (-> f64)
   (.h r))
 
 ;;; Height of TEXT wrapped to WIDTH (at least 1).
-(defn measure-wrapped [(text (slice u8)) (f (ptr i8)) (width f64)] (-> f64)
+(defn measure-wrapped [(text String) (f (ptr i8)) (width f64)] (-> f64)
   (let [r
           (msg Rect
                (string text)
@@ -283,7 +283,7 @@
     c))
 
 ;;; FNV-1a over TEXT, mixed with the font and the width to 1/64 point.
-(defn measure-key [(text (slice u8)) (f (ptr i8)) (width f64)] (-> i64)
+(defn measure-key [(text String) (f (ptr i8)) (width f64)] (-> i64)
   (let [(mut h) -3750763034362895579]
     (for [i 0 (len text)]
       (set! h
@@ -293,20 +293,20 @@
 
 (defn measured-matches? [(c (ptr MeasureCache))
                          (m (ptr Measured))
-                         (text (slice u8))
+                         (text String)
                          (f (ptr i8))
                          (width f64)] (-> bool)
   (and (= (.font m) (p/cast i64 f))
        (= (.width m) width)
        (= (.text-len m) (len text))
-       (= (subslice (slice (.bytes c))
-                    (.text-at m)
-                    (+ (.text-at m) (.text-len m)))
+       (= (String::sub (widgets/str (.bytes c))
+                       (.text-at m)
+                       (+ (.text-at m) (.text-len m)))
           text)))
 
 ;;; TEXT's size in font F: one line when WIDTH is NO-WRAP, else wrapped to
 ;;; WIDTH (only the height is meaningful then).
-(defn text-size [(text (slice u8)) (f (ptr i8)) (width f64)] (-> Size)
+(defn text-size [(text String) (f (ptr i8)) (width f64)] (-> Size)
   (let [c (measure-cache)
         key (measure-key text f width)
         hit
@@ -341,11 +341,11 @@
                      :h (.h size))))
           size))))
 
-(defn line-size [(text (slice u8)) (f (ptr i8))] (-> Size)
+(defn line-size [(text String) (f (ptr i8))] (-> Size)
   (text-size text f NO-WRAP))
 
 ;;; Height of TEXT wrapped to WIDTH.
-(defn wrapped-height [(text (slice u8)) (f (ptr i8)) (width f64)] (-> f64)
+(defn wrapped-height [(text String) (f (ptr i8)) (width f64)] (-> f64)
   (.h (text-size text f width)))
 
 ;;; ---- warming text rendering ------------------------------------------------------
@@ -1053,13 +1053,13 @@
         (: 1 i8))
       (: 0 i8)))
 
-(defn tag-view! [(w (ptr WidgetPane)) (v (ptr i8)) (id (slice u8))] (-> void)
+(defn tag-view! [(w (ptr WidgetPane)) (v (ptr i8)) (id String)] (-> void)
   (objc_setAssociatedObject v (pane-key) (p/cast (ptr i8) w) 0)
   ; OBJC_ASSOCIATION_RETAIN_NONATOMIC: the view keeps its id string.
   (objc_setAssociatedObject v (id-key) (string id) 1)
   (do))
 
-(defn make-field! [(w (ptr WidgetPane)) (kind i64) (id (slice u8))] (-> Field)
+(defn make-field! [(w (ptr WidgetPane)) (kind i64) (id String)] (-> Field)
   (let [a (alloc/malloc-allocator)
         (mut owned) (ArrayList::new [u8] a)]
     (extend! (mut owned) (data id) (len id))
@@ -1130,11 +1130,11 @@
             :given (ArrayList::new [u8] a)
             :seen true)))))
 
-(defn find-field [(w (ptr WidgetPane)) (kind i64) (id (slice u8))] (-> i64)
+(defn find-field [(w (ptr WidgetPane)) (kind i64) (id String)] (-> i64)
   (let [(mut found) -1]
     (for [i 0 (len (.fields w))]
       (let [f (elem (field w fields) i)]
-        (when (and (= (.kind f) kind) (= (slice (.id f)) id))
+        (when (and (= (.kind f) kind) (= (widgets/str (.id f)) id))
           (set! found i)
           0)))
     (load found)))
@@ -1253,7 +1253,7 @@
                     (and (> (rect-h (intersect b clip)) 0.0)
                          (or (= (.dialog w) api/NONE) (inside-dialog? w i)))
                   given (api/node-text u n)
-                  changed (not (= given (slice (.given f))))
+                  changed (not (= given (cast String (slice (.given f)))))
                   ; Going read-only drops anything typed into the field.
                   refill (or (configure-field! f n) changed)
                   ; A field being edited keeps its text unless the widget
@@ -1329,7 +1329,7 @@
 ;;; ---- rendering -------------------------------------------------------------
 (defn note-title! [(w (ptr WidgetPane))] (-> void)
   (let [t (api/title (ui w))]
-    (when (not (= t (slice (.title w))))
+    (when (not (= t (widgets/str (.title w))))
       (clear! (mut (.title w)))
       (extend! (mut (.title w)) (data t) (len t))
       (set! (.title-dirty w) true)
@@ -1385,7 +1385,7 @@
     (msg i64 path (sel c"stroke") []))
   (do))
 
-(defn draw-text! [(text (slice u8)) (at Point) (f (ptr i8)) (color i64)]
+(defn draw-text! [(text String) (at Point) (f (ptr i8)) (color i64)]
   (-> void)
   (msg i64
        (string text)
@@ -1395,7 +1395,7 @@
        (attrs f color))
   (do))
 
-(defn draw-wrapped! [(text (slice u8)) (r Rect) (f (ptr i8)) (color i64)]
+(defn draw-wrapped! [(text String) (r Rect) (f (ptr i8)) (color i64)]
   (-> void)
   (msg i64
        (string text)
@@ -1813,20 +1813,20 @@
     0)
   (do))
 
-(defn line-at [(text (slice u8)) (n i64)] (-> (slice u8))
+(defn line-at [(text String) (n i64)] (-> String)
   (let [(mut start) 0
         (mut seen) 0
         (mut found) ""]
     (for [i 0 (+ (len text) 1)]
       (when (or (= i (len text)) (= (get text i) (: 10 u8)))
-        (when (= (load seen) n) (set! found (subslice text (load start) i)) 0)
+        (when (= (load seen) n) (set! found (String::sub text (load start) i)) 0)
         (set! seen (+ (load seen) 1))
         (set! start (+ i 1))
         0))
     (load found)))
 
-(defn starts-with? [(s (slice u8)) (prefix (slice u8))] (-> bool)
-  (and (>= (len s) (len prefix)) (= (subslice s 0 (len prefix)) prefix)))
+(defn starts-with? [(s String) (prefix String)] (-> bool)
+  (and (>= (len s) (len prefix)) (= (String::sub s 0 (len prefix)) prefix)))
 
 ;;; FSEvents callback, on the main run loop: tell the widget which paths
 ;;; changed, then re-render.
@@ -1844,8 +1844,8 @@
         (when (> k 0) (push! (mut changed) (: 10 u8)) 0)
         (extend! (mut changed) (p/cast (ptr u8) c) (p/cast i64 (strlen c)))))
     ; Name the watch that covers the first change.
-    (let [first (line-at (slice changed) 0)
-          key (slice (.watch-key w))
+    (let [first (line-at (widgets/str changed) 0)
+          key (widgets/str (.watch-key w))
           (mut watched) (line-at key 0)
           (mut k) 0]
       (loop (let [candidate (line-at key (load k))]
@@ -1854,7 +1854,7 @@
                 (starts-with? first candidate)
                 (do (set! watched candidate) (break))
                 :else (set! k (+ (load k) 1)))))
-      (widgets/files-changed! (.runtime w) (load watched) (slice changed)))
+      (widgets/files-changed! (.runtime w) (load watched) (cast String (slice changed))))
     (ArrayList::free! (mut changed))
     (set! (.state-dirty w) true)
     (refresh! w)
@@ -2025,7 +2025,7 @@
 
 ;;; Show the Open sheet for pane W, starting in DIRECTORY. Ignored while one is
 ;;; already up.
-(defn choose-file! [(w (ptr WidgetPane)) (directory (slice u8))] (-> void)
+(defn choose-file! [(w (ptr WidgetPane)) (directory String)] (-> void)
   (begin-choosing! (msg (ptr i8) (.view w) (sel c"window") [])
                    (open-panel)
                    directory
@@ -2035,8 +2035,8 @@
 
 ;;; Show the Save sheet for pane W, starting in DIRECTORY and suggesting NAME.
 (defn choose-save-path! [(w (ptr WidgetPane))
-                         (directory (slice u8))
-                         (name (slice u8))] (-> void)
+                         (directory String)
+                         (name String)] (-> void)
   (when (= (p/cast i64 (.panel (choosing))) 0)
     (let [panel
             (msg (ptr i8)
@@ -2070,7 +2070,7 @@
 ;;; Show the Open sheet on WINDOW, starting in DIRECTORY, and call DONE, a C
 ;;; function taking an NSString, with the chosen path. Ignored while one is up.
 (defn choose-file-then! [(window (ptr i8))
-                         (directory (slice u8))
+                         (directory String)
                          (done (ptr i8))]
   (-> void)
   (begin-choosing! window (open-panel) directory (nil) done false))
@@ -2079,7 +2079,7 @@
 ;;; sheet is already up.
 (defn begin-choosing! [(window (ptr i8))
                        (panel (ptr i8))
-                       (directory (slice u8))
+                       (directory String)
                        (view (ptr i8))
                        (done (ptr i8))
                        (saving bool)] (-> void)
@@ -2204,8 +2204,8 @@
 
 ;;; Deliver TOPIC/PAYLOAD from widget SENDER to every other open widget.
 (defn broadcast! [(sender (ptr WidgetPane))
-                  (topic (slice u8))
-                  (payload (slice u8))] (-> void)
+                  (topic String)
+                  (payload String)] (-> void)
   (let [all (panes)]
     (for [i 0 (len (load all))]
       (let [w (get (load all) i)]
@@ -2320,19 +2320,19 @@
 ;;; ---- lifecycle -------------------------------------------------------------------
 
 ;;; SPEC is "NAME ARGS…"; the name ends at the first space.
-(defn spec-name [(spec (slice u8))] (-> (slice u8))
+(defn spec-name [(spec String)] (-> String)
   (let [(mut end) (len spec)]
     (for [i 0 (len spec)]
       (when (and (= (load end) (len spec)) (= (get spec i) (: 32 u8)))
         (set! end i)
         0))
-    (subslice spec 0 (load end))))
+    (String::sub spec 0 (load end))))
 
-(defn spec-args [(spec (slice u8))] (-> (slice u8))
+(defn spec-args [(spec String)] (-> String)
   (let [name (spec-name spec)]
     (if (>= (+ (len name) 1) (len spec))
         ""
-        (subslice spec (+ (len name) 1) (len spec)))))
+        (String::sub spec (+ (len name) 1) (len spec)))))
 
 ;;; A pane for SPEC ("NAME ARGS…") inside PARENT. PROJECT is the project
 ;;; directory the widget sees as "jim.dir"; STATE is state saved by an earlier
@@ -2340,8 +2340,8 @@
 ;;; shows "Loading widget…" until it is live.
 (defn create! [(parent (ptr i8))
                (bounds Rect)
-               (spec (slice u8))
-               (project (slice u8))
+               (spec String)
+               (project String)
                (state (ptr i8))] (-> (ptr WidgetPane))
   (let [a (alloc/malloc-allocator)
         v
@@ -2390,12 +2390,12 @@
     (refresh! w)
     w))
 
-(defn name [(w (ptr WidgetPane))] (-> (slice u8))
-  (slice (.name (.runtime w))))
+(defn name [(w (ptr WidgetPane))] (-> String)
+  (widgets/str (.name (.runtime w))))
 
 ;;; The pane's spec, "NAME ARGS…", as an NSString for the saved layout.
 (defn spec-string [(w (ptr WidgetPane))] (-> (ptr i8))
-  (let [args (slice (.args (.runtime w)))]
+  (let [args (widgets/str (.args (.runtime w)))]
     (if (= (len args) 0)
         (string (name w))
         (msg (ptr i8)
@@ -2409,13 +2409,13 @@
              (string args)))))
 
 ;;; Whether this pane runs SPEC, "NAME ARGS…".
-(defn spec-is? [(w (ptr WidgetPane)) (spec (slice u8))] (-> bool)
+(defn spec-is? [(w (ptr WidgetPane)) (spec String)] (-> bool)
   (and (= (name w) (spec-name spec))
-       (= (slice (.args (.runtime w))) (spec-args spec))))
+       (= (widgets/str (.args (.runtime w))) (spec-args spec))))
 
 ;;; The title the widget chose, or "" before it chose one.
-(defn title [(w (ptr WidgetPane))] (-> (slice u8))
-  (slice (.title w)))
+(defn title [(w (ptr WidgetPane))] (-> String)
+  (widgets/str (.title w)))
 
 ;;; True once after the widget changes its title.
 (defn take-title-change! [(w (ptr WidgetPane))] (-> bool)

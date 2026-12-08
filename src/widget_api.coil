@@ -191,19 +191,19 @@
 (defn node [(ui (ptr Ui)) (index i64)] (-> (ptr Node))
   (elem (field ui nodes) index))
 
-(defn bytes-at [(ui (ptr Ui)) (at i64) (n i64)] (-> (slice u8))
-  (subslice (slice (.bytes ui)) at (+ at n)))
+(defn bytes-at [(ui (ptr Ui)) (at i64) (n i64)] (-> String)
+  (cast String (subslice (slice (.bytes ui)) at (+ at n))))
 
-(defn node-text [(ui (ptr Ui)) (n (ptr Node))] (-> (slice u8))
+(defn node-text [(ui (ptr Ui)) (n (ptr Node))] (-> String)
   (bytes-at ui (.text-at n) (.text-len n)))
 
-(defn node-id [(ui (ptr Ui)) (n (ptr Node))] (-> (slice u8))
+(defn node-id [(ui (ptr Ui)) (n (ptr Node))] (-> String)
   (bytes-at ui (.id-at n) (.id-len n)))
 
-(defn node-placeholder [(ui (ptr Ui)) (n (ptr Node))] (-> (slice u8))
+(defn node-placeholder [(ui (ptr Ui)) (n (ptr Node))] (-> String)
   (bytes-at ui (.placeholder-at n) (.placeholder-len n)))
 
-(defn title [(ui (ptr Ui))] (-> (slice u8))
+(defn title [(ui (ptr Ui))] (-> String)
   (bytes-at ui (.title-at ui) (.title-len ui)))
 
 (defn container? [(kind i64)] (-> bool)
@@ -213,7 +213,7 @@
   (when (= (.fault ui) 0) (set! (.fault ui) code) 0)
   (do))
 
-(defn copy-bytes! [(ui (ptr Ui)) (s (slice u8))] (-> i64)
+(defn copy-bytes! [(ui (ptr Ui)) (s String)] (-> i64)
   (let [at (len (.bytes ui))]
     (extend! (mut (.bytes ui)) (data s) (len s))
     at))
@@ -262,7 +262,7 @@
 
 ;;; Append a node under the innermost open container. Returns its index, or
 ;;; NONE when the tree already has a closed root.
-(defn add! [(ui (ptr Ui)) (kind i64) (text (slice u8)) (id (slice u8))] (-> i64)
+(defn add! [(ui (ptr Ui)) (kind i64) (text String) (id String)] (-> i64)
   (if (and (= (len (.open ui)) 0) (> (len (.nodes ui)) 0))
       (do (fault! ui FAULT-SECOND-ROOT) NONE)
       (let [index (len (.nodes ui))
@@ -334,7 +334,7 @@
       (fault! ui FAULT-END-WITHOUT-CONTAINER)
       (do (pop! (mut (.open ui))) (do))))
 
-(defn leaf! [(ui (ptr Ui)) (kind i64) (text (slice u8)) (id (slice u8))]
+(defn leaf! [(ui (ptr Ui)) (kind i64) (text String) (id String)]
   (-> i64)
   (if (= (len (.open ui)) 0)
       (do (fault! ui FAULT-CHILD-OF-LEAF) NONE)
@@ -342,7 +342,7 @@
 
 ;;; Text; `color` is 0xRRGGBB.
 (defn text! [(ui (ptr Ui))
-             (value (slice u8))
+             (value String)
              (size f64)
              (color i64)
              (bold bool)] (-> void)
@@ -356,7 +356,7 @@
     (do)))
 
 ;;; Extend the text element just added by text!.
-(defn append! [(ui (ptr Ui)) (value (slice u8))] (-> void)
+(defn append! [(ui (ptr Ui)) (value String)] (-> void)
   (let [count (len (.nodes ui))]
     (if (= count 0)
         (fault! ui FAULT-APPEND-WITHOUT-TEXT)
@@ -371,7 +371,7 @@
                 (do)))))))
 
 ;;; Write VALUE in decimal into DIGITS (20 bytes); returns the used suffix.
-(defn decimal [(digits (ptr u8)) (value i64)] (-> (slice u8))
+(defn decimal [(digits (ptr u8)) (value i64)] (-> String)
   (let [negative (< value 0)
         (mut n) (if negative (- 0 value) value)
         (mut at) 20]
@@ -384,7 +384,7 @@
       (set! at (- (load at) 1))
       (set! (index digits (load at)) (: 45 u8))
       0)
-    (slice::new (index digits (load at)) (- 20 (load at)))))
+    (cast String (slice::new (index digits (load at)) (- 20 (load at))))))
 
 ;;; Append a decimal integer to the text element just added.
 (defn append-i64! [(ui (ptr Ui)) (value i64)] (-> void)
@@ -392,12 +392,12 @@
     (append! ui (decimal (primitive/cast (ptr u8) (mut digits)) value))))
 
 ;;; A push button. Clicking it delivers a CLICK event carrying `id`.
-(defn button! [(ui (ptr Ui)) (id (slice u8)) (label (slice u8))] (-> void)
+(defn button! [(ui (ptr Ui)) (id String) (label String)] (-> void)
   (leaf! ui BUTTON label id)
   (do))
 
 ;;; A tab or segmented-control button; SELECTED draws it as the active one.
-(defn tab! [(ui (ptr Ui)) (id (slice u8)) (label (slice u8)) (selected bool)]
+(defn tab! [(ui (ptr Ui)) (id String) (label String) (selected bool)]
   (-> void)
   (let [index (leaf! ui BUTTON label id)]
     (when (and (!= index NONE) selected)
@@ -406,7 +406,7 @@
     (do)))
 
 ;;; A checkbox. Clicking it delivers a TOGGLE event with the new value.
-(defn toggle! [(ui (ptr Ui)) (id (slice u8)) (label (slice u8)) (checked bool)]
+(defn toggle! [(ui (ptr Ui)) (id String) (label String) (checked bool)]
   (-> void)
   (let [index (leaf! ui TOGGLE label id)]
     (when (!= index NONE) (set! (.checked (node ui index)) checked) 0)
@@ -429,7 +429,7 @@
     (do)))
 
 ;;; A small label on a colored pill.
-(defn badge! [(ui (ptr Ui)) (value (slice u8)) (background i64)] (-> void)
+(defn badge! [(ui (ptr Ui)) (value String) (background i64)] (-> void)
   (let [index (leaf! ui TEXT value "")]
     (when (!= index NONE)
       (let [n (node ui index)]
@@ -446,9 +446,9 @@
 
 (defn field! [(ui (ptr Ui))
               (kind i64)
-              (id (slice u8))
-              (value (slice u8))
-              (placeholder (slice u8))
+              (id String)
+              (value String)
+              (placeholder String)
               (rows i64)] (-> void)
   (let [index (leaf! ui kind value id)]
     (when (!= index NONE)
@@ -466,22 +466,22 @@
 ;;; VALUE of the frame before, so a field shows what the widget changed (a file
 ;;; reloaded, a box cleared) without fighting the typing.
 (defn input! [(ui (ptr Ui))
-              (id (slice u8))
-              (value (slice u8))
-              (placeholder (slice u8))] (-> void)
+              (id String)
+              (value String)
+              (placeholder String)] (-> void)
   (field! ui INPUT id value placeholder 1))
 
 ;;; A native multi-line text area, ROWS lines tall; height! overrides ROWS.
 ;;; ⌘Return submits. VALUE is applied as for input!.
 (defn textarea! [(ui (ptr Ui))
-                 (id (slice u8))
-                 (value (slice u8))
-                 (placeholder (slice u8))
+                 (id String)
+                 (value String)
+                 (placeholder String)
                  (rows i64)] (-> void)
   (field! ui TEXTAREA id value placeholder rows))
 
 ;;; Name the pane: the header shows TEXT instead of the widget's file name.
-(defn title! [(ui (ptr Ui)) (text (slice u8))] (-> void)
+(defn title! [(ui (ptr Ui)) (text String)] (-> void)
   (set! (.title-at ui) (copy-bytes! ui text))
   (set! (.title-len ui) (len text))
   (do))
@@ -490,12 +490,12 @@
 ;;; delivers a FILES-CHANGED event, batched over a fraction of a second, with the
 ;;; changed paths one per line. Declare watches on every render; Jim keeps the
 ;;; set in step with the latest frame.
-(defn watch! [(ui (ptr Ui)) (path (slice u8))] (-> void)
+(defn watch! [(ui (ptr Ui)) (path String)] (-> void)
   (let [at (copy-bytes! ui path)]
     (push! (mut (.watches ui)) (Watch :at at :len (len path)))
     (do)))
 
-(defn watch-path [(ui (ptr Ui)) (w Watch)] (-> (slice u8))
+(defn watch-path [(ui (ptr Ui)) (w Watch)] (-> String)
   (bytes-at ui (.at w) (.len w)))
 
 ;;; The element created most recently, which the setters below change.
@@ -591,7 +591,7 @@
 ;;; Make a container clickable, like a list item: it highlights under the
 ;;; pointer and a click anywhere inside delivers CLICK with ID. With SELECTED
 ;;; it draws highlighted.
-(defn clickable! [(ui (ptr Ui)) (id (slice u8)) (selected bool)] (-> void)
+(defn clickable! [(ui (ptr Ui)) (id String) (selected bool)] (-> void)
   (let [n (styled ui)
         at (copy-bytes! ui id)]
     (set! (.id-at n) at)
@@ -602,7 +602,7 @@
 ;;; ⌘KEY presses the element made most recently, a button, toggle or clickable
 ;;; container, while its pane has the keyboard. KEY is one lowercase letter or
 ;;; digit. Jim's own shortcuts come first, so ⌘T stays a new terminal.
-(defn key! [(ui (ptr Ui)) (key (slice u8))] (-> void)
+(defn key! [(ui (ptr Ui)) (key String)] (-> void)
   (let [c (if (= (len key) 1) (primitive/cast i64 (get key 0)) 0)]
     (if (or (and (>= c 97) (<= c 122)) (and (>= c 48) (<= c 57)))
         (set! (.key (styled ui)) c)
@@ -611,7 +611,7 @@
 
 ;;; ⌘KEY delivers a CLICK with ID while the pane has the keyboard, with nothing to
 ;;; click on screen. KEY is as for key!; an element's key! wins over a shortcut!.
-(defn shortcut! [(ui (ptr Ui)) (key (slice u8)) (id (slice u8))] (-> void)
+(defn shortcut! [(ui (ptr Ui)) (key String) (id String)] (-> void)
   (let [c (if (= (len key) 1) (primitive/cast i64 (get key 0)) 0)]
     (if (or (and (>= c 97) (<= c 122)) (and (>= c 48) (<= c 57)))
         (let [at (copy-bytes! ui id)]
@@ -624,7 +624,7 @@
         (fault! ui FAULT-BAD-KEY))
     (do)))
 
-(defn shortcut-id [(ui (ptr Ui)) (s Shortcut)] (-> (slice u8))
+(defn shortcut-id [(ui (ptr Ui)) (s Shortcut)] (-> String)
   (bytes-at ui (.at s) (.len s)))
 
 ;;; Requests a widget makes of Jim while handling an event.
@@ -691,16 +691,18 @@
   (clear! (mut (.items r)))
   (do))
 
-(defn request-text [(r (ptr Requests)) (item Request)] (-> (slice u8))
-  (subslice (slice (.bytes r)) (.at item) (+ (.at item) (.len item))))
+(defn request-text [(r (ptr Requests)) (item Request)] (-> String)
+  (cast String
+        (subslice (slice (.bytes r)) (.at item) (+ (.at item) (.len item)))))
 
-(defn request-text2 [(r (ptr Requests)) (item Request)] (-> (slice u8))
-  (subslice (slice (.bytes r)) (.at2 item) (+ (.at2 item) (.len2 item))))
+(defn request-text2 [(r (ptr Requests)) (item Request)] (-> String)
+  (cast String
+        (subslice (slice (.bytes r)) (.at2 item) (+ (.at2 item) (.len2 item)))))
 
 (defn push-request! [(r (ptr Requests))
                      (kind i64)
-                     (text (slice u8))
-                     (text2 (slice u8))
+                     (text String)
+                     (text2 String)
                      (value f64)] (-> void)
   (let [at (len (.bytes r))]
     (extend! (mut (.bytes r)) (data text) (len text))
@@ -722,7 +724,7 @@
 ;;; A request about a place on the canvas: the last pushed item gets X Y W H.
 (defn push-placed! [(r (ptr Requests))
                     (kind i64)
-                    (text (slice u8))
+                    (text String)
                     (x f64)
                     (y f64)
                     (w f64)
@@ -760,46 +762,46 @@
 ;;; `text` is the field's contents for INPUT-CHANGE and INPUT-SUBMIT.
 (defstruct Event
   [(kind i64)
-   (id (slice u8))
-   (text (slice u8))
+   (id String)
+   (text String)
    (checked bool)
    (dt f64)
    (requests (ptr Requests))])
 
-(defn clicked? [(e (ptr Event)) (id (slice u8))] (-> bool)
+(defn clicked? [(e (ptr Event)) (id String)] (-> bool)
   (and (= (.kind e) CLICK) (= (.id e) id)))
 
-(defn toggled? [(e (ptr Event)) (id (slice u8))] (-> bool)
+(defn toggled? [(e (ptr Event)) (id String)] (-> bool)
   (and (= (.kind e) TOGGLE-EVENT) (= (.id e) id)))
 
-(defn changed? [(e (ptr Event)) (id (slice u8))] (-> bool)
+(defn changed? [(e (ptr Event)) (id String)] (-> bool)
   (and (= (.kind e) INPUT-CHANGE) (= (.id e) id)))
 
-(defn submitted? [(e (ptr Event)) (id (slice u8))] (-> bool)
+(defn submitted? [(e (ptr Event)) (id String)] (-> bool)
   (and (= (.kind e) INPUT-SUBMIT) (= (.id e) id)))
 
 (defn tick? [(e (ptr Event))] (-> bool)
   (= (.kind e) TICK))
 
-(defn message? [(e (ptr Event)) (topic (slice u8))] (-> bool)
+(defn message? [(e (ptr Event)) (topic String)] (-> bool)
   (and (= (.kind e) MESSAGE) (= (.id e) topic)))
 
 (defn files-changed? [(e (ptr Event))] (-> bool)
   (= (.kind e) FILES-CHANGED))
 
-(defn file-chosen? [(e (ptr Event)) (id (slice u8))] (-> bool)
+(defn file-chosen? [(e (ptr Event)) (id String)] (-> bool)
   (and (= (.kind e) FILE-CHOSEN) (= (.id e) id)))
 
 ;;; True when the event's id starts with PREFIX (for ids like "file:3").
-(defn id-prefix? [(e (ptr Event)) (prefix (slice u8))] (-> bool)
+(defn id-prefix? [(e (ptr Event)) (prefix String)] (-> bool)
   (and (>= (len (.id e)) (len prefix))
-       (= (subslice (.id e) 0 (len prefix)) prefix)))
+       (= (String::sub (.id e) 0 (len prefix)) prefix)))
 
 ;;; The decimal number after PREFIX in the event's id, or -1.
-(defn id-number [(e (ptr Event)) (prefix (slice u8))] (-> i64)
+(defn id-number [(e (ptr Event)) (prefix String)] (-> i64)
   (if (not (id-prefix? e prefix))
       -1
-      (let [digits (subslice (.id e) (len prefix) (len (.id e)))
+      (let [digits (String::sub (.id e) (len prefix) (len (.id e)))
             (mut n) 0
             (mut ok) (> (len digits) 0)]
         (for [i 0 (len digits)]
@@ -810,13 +812,13 @@
         (if (load ok) (load n) -1))))
 
 ;;; Open another widget pane. SPEC is "NAME ARGS…", as typed in the palette.
-(defn open-widget! [(e (ptr Event)) (spec (slice u8))] (-> void)
+(defn open-widget! [(e (ptr Event)) (spec String)] (-> void)
   (push-request! (.requests e) OPEN-WIDGET spec "" 0.0))
 
 ;;; Open another widget pane at a place on this canvas, without taking the
 ;;; keyboard. Sizes are limited as for a saved layout: at least 320 by 180.
 (defn open-widget-at! [(e (ptr Event))
-                       (spec (slice u8))
+                       (spec String)
                        (x f64)
                        (y f64)
                        (w f64)
@@ -825,7 +827,7 @@
 
 ;;; Move and size the pane on this canvas whose spec is SPEC, if there is one.
 (defn move-widget! [(e (ptr Event))
-                    (spec (slice u8))
+                    (spec String)
                     (x f64)
                     (y f64)
                     (w f64)
@@ -838,11 +840,11 @@
 
 ;;; Close the pane on this canvas whose spec is SPEC, if there is one. It cannot
 ;;; be the widget's own: a widget does not end itself.
-(defn close-widget! [(e (ptr Event)) (spec (slice u8))] (-> void)
+(defn close-widget! [(e (ptr Event)) (spec String)] (-> void)
   (push-request! (.requests e) CLOSE-WIDGET spec "" 0.0))
 
 ;;; Bring the camera to the pane on this canvas whose spec is SPEC, and focus it.
-(defn reveal-widget! [(e (ptr Event)) (spec (slice u8))] (-> void)
+(defn reveal-widget! [(e (ptr Event)) (spec String)] (-> void)
   (push-request! (.requests e) REVEAL-WIDGET spec "" 0.0))
 
 ;;; Fit every pane on this canvas in view, no larger than full size.
@@ -850,26 +852,26 @@
   (push-request! (.requests e) FIT-CANVAS "" "" 0.0))
 
 ;;; Put TEXT on the system clipboard.
-(defn copy-text! [(e (ptr Event)) (text (slice u8))] (-> void)
+(defn copy-text! [(e (ptr Event)) (text String)] (-> void)
   (push-request! (.requests e) COPY-TEXT text "" 0.0))
 
 ;;; Ask which file to open, with the Open sheet starting in DIRECTORY. The sheet
 ;;; doesn't hold anything up. Choosing a file delivers FILE-CHOSEN "open"; cancelling
 ;;; delivers nothing. While one sheet is up, another request is ignored.
-(defn choose-file! [(e (ptr Event)) (directory (slice u8))] (-> void)
+(defn choose-file! [(e (ptr Event)) (directory String)] (-> void)
   (push-request! (.requests e) CHOOSE-FILE directory "" 0.0))
 
 ;;; Ask where to save, with the Save sheet starting in DIRECTORY and suggesting
 ;;; NAME. The sheet asks before replacing a file that exists. Choosing delivers
 ;;; FILE-CHOSEN "save"; cancelling delivers nothing. Ignored while a sheet is up.
 (defn choose-save-path! [(e (ptr Event))
-                         (directory (slice u8))
-                         (name (slice u8))]
+                         (directory String)
+                         (name String)]
   (-> void)
   (push-request! (.requests e) CHOOSE-SAVE-PATH directory name 0.0))
 
 ;;; Open a terminal pane in DIRECTORY.
-(defn open-terminal! [(e (ptr Event)) (directory (slice u8))] (-> void)
+(defn open-terminal! [(e (ptr Event)) (directory String)] (-> void)
   (push-request! (.requests e) OPEN-TERMINAL directory "" 0.0))
 
 ;;; Scroll the pane so content offset Y is at the top.
@@ -878,7 +880,7 @@
 
 ;;; Send PAYLOAD on TOPIC to every other open widget, which receives a MESSAGE
 ;;; event. The git widgets announce "git.changed" with the repository path.
-(defn emit! [(e (ptr Event)) (topic (slice u8)) (payload (slice u8))] (-> void)
+(defn emit! [(e (ptr Event)) (topic String) (payload String)] (-> void)
   (push-request! (.requests e) EMIT topic payload 0.0))
 
 (defstruct Entry
@@ -916,7 +918,7 @@
 ;;; keeps a widget generation's code mapped until its tasks finish, so a reload
 ;;; never pulls code out from under a running task.
 (deftrait Host [Self]
-  (spawn [(self (ptr Self)) (argv (slice (slice u8))) (cwd (slice u8))]
+  (spawn [(self (ptr Self)) (argv (slice String)) (cwd String)]
     (-> i64))
   (poll [(self (ptr Self)) (process i64) (out (ptr (ArrayList u8)))] (-> i64))
   (release [(self (ptr Self)) (process i64)] (-> void))
@@ -954,18 +956,18 @@
   (free! (mut (.problem s)))
   (do))
 
-(defn snapshot-bytes! [(s (ptr Snapshot)) (value (slice u8))] (-> i64)
+(defn snapshot-bytes! [(s (ptr Snapshot)) (value String)] (-> i64)
   (let [at (len (.bytes s))]
     (extend! (mut (.bytes s)) (data value) (len value))
     at))
 
-(defn snapshot-slice [(s (ptr Snapshot)) (at i64) (n i64)] (-> (slice u8))
-  (subslice (slice (.bytes s)) at (+ at n)))
+(defn snapshot-slice [(s (ptr Snapshot)) (at i64) (n i64)] (-> String)
+  (cast String (subslice (slice (.bytes s)) at (+ at n))))
 
 (defn put-entry! [(s (ptr Snapshot))
-                  (key (slice u8))
+                  (key String)
                   (value i64)
-                  (text (slice u8))] (-> void)
+                  (text String)] (-> void)
   (let [key-at (snapshot-bytes! s key)
         text-at (snapshot-bytes! s text)]
     (push! (mut (.entries s))
@@ -977,18 +979,18 @@
              :text-len (len text)))
     (do)))
 
-(defn put-i64! [(s (ptr Snapshot)) (key (slice u8)) (value i64)] (-> void)
+(defn put-i64! [(s (ptr Snapshot)) (key String) (value i64)] (-> void)
   (put-entry! s key value ""))
 
-(defn put-bool! [(s (ptr Snapshot)) (key (slice u8)) (value bool)] (-> void)
+(defn put-bool! [(s (ptr Snapshot)) (key String) (value bool)] (-> void)
   (put-entry! s key (if value 1 0) ""))
 
-(defn put-text! [(s (ptr Snapshot)) (key (slice u8)) (value (slice u8))]
+(defn put-text! [(s (ptr Snapshot)) (key String) (value String)]
   (-> void)
   (put-entry! s key 0 value))
 
 ;;; The last entry named KEY, so later puts override earlier ones.
-(defn find [(s (ptr Snapshot)) (key (slice u8))] (-> i64)
+(defn find [(s (ptr Snapshot)) (key String)] (-> i64)
   (let [(mut found) NONE]
     (for [i 0 (len (.entries s))]
       (let [e (get (.entries s) i)]
@@ -996,17 +998,17 @@
           (set! found i))))
     (load found)))
 
-(defn get-i64 [(s (ptr Snapshot)) (key (slice u8)) (default i64)] (-> i64)
+(defn get-i64 [(s (ptr Snapshot)) (key String) (default i64)] (-> i64)
   (let [i (find s key)]
     (if (= i NONE) default (.value (elem (field s entries) i)))))
 
-(defn get-bool [(s (ptr Snapshot)) (key (slice u8)) (default bool)] (-> bool)
+(defn get-bool [(s (ptr Snapshot)) (key String) (default bool)] (-> bool)
   (let [i (find s key)]
     (if (= i NONE) default (!= (.value (elem (field s entries) i)) 0))))
 
 ;;; Borrowed from the snapshot, which is freed after boot: copy what you keep.
-(defn get-text [(s (ptr Snapshot)) (key (slice u8)) (default (slice u8))]
-  (-> (slice u8))
+(defn get-text [(s (ptr Snapshot)) (key String) (default String)]
+  (-> String)
   (let [i (find s key)]
     (if (= i NONE)
         default
@@ -1016,16 +1018,16 @@
 ;;; Refuse the save or boot in progress. Jim keeps the running version, if
 ;;; any, and shows MESSAGE in the pane; a boot that refuses must not store a
 ;;; widget. The first refusal is the one shown.
-(defn refuse! [(s (ptr Snapshot)) (message (slice u8))] (-> void)
+(defn refuse! [(s (ptr Snapshot)) (message String)] (-> void)
   (when (= (len (.problem s)) 0) (problem-push! s message) 0)
   (do))
 
-(defn problem-push! [(s (ptr Snapshot)) (text (slice u8))] (-> void)
+(defn problem-push! [(s (ptr Snapshot)) (text String)] (-> void)
   (extend! (mut (.problem s)) (data text) (len text))
   (do))
 
-(defn problem [(s (ptr Snapshot))] (-> (slice u8))
-  (slice (.problem s)))
+(defn problem [(s (ptr Snapshot))] (-> String)
+  (cast String (slice (.problem s))))
 
 ;;; Widget state, serde style. A widget keeps what should survive reloads and
 ;;; restarts in a struct deriving coil.serde's Serialize and Deserialize, and
@@ -1048,7 +1050,7 @@
   (match (json/to-json-str (alloc/malloc-allocator) value)
     (Ok [text]
         (put-text! s STATE-KEY text)
-        (alloc/free [u8] (alloc/malloc-allocator) text)
+        (String::free! (alloc/malloc-allocator) text)
         (do))
     (Err [e]
          (when (= (len (.problem s)) 0)
@@ -1089,7 +1091,7 @@
 ;;; written as a JSON string and decoded into a fresh malloc-owned list.
 (defn text-ser [(x (ArrayList u8)) (s (dyn Serializer))]
   (-> (Result i64 SerError))
-  (ser-str s (slice x)))
+  (ser-str s (cast String (slice x))))
 
 (defn text-de [(out (ptr (ArrayList u8))) (d (dyn Deserializer))]
   (-> (Result i64 DeError))

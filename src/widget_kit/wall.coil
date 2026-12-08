@@ -25,7 +25,7 @@
 ;;; ---- globs -------------------------------------------------------------------
 
 ;;; The index just past the bracket set opening at P[AT], or -1 if it never closes.
-(defn set-end [(pat (slice u8)) (at i64)] (-> i64)
+(defn set-end [(pat String) (at i64)] (-> i64)
   (let [start (+ at 1)
         first
           (if (and (< start (len pat)) (= (get pat start) (: 33 u8)))
@@ -39,7 +39,7 @@
     (load end)))
 
 ;;; Whether byte C is in the set PAT[AT..END), which includes its brackets.
-(defn in-set? [(pat (slice u8)) (at i64) (end i64) (c u8)] (-> bool)
+(defn in-set? [(pat String) (at i64) (end i64) (c u8)] (-> bool)
   (let [negated (= (get pat (+ at 1)) (: 33 u8))
         last (- end 1)
         (mut i) (if negated (+ at 2) (+ at 1))
@@ -61,7 +61,7 @@
 
 ;;; Shell-style match: `*` and `?` stop at '/', `**/` spans directories, a final
 ;;; `**` takes the rest, and `[a-z]`/`[!a-z]` take one byte.
-(defn glob-match? [(pat (slice u8)) (s (slice u8))] (-> bool)
+(defn glob-match? [(pat String) (s String)] (-> bool)
   (cond (= (len pat) 0) (= (len s) 0)
         (text/starts-with? pat "**/")
           (let [rest (text/from pat 3)
@@ -98,15 +98,15 @@
                (glob-match? (text/from pat 1) (text/from s 1)))))
 
 ;;; Whether any pattern matches PATH or a directory above it.
-(defn any-match? [(patterns (ptr (ArrayList (ArrayList u8)))) (path (slice u8))]
+(defn any-match? [(patterns (ptr (ArrayList (ArrayList u8)))) (path String)]
   (-> bool)
   (let [(mut found) false]
     (for [k 0 (len (load patterns))]
-      (let [pat (slice (get (load patterns) k))]
+      (let [pat (text/str (get (load patterns) k))]
         (when (glob-match? pat path) (set! found true))
         (for [i 0 (len path)]
           (when (and (= (get path i) SLASH)
-                     (glob-match? pat (subslice path 0 i)))
+                     (glob-match? pat (String::sub path 0 i)))
             (set! found true)))))
     (load found)))
 
@@ -128,7 +128,7 @@
    ;; Why the text could not be understood, or empty.
    (problem (ArrayList u8))])
 
-(defn say! [(s (ptr Spec)) (a (slice u8)) (b (slice u8)) (c (slice u8))]
+(defn say! [(s (ptr Spec)) (a String) (b String) (c String)]
   (-> void)
   (when (= (len (.problem s)) 0)
     (text/push-str! (mut (.problem s)) a)
@@ -138,7 +138,7 @@
   (do))
 
 ;;; The words of S, split on spaces.
-(defn words! [(s (slice u8)) (out (ptr (ArrayList (slice u8))))] (-> void)
+(defn words! [(s String) (out (ptr (ArrayList String)))] (-> void)
   (let [(mut start) -1]
     (for [i 0 (+ (len s) 1)]
       (let [space
@@ -148,13 +148,13 @@
                   (= (get s i) (: 9 u8)))]
         (cond (and space (>= (load start) 0))
                 (do
-                  (push! (mut out) (subslice s (load start) i))
+                  (push! (mut out) (String::sub s (load start) i))
                   (set! start -1))
               (and (not space) (< (load start) 0)) (set! start i)
               :else 0)))
     (do)))
 
-(defn glob-valid? [(pat (slice u8))] (-> bool)
+(defn glob-valid? [(pat String)] (-> bool)
   (let [(mut ok) true]
     (for [i 0 (len pat)]
       (when (and (= (get pat i) (: 91 u8)) (< (set-end pat i) 0))
@@ -163,14 +163,14 @@
 
 (defn push-glob! [(s (ptr Spec))
                   (out (ptr (ArrayList (ArrayList u8))))
-                  (word (slice u8))
-                  (value (slice u8))] (-> void)
+                  (word String)
+                  (value String)] (-> void)
   (let [without-dot
           (if (text/starts-with? value "./") (text/from value 2) value)
         (mut end) (len without-dot)]
     (while (and (> (load end) 0) (= (get without-dot (- (load end) 1)) SLASH))
       (set! end (- (load end) 1)))
-    (let [pat (subslice without-dot 0 (load end))]
+    (let [pat (String::sub without-dot 0 (load end))]
       (if (and (> (len pat) 0) (glob-valid? pat))
           (do (push! (mut out) (text/owned pat)) (do))
           (say! s "bad glob in '" word "'")))))
@@ -204,9 +204,9 @@
   (free! (mut (.problem s)))
   (do))
 
-(defn parse-spec [(input (slice u8))] (-> Spec)
+(defn parse-spec [(input String)] (-> Spec)
   (let [(mut s) (spec-new)
-        (mut ws) (ArrayList::new [(slice u8)] (alloc/malloc-allocator))
+        (mut ws) (ArrayList::new [String] (alloc/malloc-allocator))
         (mut i) 0
         (mut chosen) false]
     (words! input (mut ws))
@@ -267,7 +267,7 @@
     (load s)))
 
 ;;; Whether SPEC keeps file PATH.
-(defn selected? [(s (ptr Spec)) (path (slice u8))] (-> bool)
+(defn selected? [(s (ptr Spec)) (path String)] (-> bool)
   (and (or (= (len (.include s)) 0) (any-match? (mut (.include s)) path))
        (not (any-match? (mut (.exclude s)) path))))
 
@@ -276,29 +276,29 @@
   (cond (= (.source s) RANGE)
           (do
             (text/push-str! out "range ")
-            (text/push-str! out (slice (.base s)))
+            (text/push-str! out (text/str (.base s)))
             (text/push-str! out " ")
-            (text/push-str! out (slice (.head s))))
+            (text/push-str! out (text/str (.head s))))
         (= (.source s) PR)
-          (do (text/push-str! out "pr ") (text/push-str! out (slice (.pr s))))
+          (do (text/push-str! out "pr ") (text/push-str! out (text/str (.pr s))))
         (= (.source s) STAGED) (text/push-str! out "staged")
         (= (.source s) UNSTAGED) (text/push-str! out "unstaged")
         :else (text/push-str! out "working")))
 
 ;;; A short name for the wall: its project's name and its pane's title.
-(defn push-name! [(s (ptr Spec)) (repo (slice u8)) (out (ptr (ArrayList u8)))]
+(defn push-name! [(s (ptr Spec)) (repo String) (out (ptr (ArrayList u8)))]
   (-> void)
   (text/push-str! out "diff ")
   (cond (= (.source s) RANGE)
           (do
-            (text/push-str! out (slice (.base s)))
+            (text/push-str! out (text/str (.base s)))
             (text/push-str! out "..")
-            (text/push-str! out (slice (.head s))))
+            (text/push-str! out (text/str (.head s))))
         (= (.source s) PR)
           (do
             (text/push-str! out (text/basename repo))
             (text/push-str! out " PR ")
-            (text/push-str! out (slice (.pr s))))
+            (text/push-str! out (text/str (.pr s))))
         (= (.source s) STAGED)
           (do
             (text/push-str! out (text/basename repo))
@@ -319,14 +319,14 @@
 
 ;;; The command that prints this wall's diff, in the repository's top directory.
 ;;; Whitespace-only changes are left out, since there is nothing in them to review.
-(defn diff-argv! [(s (ptr Spec)) (out (ptr (ArrayList (slice u8))))] (-> void)
+(defn diff-argv! [(s (ptr Spec)) (out (ptr (ArrayList String)))] (-> void)
   (clear! (mut out))
   (if (= (.source s) PR)
       (do
         (push! (mut out) "gh")
         (push! (mut out) "pr")
         (push! (mut out) "diff")
-        (push! (mut out) (slice (.pr s)))
+        (push! (mut out) (text/str (.pr s)))
         (do))
       (do
         (push! (mut out) "git")
@@ -339,8 +339,8 @@
         (cond (= (.source s) STAGED) (do (push! (mut out) "--cached") 0)
               (= (.source s) RANGE)
                 (do
-                  (push! (mut out) (slice (.base s)))
-                  (push! (mut out) (slice (.head s)))
+                  (push! (mut out) (text/str (.base s)))
+                  (push! (mut out) (text/str (.head s)))
                   0)
               (= (.source s) WORKING) (do (push! (mut out) "HEAD") 0)
               :else 0)
@@ -369,7 +369,7 @@
   (do))
 
 ;;; Characters a line of diff shows, its leading sign aside. Tabs count as 4.
-(defn display-width [(line (slice u8))] (-> i64)
+(defn display-width [(line String)] (-> i64)
   (let [(mut n) 0]
     (for [i 1 (len line)]
       (let [b (p/cast i64 (get line i))]
@@ -379,7 +379,7 @@
     (load n)))
 
 ;;; The file a section of a diff is about, from its header lines.
-(defn section-path [(raw (slice u8)) (lines (slice text/Span))] (-> (slice u8))
+(defn section-path [(raw String) (lines (slice text/Span))] (-> String)
   (let [(mut new) ""
         (mut old) ""
         (mut renamed) ""]
@@ -402,7 +402,7 @@
               (if (>= b 0) (d/strip-prefix (text/from rest (+ b 1))) rest)))))
 
 ;;; The line a hunk is about: its first change, on the new side.
-(defn hunk-line [(raw (slice u8)) (lines (slice text/Span))] (-> i64)
+(defn hunk-line [(raw String) (lines (slice text/Span))] (-> i64)
   (let [(mut line) (.b (d/hunk-starts (text/span-text raw (get lines 0))))
         (mut looking) true]
     (for [i 1 (len lines)]
@@ -417,20 +417,20 @@
 
 ;;; Bytes of RAW from the start of line A of SPANS up to the start of line B, or
 ;;; to the end of RAW.
-(defn lines-text [(raw (slice u8)) (spans (slice text/Span)) (a i64) (b i64)]
-  (-> (slice u8))
-  (subslice raw
+(defn lines-text [(raw String) (spans (slice text/Span)) (a i64) (b i64)]
+  (-> String)
+  (String::sub raw
             (.at (get spans a))
             (if (< b (len spans)) (.at (get spans b)) (len raw))))
 
 ;;; A tile for one file's HEADER and the hunks on lines [FIRST, END) of SPANS.
-(defn tile-of [(raw (slice u8))
+(defn tile-of [(raw String)
                (spans (slice text/Span))
-               (header (slice u8))
+               (header String)
                (first i64)
                (end i64)
-               (key (slice u8))
-               (title (slice u8))] (-> Tile)
+               (key String)
+               (title String)] (-> Tile)
   (let [(mut patch) (text/owned header)
         (mut rows) 0
         (mut cols) 0
@@ -460,7 +460,7 @@
 
 ;;; Whether a section with no hunks still says something: a binary change, a
 ;;; rename, or an empty file coming or going. A bare mode change does not.
-(defn says-something? [(raw (slice u8)) (lines (slice text/Span))] (-> bool)
+(defn says-something? [(raw String) (lines (slice text/Span))] (-> bool)
   (let [(mut found) false]
     (for [i 0 (len lines)]
       (let [l (text/span-text raw (get lines i))]
@@ -473,7 +473,7 @@
     (load found)))
 
 ;;; The tiles of one file: lines [START, END) of SPANS.
-(defn section! [(raw (slice u8))
+(defn section! [(raw String)
                 (spans (slice text/Span))
                 (start i64)
                 (end i64)
@@ -527,8 +527,8 @@
                                     header
                                     (load at)
                                     (load next)
-                                    (slice key)
-                                    (slice title)))
+                                    (text/str key)
+                                    (text/str title)))
                     (set! number (+ (load number) 1))
                     (set! at (load next))))
                 (free! (mut key))
@@ -549,7 +549,7 @@
 
 ;;; RAW, the output of `git diff` or `gh pr diff`, as tiles in diff order, keeping
 ;;; what SPEC selects. FILTERED counts the files it left out.
-(defn split! [(raw (slice u8))
+(defn split! [(raw String)
               (spec (ptr Spec))
               (out (ptr (ArrayList Tile)))
               (filtered (ptr i64))] (-> void)
@@ -570,8 +570,8 @@
 
 ;;; A diff adding the untracked file PATH with CONTENT.
 (defn push-new-file! [(out (ptr (ArrayList u8)))
-                      (path (slice u8))
-                      (content (slice u8))] (-> void)
+                      (path String)
+                      (content String)] (-> void)
   (let [(mut binary) false
         (mut count) 0
         scan (if (> (len content) 8000) 8000 (len content))]
@@ -715,10 +715,11 @@
               (mut n) 0]
           (while (!= (load (index c (load n))) (: 0 u8))
             (set! n (+ (load n) 1)))
-          (text/push-str! out (slice::new c (load n)))
-          (when (not (text/ends-with? (slice::new c (load n)) "/"))
-            (text/push-str! out "/")
-            0)
+          (let [dir (cast String (slice::new c (load n)))]
+            (text/push-str! out dir)
+            (when (not (text/ends-with? dir "/"))
+              (text/push-str! out "/")
+              0))
           (do)))
     (text/push-str! out "jim-diff-wall/")
     (text/push-i64! out id)))
@@ -749,12 +750,12 @@
 
 ;;; The topic the wall tells its tiles about changes on. The payload is the wall's
 ;;; ID, then the slots whose diff changed, and "reviews" if the threads did.
-(defn changed-topic [] (-> (slice u8))
+(defn changed-topic [] (-> String)
   "diffwall.changed")
 
 ;;; Whether a notice is for wall ID and names WORD (a slot number or "reviews").
-(defn notice-names? [(payload (slice u8)) (id i64) (word (slice u8))] (-> bool)
-  (let [(mut ws) (ArrayList::new [(slice u8)] (alloc/malloc-allocator))
+(defn notice-names? [(payload String) (id i64) (word String)] (-> bool)
+  (let [(mut ws) (ArrayList::new [String] (alloc/malloc-allocator))
         (mut found) false]
     (words! payload (mut ws))
     (when (and (> (len ws) 0) (= (text/parse-i64 (get ws 0) -1) id))
@@ -768,8 +769,8 @@
 
 ;;; The open threads of a `jimc review list` reply as text to paste to whoever
 ;;; will act on them. Empty when there are none. COUNT gets the number of threads.
-(defn push-comments! [(reply (slice u8))
-                      (repo (slice u8))
+(defn push-comments! [(reply String)
+                      (repo String)
                       (out (ptr (ArrayList u8)))
                       (count (ptr i64))] (-> void)
   (let [(mut r) (json/parse reply)]
@@ -782,7 +783,7 @@
           (let [t (json/nth (mut r) threads k)]
             (clear! (mut status))
             (json/field-into! (mut r) t "status" (mut status) "open")
-            (when (= (slice status) "open")
+            (when (= (text/str status) "open")
               (set! count (+ (load count) 1))
               (when (> (len body) 0) (text/push-str! (mut body) "\n\n") 0)
               (json/field-into! (mut r) t "file" (mut body) "")
@@ -812,7 +813,7 @@
           (text/push-str! out "Review comments for ")
           (text/push-str! out repo)
           (text/push-str! out ":\n\n")
-          (text/push-str! out (slice body))
+          (text/push-str! out (text/str body))
           0)
         (free! (mut body))
         (free! (mut status))

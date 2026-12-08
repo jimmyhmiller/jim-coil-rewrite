@@ -1117,11 +1117,11 @@
         bytes (widget-view/string-bytes answer)
         (mut spec) (wall/parse-spec bytes)
         (mut kept) (al/ArrayList::new [u8] (alloc/malloc-allocator))
-        (mut words) (al/ArrayList::new [(slice u8)] (alloc/malloc-allocator))
+        (mut words) (al/ArrayList::new [String] (alloc/malloc-allocator))
         (mut name) (al/ArrayList::new [u8] (alloc/malloc-allocator))
         given
           (if (> (len (.repo spec)) 0)
-              (widget-view/string (slice (.repo spec)))
+              (widget-view/string (cast String (slice (.repo spec))))
               (cond
                 (!= (p/cast i64 fallback) 0) fallback
                 (>= (.selected s) 0)
@@ -1131,7 +1131,7 @@
         (mut wrong) (nil)]
     (cond
       (> (len (.problem spec)) 0)
-      (set! wrong (widget-view/string (slice (.problem spec))))
+      (set! wrong (widget-view/string (cast String (slice (.problem spec)))))
       (= (p/cast i64 directory) 0)
       (set! wrong (ns c"Directory does not exist; give repo=PATH"))
       :else
@@ -1147,7 +1147,8 @@
                          (mut name))
         (let [record
                 (projects/new-project! model
-                                       (unused-project-name (widget-view/string (slice name))))
+                                       (unused-project-name (widget-view/string (cast String
+                                                                                      (slice name)))))
               (mut spec-text)
                 (al/ArrayList::new [u8]
                                    (alloc/malloc-allocator))]
@@ -1156,11 +1157,11 @@
           (text/push-str! (mut spec-text) "diffwall")
           (when (> (len kept) 0)
             (text/push-str! (mut spec-text) " ")
-            (text/push-str! (mut spec-text) (slice kept))
+            (text/push-str! (mut spec-text) (cast String (slice kept)))
             0)
           (let [c (canvas-of (projects/id record))
                 bounds (rect wall/ORIGIN wall/ORIGIN 640.0 300.0)
-                text (widget-view/string (slice spec-text))]
+                text (widget-view/string (cast String (slice spec-text)))]
             (if behind
                 (do (canvas/add-widget-behind! c bounds text) (do))
                 (do (canvas/add-widget! c bounds text (nil)) (do))))
@@ -1419,31 +1420,31 @@
 (defn joined [(start (ptr i8)) (end (ptr i8))] (-> (ptr i8))
   (msg (ptr i8) (ns start) (sel c"stringByAppendingString:") [(ptr i8)] end))
 
-(defn request-string [(r (ptr kit-json/Reply)) (key (slice u8))] (-> (ptr i8))
+(defn request-string [(r (ptr kit-json/Reply)) (key String)] (-> (ptr i8))
   (let [(mut bytes) (al/ArrayList::new [u8] (alloc/malloc-allocator))
         found
           (kit-json/string-into! r
                                  (kit-json/get r (kit-json/root r) key)
                                  (mut bytes))
-        value (if found (widget-view/string (slice bytes)) (nil))]
+        value (if found (widget-view/string (text/str bytes)) (nil))]
     (al/ArrayList::free! (mut bytes))
     value))
 
-(defn request-i64 [(r (ptr kit-json/Reply)) (key (slice u8)) (default i64)]
+(defn request-i64 [(r (ptr kit-json/Reply)) (key String) (default i64)]
   (-> i64)
   (kit-json/field-i64 r (kit-json/root r) key default))
 
-(defn request-has? [(r (ptr kit-json/Reply)) (key (slice u8))] (-> bool)
+(defn request-has? [(r (ptr kit-json/Reply)) (key String)] (-> bool)
   (>= (kit-json/get r (kit-json/root r) key) 0))
 
-(defn request-flag? [(r (ptr kit-json/Reply)) (key (slice u8))] (-> bool)
+(defn request-flag? [(r (ptr kit-json/Reply)) (key String)] (-> bool)
   (kit-json/field-bool r (kit-json/root r) key false))
 
 (defn same-string? [(a (ptr i8)) (b (ptr i8))] (-> bool)
   (!= (msg i8 a (sel c"isEqualToString:") [(ptr i8)] b) (: 0 i8)))
 
 (defn push-string-field! [(out (ptr (al/ArrayList u8)))
-                          (key (slice u8))
+                          (key String)
                           (value (ptr i8))] (-> void)
   (wire/field-string! out key (widget-view/string-bytes value)))
 
@@ -1522,7 +1523,7 @@
 
 ;;; One pane's object, as a member called NAME, or an array element when that's "".
 (defn push-pane! [(out (ptr (al/ArrayList u8)))
-                  (name (slice u8))
+                  (name String)
                   (c (ptr canvas/Canvas))
                   (v (ptr canvas/Pane))] (-> void)
   (let [bounds (.bounds v)]
@@ -2071,9 +2072,9 @@
         (mut reply) (al/ArrayList::new [u8] (alloc/malloc-allocator))
         problem (remote-dispatch (mut r) (mut fields))]
     (if (= (p/cast i64 problem) 0)
-        (wire/push-success! (mut reply) (slice fields))
+        (wire/push-success! (mut reply) (text/str fields))
         (wire/push-failure! (mut reply) (widget-view/string-bytes problem)))
-    (remote/answer! s c (slice reply))
+    (remote/answer! s c (text/str reply))
     (al/ArrayList::free! (mut reply))
     (al/ArrayList::free! (mut fields))
     (kit-json/free! (mut r))))

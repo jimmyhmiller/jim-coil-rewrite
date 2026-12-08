@@ -41,24 +41,24 @@ holding this directory. F is relative to the repository's root.
 
 (defstruct Reply-Entry
   [(id i64)
-   (author (slice u8))
-   (body (slice u8))
+   (author String)
+   (body String)
    (ts i64)])
 
 ;;; AUTHOR is "user" or "agent:NAME", as the command line spells it.
 (defstruct Thread
   [(id i64)
-   (repo (slice u8))
-   (base-ref (slice u8))
-   (file (slice u8))
+   (repo String)
+   (base-ref String)
+   (file String)
    (line i64)
    (before (ArrayList (slice u8)))
-   (context-line (slice u8))
+   (context-line String)
    (after (ArrayList (slice u8)))
    (open bool)
    (stale bool)
-   (author (slice u8))
-   (body (slice u8))
+   (author String)
+   (body String)
    (replies (ArrayList Reply-Entry))
    (created i64)
    (updated i64)])
@@ -70,7 +70,7 @@ holding this directory. F is relative to the repository's root.
 
 ;;; ---- where stores live ----------------------------------------------------------
 
-(defn reviews-dir [] (-> (slice u8))
+(defn reviews-dir [] (-> String)
   (join3 (home) "/.jim-coil/reviews" ""))
 
 ;;; Make the reviews directory and its parent. False if it isn't there afterwards.
@@ -81,18 +81,18 @@ holding this directory. F is relative to the repository's root.
     (when (not (exists? dir)) (fs/create-dir (heap) dir 448) 0)
     (exists? dir)))
 
-(defn store-path [(root (slice u8))] (-> (slice u8))
+(defn store-path [(root String)] (-> String)
   (join3 (reviews-dir) "/" (join3 (repo-key root) ".json" "")))
 
 ;;; ---- reading a store ------------------------------------------------------------
 
-(defn text-of [(r (ptr kit-json/Reply)) (i i64) (key (slice u8))]
-  (-> (slice u8))
+(defn text-of [(r (ptr kit-json/Reply)) (i i64) (key String)]
+  (-> String)
   (let [(mut out) (ArrayList::new [u8] (heap))]
     (kit-json/field-into! r i key (mut out) "")
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
-(defn texts-of [(r (ptr kit-json/Reply)) (i i64) (key (slice u8))]
+(defn texts-of [(r (ptr kit-json/Reply)) (i i64) (key String)]
   (-> (ArrayList (slice u8)))
   (let [list (kit-json/get r i key)
         (mut out) (ArrayList::new [(slice u8)] (heap))]
@@ -103,7 +103,7 @@ holding this directory. F is relative to the repository's root.
     out))
 
 ;;; {"kind":"user"} or {"kind":"agent","name":N} as "user" or "agent:N".
-(defn author-of [(r (ptr kit-json/Reply)) (i i64)] (-> (slice u8))
+(defn author-of [(r (ptr kit-json/Reply)) (i i64)] (-> String)
   (let [a (kit-json/get r i "author")]
     (if (= (text-of r a "kind") "agent")
         (join3 "agent:" (text-of r a "name") "")
@@ -141,7 +141,7 @@ holding this directory. F is relative to the repository's root.
 (defstruct Loaded [(ok bool) (store Store)])
 
 ;;; The store in TEXT. Not ok if TEXT isn't one, such as an old flat file of comments.
-(defn parse-store [(text (slice u8))] (-> Loaded)
+(defn parse-store [(text String)] (-> Loaded)
   (let [(mut r) (kit-json/parse text)
         reply (p/cast (ptr kit-json/Reply) (mut r))
         root (kit-json/root reply)
@@ -162,7 +162,7 @@ holding this directory. F is relative to the repository's root.
 
 ;;; ROOT's store, empty if it has none yet. Not ok, with the reply's error set, if
 ;;; the file is there but unreadable, so that saving never writes over it.
-(defn load-store [(root (slice u8)) (r (ptr Reply))] (-> Loaded)
+(defn load-store [(root String) (r (ptr Reply))] (-> Loaded)
   (let [path (store-path root)]
     (if (not (exists? path))
         (Loaded :ok true :store (store-new))
@@ -171,7 +171,7 @@ holding this directory. F is relative to the repository's root.
                               (do
                                 (fail! r (join3 "could not read " path ""))
                                 (Loaded :ok false :store (store-new))))]
-               (let [loaded (parse-store text)]
+               (let [loaded (parse-store (cast String text))]
                  (when (not (.ok loaded))
                    (fail! r (join3 path " is not a review store" ""))
                    0)
@@ -179,24 +179,24 @@ holding this directory. F is relative to the repository's root.
 
 ;;; ---- writing a store ------------------------------------------------------------
 
-(defn author-json! [(out (ptr (ArrayList u8))) (author (slice u8))] (-> void)
+(defn author-json! [(out (ptr (ArrayList u8))) (author String)] (-> void)
   (wire/open-object! out "author")
   (if (starts-with? author "agent:")
       (do
         (wire/field-string! out "kind" "agent")
-        (wire/field-string! out "name" (subslice author 6 (len author))))
+        (wire/field-string! out "name" (String::sub author 6 (len author))))
       (wire/field-string! out "kind" "user"))
   (wire/close-object! out))
 
 (defn texts-json! [(out (ptr (ArrayList u8)))
-                   (name (slice u8))
+                   (name String)
                    (list (ptr (ArrayList (slice u8))))] (-> void)
   (wire/open-array! out name)
   (for [i 0 (len list)]
-    (wire/element-string! out (get list i)))
+    (wire/element-string! out (cast String (get list i))))
   (wire/close-array! out))
 
-(defn store-json [(store (ptr Store))] (-> (slice u8))
+(defn store-json [(store (ptr Store))] (-> String)
   (let [(mut out) (ArrayList::new [u8] (heap))
         o (p/cast (ptr (ArrayList u8)) (mut out))]
     (wire/open-object! o "")
@@ -235,13 +235,13 @@ holding this directory. F is relative to the repository's root.
     (wire/close-array! o)
     (wire/close-object! o)
     (wire/push-byte! o (: 10 u8))
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
 ;;; Replace ROOT's store with STORE: written beside it, then renamed over it.
 (defn save! [(root (slice u8)) (store (ptr Store)) (r (ptr Reply))] (-> bool)
   (if (not (ensure-dir!))
       (do (fail! r (join3 "could not make " (reviews-dir) "")) false)
-      (let [path (store-path root)
+      (let [path (store-path (cast String root))
             partial (join3 path ".tmp" "")]
         (match (fs/write-file (heap) partial (store-json store))
           (Err [_] (do (fail! r (join3 "could not write " partial "")) false))
@@ -254,24 +254,24 @@ holding this directory. F is relative to the repository's root.
 ;;; ---- anchors --------------------------------------------------------------------
 
 ;;; TEXT's lines, without their endings.
-(defn text-lines [(text (slice u8))] (-> (ArrayList (slice u8)))
+(defn text-lines [(text String)] (-> (ArrayList (slice u8)))
   (let [(mut out) (ArrayList::new [(slice u8)] (heap))
         (mut start) 0]
     (for [i 0 (len text)]
       (when (= (get text i) (: 10 u8))
-        (push! (mut out) (without-return (subslice text (load start) i)))
+        (push! (mut out) (without-return (String::sub text (load start) i)))
         (set! start (+ i 1))))
     (when (< (load start) (len text))
-      (push! (mut out) (without-return (subslice text (load start) (len text)))))
+      (push! (mut out) (without-return (String::sub text (load start) (len text)))))
     out))
 
-(defn without-return [(line (slice u8))] (-> (slice u8))
+(defn without-return [(line String)] (-> (slice u8))
   (if (and (> (len line) 0) (= (get line (- (len line) 1)) (: 13 u8)))
-      (subslice line 0 (- (len line) 1))
-      line))
+      (cast (slice u8) (String::sub line 0 (- (len line) 1)))
+      (cast (slice u8) line)))
 
-(defn line-at [(lines (ptr (ArrayList (slice u8)))) (i i64)] (-> (slice u8))
-  (if (and (>= i 0) (< i (len lines))) (get lines i) ""))
+(defn line-at [(lines (ptr (ArrayList (slice u8)))) (i i64)] (-> String)
+  (if (and (>= i 0) (< i (len lines))) (cast String (get lines i)) ""))
 
 ;;; ---- the reply ------------------------------------------------------------------
 
@@ -299,7 +299,7 @@ holding this directory. F is relative to the repository's root.
   (wire/field-i64! out "created_ms" (.created t))
   (wire/field-i64! out "updated_ms" (.updated t)))
 
-(defn wanted? [(t (ptr Thread)) (status (slice u8)) (file (slice u8))] (-> bool)
+(defn wanted? [(t (ptr Thread)) (status String) (file String)] (-> bool)
   (and (cond (= status "all") true
              (= status "resolved") (not (.open t))
              :else (.open t))
@@ -308,7 +308,7 @@ holding this directory. F is relative to the repository's root.
 ;;; ---- commands -------------------------------------------------------------------
 
 ;;; The author --author names, or "" after failing the reply.
-(defn author [(line (ptr Parsed)) (r (ptr Reply))] (-> (slice u8))
+(defn author [(line (ptr Parsed)) (r (ptr Reply))] (-> String)
   (let [given (if (flag? line "--author") (flag-value line "--author") "user")]
     (cond (= given "user") given
           (and (starts-with? given "agent:") (> (len given) 6)) given
@@ -357,9 +357,9 @@ holding this directory. F is relative to the repository's root.
                              (try-or! (fs/read-file (heap)
                                                     (join3 (reviews-dir)
                                                            "/"
-                                                           (get names i)))
+                                                           (cast String (get names i))))
                                       (do))]
-                       (let [loaded (parse-store text)
+                       (let [loaded (parse-store (cast String text))
                              (mut store) (.store loaded)]
                          (when (.ok loaded)
                            (for [j 0 (len (.threads store))]
@@ -374,7 +374,7 @@ holding this directory. F is relative to the repository's root.
           (wire/close-array! out))
         (let [root (resolve-repo line r)]
           (when (not (failed? r))
-            (let [loaded (load-store root r)
+            (let [loaded (load-store (cast String root) r)
                   (mut store) (.store loaded)]
               (when (.ok loaded)
                 (wire/open-array! out "threads")
@@ -390,27 +390,27 @@ holding this directory. F is relative to the repository's root.
           (do)))))
 
 ;;; The names of the store files in the reviews directory.
-(defn store-names [] (-> (ArrayList (slice u8)))
-  (let [(mut out) (ArrayList::new [(slice u8)] (heap))
+(defn store-names [] (-> (ArrayList String))
+  (let [(mut out) (ArrayList::new [String] (heap))
         listing (directory-names (reviews-dir))]
     (for [i 0 (len listing)]
       (let [name (get listing i)]
         (when (and (> (len name) 5)
-                   (= (subslice name (- (len name) 5) (len name)) ".json"))
+                   (= (String::sub name (- (len name) 5) (len name)) ".json"))
           (push! (mut out) name))))
     out))
 
-(defn directory-names [(dir (slice u8))] (-> (ArrayList (slice u8)))
+(defn directory-names [(dir String)] (-> (ArrayList String))
   (try (let [names
                (try-or! (fs/Directory::list (heap) dir)
-                        (ArrayList::new [(slice u8)] (heap)))]
+                        (ArrayList::new [String] (heap)))]
          names)))
 
 (defn show! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
   (let [root (resolve-repo line r)
         id (thread-id line r)]
     (when (not (failed? r))
-      (let [loaded (load-store root r)
+      (let [loaded (load-store (cast String root) r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           (let [at (thread-index (mut store) id r)]
@@ -441,12 +441,12 @@ holding this directory. F is relative to the repository's root.
               (do (fail! r "--body is required") ""))
         who (author line r)]
     (when (not (failed? r))
-      (let [loaded (load-store root r)
+      (let [loaded (load-store (cast String root) r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           ;; The file as it is now gives the anchor its context. A file that isn't
           ;; there gives none.
-          (let [(mut lines) (text-lines (read-or-empty (join3 root "/" file)))
+          (let [(mut lines) (text-lines (read-or-empty (join3 (cast String root) "/" file)))
                 at (if (> number 0) (- number 1) 0)
                 (mut before) (ArrayList::new [(slice u8)] (heap))
                 (mut after) (ArrayList::new [(slice u8)] (heap))
@@ -462,7 +462,7 @@ holding this directory. F is relative to the repository's root.
             (push! (mut (.threads store))
                    (Thread
                      :id id
-                     :repo (canonical root)
+                     :repo (canonical (cast String root))
                      :base-ref
                        (if (flag? line "--base-ref")
                            (flag-value line "--base-ref")
@@ -495,7 +495,7 @@ holding this directory. F is relative to the repository's root.
               (do (fail! r "--body is required") ""))
         who (author line r)]
     (when (not (failed? r))
-      (let [loaded (load-store root r)
+      (let [loaded (load-store (cast String root) r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           (let [at (thread-index (mut store) id r)]
@@ -526,7 +526,7 @@ holding this directory. F is relative to the repository's root.
         id (thread-id line r)
         reopen (flag? line "--reopen")]
     (when (not (failed? r))
-      (let [loaded (load-store root r)
+      (let [loaded (load-store (cast String root) r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           (let [at (thread-index (mut store) id r)]
@@ -551,16 +551,16 @@ holding this directory. F is relative to the repository's root.
   (let [(mut s) 0
         before (len (.before t))]
     (for [k 0 before]
-      (when (= (line-at lines (- i (- before k))) (get (.before t) k))
+      (when (= (line-at lines (- i (- before k))) (cast String (get (.before t) k)))
         (set! s (+ (load s) 1))))
     (for [k 0 (len (.after t))]
-      (when (= (line-at lines (+ i k 1)) (get (.after t) k))
+      (when (= (line-at lines (+ i k 1)) (cast String (get (.after t) k)))
         (set! s (+ (load s) 1))))
     (load s)))
 
 (defn matches? [(t (ptr Thread)) (lines (ptr (ArrayList (slice u8)))) (i i64)]
   (-> bool)
-  (and (>= i 0) (< i (len lines)) (= (get lines i) (.context-line t))))
+  (and (>= i 0) (< i (len lines)) (= (cast String (get lines i)) (.context-line t))))
 
 ;;; Find T's line in LINES again: where it was if it is still there, else the nearest
 ;;; place within SEARCH-RADIUS lines whose line matches, ties going to the one whose
@@ -599,14 +599,14 @@ holding this directory. F is relative to the repository's root.
 (defn reanchor! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
   (let [root (resolve-repo line r)]
     (when (not (failed? r))
-      (let [loaded (load-store root r)
+      (let [loaded (load-store (cast String root) r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           (let [(mut stale) 0]
             (for [i 0 (len (.threads store))]
               (let [t (elem (field store threads) i)
                     (mut lines)
-                      (text-lines (read-or-empty (join3 root "/" (.file t))))]
+                      (text-lines (read-or-empty (join3 (cast String root) "/" (.file t))))]
                 (reanchor-thread! t (mut lines))
                 (when (.stale t) (set! stale (+ (load stale) 1)))))
             (when (save! root (mut store) r)
@@ -622,8 +622,8 @@ holding this directory. F is relative to the repository's root.
   2)
 
 (defn run! [(verb (slice u8))] (-> i64)
-  (if (or (= verb "") (= verb "help") (= verb "--help") (= verb "-h"))
-      (if (= verb "") (usage!) (do (print! (: 1 i32) USAGE) 0))
+  (if (or (= (cast String verb) "") (= (cast String verb) "help") (= (cast String verb) "--help") (= (cast String verb) "-h"))
+      (if (= (cast String verb) "") (usage!) (do (print! (: 1 i32) USAGE) 0))
       (let [(mut line)
               (parse-from 3
                           "--repo --status --file --id --line --body --base-ref --author"
@@ -635,17 +635,17 @@ holding this directory. F is relative to the repository's root.
               (> (word-count l) 0)
                 (fail! reply
                        (join3 "review "
-                              verb
+                              (cast String verb)
                               " takes no words, only flags: see jimc review help"))
-              (= verb "list") (list! l reply)
-              (= verb "show") (show! l reply)
-              (= verb "add") (add! l reply)
-              (= verb "reply") (reply! l reply)
-              (= verb "resolve") (resolve! l reply)
-              (= verb "reanchor") (reanchor! l reply)
+              (= (cast String verb) "list") (list! l reply)
+              (= (cast String verb) "show") (show! l reply)
+              (= (cast String verb) "add") (add! l reply)
+              (= (cast String verb) "reply") (reply! l reply)
+              (= (cast String verb) "resolve") (resolve! l reply)
+              (= (cast String verb) "reanchor") (reanchor! l reply)
               :else
                 (fail! reply
                        (join3 "unknown subcommand '"
-                              verb
+                              (cast String verb)
                               "' (see jimc review help)")))
         (finish! reply))))

@@ -4,7 +4,7 @@
 (import "coil.primitive" :as p)
 (import "coil.slice" :use *)
 
-(defn decoded [(bytes (slice u8))] (-> (slice u8))
+(defn decoded [(bytes String)] (-> String)
   (view/string-bytes (view/string bytes)))
 
 ;;; Program output is not always UTF-8; each stray byte shows as U+FFFD rather than
@@ -21,5 +21,5 @@
     (set! (index (p/cast (ptr u8) (mut bad)) 4) (: 0x63 u8))
     ; An overlong encoding of "/".
     (set! (index (p/cast (ptr u8) (mut bad)) 5) (: 0xc0 u8))
-    (assert (= (decoded (slice::new (p/cast (ptr u8) (mut bad)) 6))
+    (assert (= (decoded (cast String (slice::new (p/cast (ptr u8) (mut bad)) 6)))
                "a\xfffd;b\xfffd;c\xfffd;"))))

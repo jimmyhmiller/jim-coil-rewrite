@@ -55,7 +55,7 @@ P defaults to the repository holding this directory.
 
 (const UNTRACKED 4)
 
-(defn change-name [(change i64)] (-> (slice u8))
+(defn change-name [(change i64)] (-> String)
   (cond (= change ADDED) "added"
         (= change REMOVED) "removed"
         (= change RENAMED) "renamed"
@@ -68,13 +68,13 @@ P defaults to the repository holding this directory.
 ;;; ---- status ---------------------------------------------------------------------
 
 (defstruct Worktree
-  [(path (slice u8))
-   (branch (slice u8))
-   (head (slice u8))
+  [(path String)
+   (branch String)
+   (head String)
    (main bool)
    (locked bool)])
 
-(defn worktrees [(root (slice u8))] (-> (ArrayList Worktree))
+(defn worktrees [(root String)] (-> (ArrayList Worktree))
   (let [(mut out) (ArrayList::new [Worktree] (heap))
         ran (git root true ["worktree" "list" "--porcelain"])]
     (when (.ok ran)
@@ -85,19 +85,19 @@ P defaults to the repository holding this directory.
             (cond (starts-with? line "worktree ")
                     (push! (mut out)
                            (Worktree
-                             :path (subslice line 9 (len line))
+                             :path (String::sub line 9 (len line))
                              :branch ""
                              :head ""
                              :main (= (len out) 0)
                              :locked false))
                   (< last 0) (do)
                   (starts-with? line "HEAD ")
-                    (set! (.head (elem out last)) (subslice line 5 (len line)))
+                    (set! (.head (elem out last)) (String::sub line 5 (len line)))
                   (starts-with? line "branch ")
-                    (let [branch (subslice line 7 (len line))]
+                    (let [branch (String::sub line 7 (len line))]
                       (set! (.branch (elem out last))
                             (if (starts-with? branch "refs/heads/")
-                                (subslice branch 11 (len branch))
+                                (String::sub branch 11 (len branch))
                                 branch)))
                   (or (= line "locked") (starts-with? line "locked "))
                     (set! (.locked (elem out last)) true)
@@ -125,14 +125,14 @@ P defaults to the repository holding this directory.
   (wire/close-array! out))
 
 (defn optional-field! [(out (ptr (ArrayList u8)))
-                       (name (slice u8))
-                       (value (slice u8))] (-> void)
+                       (name String)
+                       (value String)] (-> void)
   (if (= (len value) 0)
       (wire/field-null! out name)
       (wire/field-string! out name value)))
 
 ;;; Whether ROOT is a working tree, setting the reply's error if not.
-(defn work-tree? [(root (slice u8)) (r (ptr Reply))] (-> bool)
+(defn work-tree? [(root String) (r (ptr Reply))] (-> bool)
   (let [ran (git root true ["rev-parse" "--is-inside-work-tree"])]
     (if (and (.ok ran) (= (trim-end (.out ran)) "true"))
         true
@@ -145,8 +145,8 @@ P defaults to the repository holding this directory.
 
 (defn status! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
   (let [found (resolve-repo line r)]
-    (when (and (not (failed? r)) (work-tree? found r))
-      (let [root (canonical found)
+    (when (and (not (failed? r)) (work-tree? (cast String found) r))
+      (let [root (canonical (cast String found))
             out (field r out)
             branch (git-optional root ["symbolic-ref" "--short" "-q" "HEAD"])
             upstream
@@ -163,7 +163,7 @@ P defaults to the repository holding this directory.
                                          "--count"
                                          "@{u}...HEAD"])
                           (: 9 u8))
-                  (ArrayList::new [(slice u8)] (heap)))
+                  (ArrayList::new [String] (heap)))
             git-dir (git-optional root ["rev-parse" "--absolute-git-dir"])
             last-commit
               (split-on (git-optional root
@@ -261,8 +261,8 @@ P defaults to the repository holding this directory.
 
 (defn worktrees! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
   (let [root (resolve-repo line r)]
-    (when (and (not (failed? r)) (work-tree? root r))
-      (let [(mut trees) (worktrees (canonical root))]
+    (when (and (not (failed? r)) (work-tree? (cast String root) r))
+      (let [(mut trees) (worktrees (canonical (cast String root)))]
         (worktrees-json! (field r out) (mut trees))
         0))
     (do)))
@@ -271,7 +271,7 @@ P defaults to the repository holding this directory.
   (let [root (resolve-repo line r)]
     (when (not (failed? r))
       (let [ran
-              (git root
+              (git (cast String root)
                    true
                    ["for-each-ref"
                     "refs/heads"
@@ -312,19 +312,19 @@ P defaults to the repository holding this directory.
       0)
     (do)))
 
-(defn contains? [(s (slice u8)) (part (slice u8))] (-> bool)
+(defn contains? [(s String) (part String)] (-> bool)
   (let [(mut found) false]
     (for [i 0 (+ (- (len s) (len part)) 1)]
-      (when (= (subslice s i (+ i (len part))) part) (set! found true)))
+      (when (= (String::sub s i (+ i (len part))) part) (set! found true)))
     (load found)))
 
 ;;; The number after WORD in TRACK, such as 2 from "[ahead 2, behind 1]", or 0.
-(defn after-word [(track (slice u8)) (word (slice u8))] (-> i64)
+(defn after-word [(track String) (word String)] (-> i64)
   (let [(mut value) 0]
     (for [i 0 (+ (- (len track) (len word)) 1)]
-      (when (= (subslice track i (+ i (len word))) word)
+      (when (= (String::sub track i (+ i (len word))) word)
         (set! value
-              (leading-integer (subslice track (+ i (len word)) (len track))))))
+              (leading-integer (String::sub track (+ i (len word)) (len track))))))
     (load value)))
 
 (defn log! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
@@ -333,7 +333,7 @@ P defaults to the repository holding this directory.
     (cond (failed? r) (do)
           (not (integer? limit)) (fail! r (join3 "bad --limit: " limit ""))
           :else
-            (let [(mut args) (ArrayList::new [(slice u8)] (heap))
+            (let [(mut args) (ArrayList::new [String] (heap))
                   out (field r out)]
               (push! (mut args) "log")
               (push! (mut args) "--format=%H%x1f%s%x1f%an%x1f%at")
@@ -341,7 +341,7 @@ P defaults to the repository holding this directory.
               (when (flag? line "--path")
                 (push! (mut args) "--")
                 (push! (mut args) (flag-value line "--path")))
-              (let [ran (git root true (slice args))]
+              (let [ran (git (cast String root) true (slice args))]
                 (if (not (.ok ran))
                     (fail! r (.err ran))
                     (do
@@ -367,27 +367,27 @@ P defaults to the repository holding this directory.
 ;;; One file's change. A text that isn't there (a new file's old side, a deleted
 ;;; file's new side, either side of a binary file) is "" with its HAS- flag false.
 (defstruct FileDiff
-  [(path (slice u8))
-   (old-path (slice u8))
+  [(path String)
+   (old-path String)
    (change i64)
    (binary bool)
-   (old-text (slice u8))
+   (old-text String)
    (has-old-text bool)
-   (new-text (slice u8))
+   (new-text String)
    (has-new-text bool)
    (diff td/Diff)])
 
-(defn binary? [(text (slice u8))] (-> bool)
+(defn binary? [(text String)] (-> bool)
   (let [(mut found) false]
     (for [i 0 (len text)]
       (when (= (get text i) (: 0 u8)) (set! found true)))
     (load found)))
 
-(defn file-diff [(path (slice u8))
-                 (old-path (slice u8))
+(defn file-diff [(path String)
+                 (old-path String)
                  (change i64)
-                 (old (slice u8))
-                 (new (slice u8))] (-> FileDiff)
+                 (old String)
+                 (new String)] (-> FileDiff)
   (if (or (binary? old) (binary? new))
       (FileDiff
         :path path
@@ -411,17 +411,17 @@ P defaults to the repository holding this directory.
         :diff (td/diff old new CONTEXT-LINES))))
 
 ;;; The blob SPEC names, such as HEAD:src/x or :src/x for the index, or "".
-(defn show [(root (slice u8)) (spec (slice u8))] (-> (slice u8))
+(defn show [(root String) (spec String)] (-> String)
   (let [ran (git root true ["show" spec])]
     (if (.ok ran) (.out ran) "")))
 
-(defn working-file [(root (slice u8)) (path (slice u8))] (-> (slice u8))
+(defn working-file [(root String) (path String)] (-> String)
   (read-or-empty (join3 root "/" path)))
 
-(defstruct Named [(change i64) (old-path (slice u8)) (path (slice u8))])
+(defstruct Named [(change i64) (old-path String) (path String)])
 
 ;;; `--name-status -z` output as changes.
-(defn name-status [(text (slice u8))] (-> (ArrayList Named))
+(defn name-status [(text String)] (-> (ArrayList Named))
   (let [parts (fields text (: 0 u8))
         (mut out) (ArrayList::new [Named] (heap))
         (mut i) 0]
@@ -452,7 +452,7 @@ P defaults to the repository holding this directory.
                   (set! i (+ (load i) 2))))))
     out))
 
-(defstruct DiffSet [(files (ArrayList FileDiff)) (ok bool) (error (slice u8))])
+(defstruct DiffSet [(files (ArrayList FileDiff)) (ok bool) (error String)])
 
 (defn diff-set [] (-> DiffSet)
   (DiffSet
@@ -460,7 +460,7 @@ P defaults to the repository holding this directory.
     :ok true
     :error ""))
 
-(defn diff-failed [(message (slice u8))] (-> DiffSet)
+(defn diff-failed [(message String)] (-> DiffSet)
   (DiffSet
     :files (ArrayList::new [FileDiff] (heap))
     :ok false
@@ -470,17 +470,17 @@ P defaults to the repository holding this directory.
   (sort (slice (.files set)) (fn [a b] (str/cmp (.path a) (.path b))))
   (do))
 
-(defn inside? [(root (slice u8))] (-> bool)
+(defn inside? [(root String)] (-> bool)
   (= (git-optional root ["rev-parse" "--is-inside-work-tree"]) "true"))
 
-(defn not-a-work-tree [(root (slice u8))] (-> DiffSet)
+(defn not-a-work-tree [(root String)] (-> DiffSet)
   (DiffSet
     :files (ArrayList::new [FileDiff] (heap))
     :ok false
     :error (join3 "not a git work tree: " root "")))
 
 ;;; HEAD against the working tree: staged, unstaged and untracked changes together.
-(defn working-diff [(root (slice u8))] (-> DiffSet)
+(defn working-diff [(root String)] (-> DiffSet)
   (if (not (inside? root))
       (not-a-work-tree root)
       (let [ran
@@ -497,7 +497,7 @@ P defaults to the repository holding this directory.
                   (when (>= (len entry) 3)
                     (let [x (get entry 0)
                           y (get entry 1)
-                          path (subslice entry 3 (len entry))
+                          path (String::sub entry 3 (len entry))
                           renamed
                             (or (= x (: 82 u8))
                                 (= y (: 82 u8))
@@ -534,7 +534,7 @@ P defaults to the repository holding this directory.
               set)))))
 
 ;;; HEAD against the index: what is staged. With no commit yet, the whole index.
-(defn staged-diff [(root (slice u8))] (-> DiffSet)
+(defn staged-diff [(root String)] (-> DiffSet)
   (if (not (inside? root))
       (not-a-work-tree root)
       (let [(mut set) (diff-set)]
@@ -585,7 +585,7 @@ P defaults to the repository holding this directory.
         set)))
 
 ;;; The index against the working tree, and untracked files: what is not staged.
-(defn unstaged-diff [(root (slice u8))] (-> DiffSet)
+(defn unstaged-diff [(root String)] (-> DiffSet)
   (if (not (inside? root))
       (not-a-work-tree root)
       (let [ran (git root true ["diff" "--name-status" "-z" "--find-renames"])]
@@ -625,7 +625,7 @@ P defaults to the repository holding this directory.
               set)))))
 
 ;;; BASE..HEAD, between two commits.
-(defn range-diff [(root (slice u8)) (base (slice u8)) (head (slice u8))]
+(defn range-diff [(root String) (base String) (head String)]
   (-> DiffSet)
   (if (not (inside? root))
       (not-a-work-tree root)
@@ -675,7 +675,7 @@ P defaults to the repository holding this directory.
 
 ;;; The header that names a hunk to stage-hunk and unstage-hunk: the one its patch
 ;;; carries, so a header read from `jimc git diff` always finds its hunk.
-(defn hunk-header [(d (ptr td/Diff)) (h td/Hunk)] (-> (slice u8))
+(defn hunk-header [(d (ptr td/Diff)) (h td/Hunk)] (-> String)
   (let [old (hunk-side d h true)
         new (hunk-side d h false)
         (mut out) (ArrayList::new [u8] (heap))]
@@ -688,9 +688,9 @@ P defaults to the repository holding this directory.
     (wire/push-byte! (mut out) (: 44 u8))
     (wire/push-i64! (mut out) (get new 1))
     (wire/push-str! (mut out) " @@")
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
-(defn line-number! [(out (ptr (ArrayList u8))) (name (slice u8)) (value i64)]
+(defn line-number! [(out (ptr (ArrayList u8))) (name String) (value i64)]
   (-> void)
   (if (> value 0) (wire/field-i64! out name value) (wire/field-null! out name)))
 
@@ -753,12 +753,12 @@ P defaults to the repository holding this directory.
         mode (if (flag? line "--mode") (flag-value line "--mode") "working")]
     (when (not (failed? r))
       (let [(mut set)
-              (cond (= mode "working") (working-diff root)
-                    (= mode "staged") (staged-diff root)
-                    (= mode "unstaged") (unstaged-diff root)
+              (cond (= mode "working") (working-diff (cast String root))
+                    (= mode "staged") (staged-diff (cast String root))
+                    (= mode "unstaged") (unstaged-diff (cast String root))
                     (= mode "range")
                       (if (flag? line "--base")
-                          (range-diff root
+                          (range-diff (cast String root)
                                       (flag-value line "--base")
                                       (if (flag? line "--head")
                                           (flag-value line "--head")
@@ -785,15 +785,15 @@ P defaults to the repository holding this directory.
 
 ;;; Run a git command that changes the repository, failing the reply with what git
 ;;; said if it fails.
-(defn change! [(root (slice u8)) (r (ptr Reply)) (args (slice (slice u8)))]
+(defn change! [(root (slice u8)) (r (ptr Reply)) (args (slice String))]
   (-> bool)
-  (let [ran (git root false args)]
+  (let [ran (git (cast String root) false args)]
     (when (not (.ok ran)) (fail! r (.err ran)) 0)
     (.ok ran)))
 
 ;;; FLAG's value, or "" after failing the reply because it is missing.
-(defn required [(line (ptr Parsed)) (r (ptr Reply)) (flag (slice u8))]
-  (-> (slice u8))
+(defn required [(line (ptr Parsed)) (r (ptr Reply)) (flag String)]
+  (-> String)
   (if (flag? line flag)
       (flag-value line flag)
       (do (fail! r (join3 flag " is required" "")) "")))
@@ -888,7 +888,7 @@ P defaults to the repository holding this directory.
       0)
     (do)))
 
-(defn lines-in [(text (slice u8))] (-> i64)
+(defn lines-in [(text String)] (-> i64)
   (let [(mut count) 0]
     (for [i 0 (len text)]
       (when (= (get text i) (: 10 u8)) (set! count (+ (load count) 1))))
@@ -896,12 +896,12 @@ P defaults to the repository holding this directory.
         (+ (load count) 1)
         (load count))))
 
-(defn ends-with-newline? [(text (slice u8))] (-> bool)
+(defn ends-with-newline? [(text String)] (-> bool)
   (or (= (len text) 0) (= (get text (- (len text) 1)) (: 10 u8))))
 
 ;;; A unified diff of file F holding hunk H alone, for `git apply --cached`. A side
 ;;; that isn't there is /dev/null, and a last line without its newline is marked.
-(defn hunk-patch [(f (ptr FileDiff)) (h td/Hunk)] (-> (slice u8))
+(defn hunk-patch [(f (ptr FileDiff)) (h td/Hunk)] (-> String)
   (let [d (field f diff)
         (mut out) (ArrayList::new [u8] (heap))
         old-total (if (.has-old-text f) (lines-in (.old-text f)) 0)
@@ -939,7 +939,7 @@ P defaults to the repository holding this directory.
                        (not new-ends)
                        (= (.new l) new-total)))
           (wire/push-str! (mut out) "\\ No newline at end of file\n"))))
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
 ;;; Stage hunk --hunk-header of --file from the unstaged diff, or unstage it from the
 ;;; staged one.
@@ -948,7 +948,7 @@ P defaults to the repository holding this directory.
         file (required line r "--file")
         header (required line r "--hunk-header")]
     (when (not (failed? r))
-      (let [(mut set) (if stage (unstaged-diff root) (staged-diff root))
+      (let [(mut set) (if stage (unstaged-diff (cast String root)) (staged-diff (cast String root)))
             (mut at) -1]
         (for [i 0 (len (.files set))]
           (when (= (.path (get (.files set) i)) file) (set! at i)))
@@ -990,8 +990,8 @@ P defaults to the repository holding this directory.
                    (f (ptr FileDiff))
                    (h td/Hunk)
                    (stage bool)
-                   (file (slice u8))
-                   (header (slice u8))] (-> void)
+                   (file String)
+                   (header String)] (-> void)
   (let [d (field f diff)
         (mut context) false]
     (for [i 0 (.count h)]
@@ -1003,7 +1003,7 @@ P defaults to the repository holding this directory.
            (match (fs/write-file (heap) patch-path (hunk-patch f h))
              (Err [_] (fail! r "could not write the patch"))
              (Ok [_]
-                 (let [(mut args) (ArrayList::new [(slice u8)] (heap))]
+                 (let [(mut args) (ArrayList::new [String] (heap))]
                    (push! (mut args) "apply")
                    (push! (mut args) "--cached")
                    (when (not stage) (push! (mut args) "-R") 0)
@@ -1011,13 +1011,13 @@ P defaults to the repository holding this directory.
                    (when (not (load context))
                      (push! (mut args) "--unidiff-zero")
                      0)
-                   (let [(mut check) (ArrayList::new [(slice u8)] (heap))]
+                   (let [(mut check) (ArrayList::new [String] (heap))]
                      (for [i 0 (len args)]
                        (push! (mut check) (get args i)))
                      (push! (mut check) "--check")
                      (push! (mut check) patch-path)
                      (push! (mut args) patch-path)
-                     (let [checked (git root false (slice check))]
+                     (let [checked (git (cast String root) false (slice check))]
                        (cond (not (.ok checked))
                                (do
                                  (fail! r "stale")
@@ -1042,8 +1042,8 @@ P defaults to the repository holding this directory.
 
 ;;; `jimc git VERB …`: the flags each verb takes, then the verb.
 (defn run! [(verb (slice u8))] (-> i64)
-  (if (or (= verb "") (= verb "help") (= verb "--help") (= verb "-h"))
-      (if (= verb "") (usage!) (do (print! (: 1 i32) USAGE) 0))
+  (if (or (= (cast String verb) "") (= (cast String verb) "help") (= (cast String verb) "--help") (= (cast String verb) "-h"))
+      (if (= (cast String verb) "") (usage!) (do (print! (: 1 i32) USAGE) 0))
       (let [(mut line)
               (parse-from 3
                           "--repo --limit --path --mode --base --head --ref --name --from --remote --file --hunk-header"
@@ -1055,25 +1055,25 @@ P defaults to the repository holding this directory.
               (> (word-count l) 0)
                 (fail! reply
                        (join3 "git "
-                              verb
+                              (cast String verb)
                               " takes no words, only flags: see jimc git help"))
-              (= verb "status") (status! l reply)
-              (= verb "branches") (branches! l reply)
-              (= verb "worktrees") (worktrees! l reply)
-              (= verb "log") (log! l reply)
-              (= verb "diff") (diff! l reply)
-              (= verb "checkout") (checkout! l reply)
-              (= verb "branch-new") (branch-new! l reply)
-              (= verb "worktree-add") (worktree-add! l reply)
-              (= verb "worktree-rm") (worktree-rm! l reply)
-              (= verb "fetch") (fetch! l reply)
-              (= verb "stage-hunk") (hunk! l reply true)
-              (= verb "unstage-hunk") (hunk! l reply false)
-              (= verb "stage-file") (whole-file! l reply true)
-              (= verb "unstage-file") (whole-file! l reply false)
+              (= (cast String verb) "status") (status! l reply)
+              (= (cast String verb) "branches") (branches! l reply)
+              (= (cast String verb) "worktrees") (worktrees! l reply)
+              (= (cast String verb) "log") (log! l reply)
+              (= (cast String verb) "diff") (diff! l reply)
+              (= (cast String verb) "checkout") (checkout! l reply)
+              (= (cast String verb) "branch-new") (branch-new! l reply)
+              (= (cast String verb) "worktree-add") (worktree-add! l reply)
+              (= (cast String verb) "worktree-rm") (worktree-rm! l reply)
+              (= (cast String verb) "fetch") (fetch! l reply)
+              (= (cast String verb) "stage-hunk") (hunk! l reply true)
+              (= (cast String verb) "unstage-hunk") (hunk! l reply false)
+              (= (cast String verb) "stage-file") (whole-file! l reply true)
+              (= (cast String verb) "unstage-file") (whole-file! l reply false)
               :else
                 (fail! reply
                        (join3 "unknown subcommand '"
-                              verb
+                              (cast String verb)
                               "' (see jimc git help)")))
         (finish! reply))))

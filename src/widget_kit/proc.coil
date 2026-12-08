@@ -38,14 +38,15 @@
 (defn done? [(j (ptr Job))] (-> bool)
   (= (.state j) DONE))
 
-(defn output [(j (ptr Job))] (-> (slice u8))
-  (slice (.output j)))
+;;; What the process wrote, stdout and stderr together, read as text.
+(defn output [(j (ptr Job))] (-> String)
+  (cast String (slice (.output j))))
 
 ;;; Run ARGV (program first, found on PATH) in directory CWD. TAG is yours,
 ;;; e.g. which request this job answers. A job still running is stopped first.
 (defn start! [(j (ptr Job))
-              (argv (slice (slice u8)))
-              (cwd (slice u8))
+              (argv (slice String))
+              (cwd String)
               (tag i64)] (-> void)
   (when (running? j) (api/release (.host j) (.handle j)) 0)
   (clear! (mut (.output j)))

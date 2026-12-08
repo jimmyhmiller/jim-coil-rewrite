@@ -4,16 +4,16 @@
 (import "jim.jimc.textdiff" :as td)
 
 ;;; N lines "line 1" … "line N", each ending in a newline. N is below 100.
-(defn numbered [(n i64)] (-> (slice u8))
+(defn numbered [(n i64)] (-> String)
   (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (for [i 1 (+ n 1)]
       (extend! (mut out) (data "line ") 5)
       (when (>= i 10) (push! (mut out) (cast u8 (+ 48 (/ i 10)))))
       (push! (mut out) (cast u8 (+ 48 (% i 10))))
       (push! (mut out) (: 10 u8)))
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
-(defn kinds [(d (ptr td/Diff)) (h td/Hunk)] (-> (slice u8))
+(defn kinds [(d (ptr td/Diff)) (h td/Hunk)] (-> String)
   (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (for [i 0 (.count h)]
       (let [k (.kind (td/hunk-line d h i))]
@@ -22,7 +22,7 @@
                  (= k td/ADDED) (: 43 u8)
                  (= k td/REMOVED) (: 45 u8)
                  :else (: 32 u8)))))
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
 (deftest equal-texts-have-no-hunks
   (let [(mut d) (td/diff (numbered 9) (numbered 9) 3)]

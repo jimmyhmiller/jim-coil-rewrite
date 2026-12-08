@@ -151,7 +151,7 @@
 ;;; Add BYTES to the log as a terminal would show them: escape sequences dropped, a
 ;;; carriage return rewriting its line, a backspace taking back a character, tabs as
 ;;; spaces.
-(defn append-output! [(r (ptr Run)) (bytes (slice u8))] (-> void)
+(defn append-output! [(r (ptr Run)) (bytes String)] (-> void)
   (for [i 0 (len bytes)]
     (let [b (get bytes i)
           v (cast i64 b)
@@ -185,23 +185,23 @@
 
 ;;; The directory the command runs in.
 (defn run-dir [(r (ptr Run)) (out (ptr (ArrayList u8)))] (-> void)
-  (let [dir (text/trim (slice (.dir (.state r))))]
+  (let [dir (text/trim (cast String (slice (.dir (.state r)))))]
     (if (= (len dir) 0)
-        (text/push-str! out (slice (.project r)))
-        (text/push-resolved! out (slice (.project r)) dir))))
+        (text/push-str! out (cast String (slice (.project r))))
+        (text/push-resolved! out (cast String (slice (.project r))) dir))))
 
 (defn running? [(r (ptr Run))] (-> bool)
   (or (= (.status r) RUNNING) (= (.status r) STOPPING)))
 
 ;;; The person's shell, from $SHELL, or zsh, macOS's default, without one.
-(defn user-shell [] (-> (slice u8))
+(defn user-shell [] (-> String)
   (let [value (os/getenv c"SHELL")]
     (if (or (= (p/cast i64 value) 0) (= (load value) (: 0 i8)))
         "/bin/zsh"
         (str/from-cstr value))))
 
 (defn start! [(r (ptr Run))] (-> void)
-  (let [command (text/trim (slice (.command (.state r))))]
+  (let [command (text/trim (cast String (slice (.command (.state r)))))]
     (when (and (not (running? r)) (> (len command) 0))
       (let [(mut dir) (ArrayList::new [u8] (alloc/malloc-allocator))]
         (run-dir r (mut dir))
@@ -209,7 +209,7 @@
         (proc/reset! (field r job))
         (proc/start! (field r job)
                      [(user-shell) "-l" "-i" "-c" command]
-                     (slice dir)
+                     (cast String (slice dir))
                      0)
         (free! (mut dir))
         (set! (.status r) RUNNING)
@@ -241,7 +241,7 @@
 ;;; ---- outside requests -------------------------------------------------------------
 
 ;;; A message on run.NAME: run, stop, restart, command CMD or dir DIR.
-(defn order! [(r (ptr Run)) (body (slice u8))] (-> void)
+(defn order! [(r (ptr Run)) (body String)] (-> void)
   (let [order (text/trim body)]
     (cond (= order "run") (start! r)
           (= order "stop") (stop! r)
@@ -259,7 +259,7 @@
 
 (defn topic [(r (ptr Run)) (out (ptr (ArrayList u8)))] (-> void)
   (text/push-str! out "run.")
-  (text/push-str! out (text/trim (slice (.name (.state r))))))
+  (text/push-str! out (text/trim (cast String (slice (.name (.state r)))))))
 
 ;;; ---- drawing ----------------------------------------------------------------------
 
@@ -287,8 +287,8 @@
         :else gv/ERR))
 
 (defn title-of [(r (ptr Run)) (out (ptr (ArrayList u8)))] (-> void)
-  (let [name (text/trim (slice (.name (.state r))))
-        command (text/trim (slice (.command (.state r))))]
+  (let [name (text/trim (cast String (slice (.name (.state r)))))
+        command (text/trim (cast String (slice (.command (.state r)))))]
     (cond (> (len name) 0) (text/push-str! out name)
           (> (len command) 0) (text/push-truncated! out command 40)
           :else (text/push-str! out "Run"))
@@ -302,7 +302,7 @@
   (hstack! ui 8.0 0.0)
   (input! ui
           "command"
-          (slice (.command (.state r)))
+          (cast String (slice (.command (.state r))))
           "a command, such as npm test")
   (mono! ui)
   (grow! ui 1.0)
@@ -318,10 +318,10 @@
   (when (.settings-open (.state r))
     (hstack! ui 8.0 0.0)
     (text! ui "name" 11.5 gv/MUTED false)
-    (input! ui "name" (slice (.name (.state r))) "for jimc msg run.NAME")
+    (input! ui "name" (cast String (slice (.name (.state r)))) "for jimc msg run.NAME")
     (width! ui 150.0)
     (text! ui "in" 11.5 gv/MUTED false)
-    (input! ui "dir" (slice (.dir (.state r))) "the project's directory")
+    (input! ui "dir" (cast String (slice (.dir (.state r)))) "the project's directory")
     (mono! ui)
     (grow! ui 1.0)
     (end! ui)
@@ -338,10 +338,10 @@
           "log"
           (if (.log-open (.state r)) "▾ Log" "▸ Log")
           (.log-open (.state r)))
-    (text! ui (slice line) 12.0 (status-color r) true)
+    (text! ui (cast String (slice line)) 12.0 (status-color r) true)
     (spacer! ui 0.0)
     (grow! ui 1.0)
-    (text! ui (slice dir) 11.0 gv/MUTED false)
+    (text! ui (cast String (slice dir)) 11.0 gv/MUTED false)
     (mono! ui)
     (end! ui)
     (free! (mut line))
@@ -362,7 +362,7 @@
         (text/push-str! (mut note) " dropped")
         0)
       (hstack! ui 6.0 0.0)
-      (text! ui (slice note) 11.0 gv/MUTED false)
+      (text! ui (cast String (slice note)) 11.0 gv/MUTED false)
       (spacer! ui 0.0)
       (grow! ui 1.0)
       (button! ui "copy" "Copy")
@@ -372,7 +372,7 @@
       (end! ui)
       (textarea! ui
                  "log"
-                 (slice (.log r))
+                 (cast String (slice (.log r)))
                  (if (running? r) "waiting for output…" "no output")
                  0)
       (readonly! ui)
@@ -392,7 +392,7 @@
     (-> void)
     (let [(mut title) (ArrayList::new [u8] (alloc/malloc-allocator))]
       (title-of self (mut title))
-      (title! ui (slice title))
+      (title! ui (cast String (slice title)))
       (free! (mut title)))
     (vstack! ui 10.0 12.0)
     (controls! self ui)
@@ -422,10 +422,10 @@
                     (not (.settings-open (.state self))))
             (clicked? e "log")
               (set! (.log-open (.state self)) (not (.log-open (.state self))))
-            (clicked? e "copy") (copy-text! e (slice (.log self)))
+            (clicked? e "copy") (copy-text! e (cast String (slice (.log self))))
             (clicked? e "clear") (clear-log! self)
-            (and (> (len (text/trim (slice (.name (.state self))))) 0)
-                 (message? e (slice topic-name)))
+            (and (> (len (text/trim (cast String (slice (.name (.state self)))))) 0)
+                 (message? e (cast String (slice topic-name))))
               (order! self (.text e))
             :else (do))
       (free! (mut topic-name))))
@@ -450,7 +450,7 @@
 ;;; The run widget's arguments: leading name=, dir= and start= words, then the command.
 (defstruct Opening [(state State) (start bool)])
 
-(defn opening [(args (slice u8))] (-> Opening)
+(defn opening [(args String)] (-> Opening)
   (let [a (alloc/malloc-allocator)
         (mut state)
           (State
@@ -462,7 +462,7 @@
         (mut start) false
         (mut rest) (text/trim args)]
     (loop (let [space (text/index-of (load rest) " ")
-                word (if (< space 0) (load rest) (subslice (load rest) 0 space))]
+                word (if (< space 0) (load rest) (String::sub (load rest) 0 space))]
             (cond (text/starts-with? word "name=")
                     (text/set-str! (field state name) (text/from word 5))
                   (text/starts-with? word "dir=")

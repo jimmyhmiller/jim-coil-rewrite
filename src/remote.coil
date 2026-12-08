@@ -125,8 +125,8 @@
 
 ;;; ---- the socket's directory ----------------------------------------------------
 
-(defn path-bytes [(path (ptr i8))] (-> (slice u8))
-  (slice::new (p/cast (ptr u8) path) (p/cast i64 (strlen path))))
+(defn path-bytes [(path (ptr i8))] (-> String)
+  (cast String (slice::new (p/cast (ptr u8) path) (p/cast i64 (strlen path)))))
 
 ;;; The directory holding PATH, as a NUL-terminated copy to free.
 (defn parent-of [(path (ptr i8))] (-> (ArrayList u8))
@@ -135,7 +135,7 @@
         (mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (for [i 0 (len bytes)]
       (when (= (get bytes i) (: 47 u8)) (set! slash i)))
-    (wire/push-str! (mut out) (subslice bytes 0 (load slash)))
+    (wire/push-str! (mut out) (String::sub bytes 0 (load slash)))
     (push! (mut out) (: 0 u8))
     out))
 
@@ -314,15 +314,15 @@
         (set! found i)))
     (load found)))
 
-(defn reply! [(c (ptr Connection)) (bytes (slice u8))] (-> void)
-  (wire/push-str! (field c output) bytes)
+(defn reply! [(c (ptr Connection)) (text String)] (-> void)
+  (wire/push-str! (field c output) text)
   (wire/push-byte! (field c output) (: 10 u8))
   (set! (.state c) WRITING))
 
-(defn reply-failure! [(c (ptr Connection)) (problem (slice u8))] (-> void)
+(defn reply-failure! [(c (ptr Connection)) (problem String)] (-> void)
   (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (wire/push-failure! (mut out) problem)
-    (reply! c (slice out))
+    (reply! c (cast String (slice out)))
     (ArrayList::free! (mut out))))
 
 ;;; Read what C has sent. A request ends at its first newline, or at the client's end
@@ -435,14 +435,14 @@
     (load found)))
 
 ;;; C's request, without the newline that ended it. Valid until answer!.
-(defn request [(c (ptr Connection))] (-> (slice u8))
+(defn request [(c (ptr Connection))] (-> String)
   (let [input (slice (.input c))
         end (newline-at input)]
-    (if (>= end 0) (subslice input 0 end) input)))
+    (cast String (if (>= end 0) (subslice input 0 end) input))))
 
 ;;; Send REPLY to C, as much as fits now. pump! sends the rest and closes the
 ;;; connection, and C may be gone by the time this returns.
-(defn answer! [(s (ptr Server)) (c (ptr Connection)) (reply (slice u8))]
+(defn answer! [(s (ptr Server)) (c (ptr Connection)) (reply String)]
   (-> void)
   (reply! c reply)
   (write-reply! c)

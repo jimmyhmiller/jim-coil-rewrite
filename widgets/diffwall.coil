@@ -83,25 +83,25 @@
    (skipped i64)
    (problem (ArrayList u8))])
 
-(defn c-path [(path (slice u8))] (-> (ArrayList u8))
+(defn c-path [(path String)] (-> (ArrayList u8))
   (let [(mut out) (text/owned path)]
     (push! (mut out) (: 0 u8))
     (load out)))
 
-(defn make-dir! [(path (slice u8))] (-> void)
+(defn make-dir! [(path String)] (-> void)
   (let [(mut c) (c-path path)]
-    (mkdir (p/cast (ptr i8) (data (slice c))) (: 448 u16))
+    (mkdir (p/cast (ptr i8) (data (text/str c))) (: 448 u16))
     (free! (mut c))
     (do)))
 
 ;;; Add the untracked files SPEC selects to RAW, as diffs of new files.
 (defn add-untracked! [(b (ptr Build))] (-> void)
-  (let [list (slice (.untracked b))
+  (let [list (text/str (.untracked b))
         (mut start) 0]
     (for [i 0 (len list)]
       (when (= (get list i) (: 0 u8))
-        (let [rel (subslice list (load start) i)
-              (mut path) (text/owned (slice (.root b)))]
+        (let [rel (String::sub list (load start) i)
+              (mut path) (text/owned (text/str (.root b)))]
           (set! start (+ i 1))
           (text/push-str! (mut path) "/")
           (text/push-str! (mut path) rel)
@@ -109,10 +109,10 @@
           (when (wall/selected? (mut (.spec b)) rel)
             (try (let [content
                          (try-or! (fs/read-file (alloc/malloc-allocator)
-                                                (slice path))
+                                                (text/str path))
                                   0)]
                    (do
-                     (wall/push-new-file! (mut (.raw b)) rel content)
+                     (wall/push-new-file! (mut (.raw b)) rel (cast String content))
                      (alloc/free [u8] (alloc/malloc-allocator) content)
                      0)))
             0)
@@ -121,10 +121,10 @@
     (do)))
 
 ;;; The slot of KEY, handing out a new number the first time it is seen.
-(defn number-of! [(b (ptr Build)) (key (slice u8))] (-> i64)
+(defn number-of! [(b (ptr Build)) (key String)] (-> i64)
   (let [(mut found) -1]
     (for [i 0 (len (.known-keys b))]
-      (when (= (slice (get (.known-keys b) i)) key)
+      (when (= (text/str (get (.known-keys b) i)) key)
         (set! found (get (.known-numbers b) i))
         0))
     (if (>= (load found) 0)
@@ -134,13 +134,13 @@
           n))))
 
 ;;; Write CONTENT to PATH unless it already holds exactly that. True if written.
-(defn write-changed! [(b (ptr Build)) (path (slice u8)) (content (slice u8))]
+(defn write-changed! [(b (ptr Build)) (path String) (content String)]
   (-> bool)
   (let [same
           (try (let [old
                        (try-or! (fs/read-file (alloc/malloc-allocator) path)
                                 false)]
-                 (let [equal (= old content)]
+                 (let [equal (= (cast String old) content)]
                    (alloc/free [u8] (alloc/malloc-allocator) old)
                    equal)))]
     (if same
@@ -160,7 +160,7 @@
   (run [(self (ptr Build))]
     (-> void)
     (add-untracked! self)
-    (wall/split! (slice (.raw self))
+    (wall/split! (text/str (.raw self))
                  (mut (.spec self))
                  (mut (.tiles self))
                  (mut (.filtered self)))
@@ -175,18 +175,18 @@
     (let [(mut dir) (ArrayList::new [u8] (alloc/malloc-allocator))
           (mut parent) (ArrayList::new [u8] (alloc/malloc-allocator))]
       (wall/push-dir! (mut dir) (.id self))
-      (text/push-str! (mut parent) (text/dirname (slice dir)))
-      (make-dir! (slice parent))
-      (make-dir! (slice dir))
+      (text/push-str! (mut parent) (text/dirname (text/str dir)))
+      (make-dir! (text/str parent))
+      (make-dir! (text/str dir))
       (free! (mut dir))
       (free! (mut parent)))
     (for [i 0 (len (.tiles self))]
       (let [t (elem (mut (.tiles self)) i)
-            n (number-of! self (slice (.key t)))
+            n (number-of! self (text/str (.key t)))
             (mut path) (ArrayList::new [u8] (alloc/malloc-allocator))]
         (push! (mut (.numbers self)) n)
         (wall/push-patch-path! (mut path) (.id self) n)
-        (when (write-changed! self (slice path) (slice (.patch t)))
+        (when (write-changed! self (text/str path) (text/str (.patch t)))
           (push! (mut (.changed self)) n)
           0)
         (free! (mut path))
@@ -266,19 +266,19 @@
         (push-field! out (p/cast i64 (.y t)))
         (push-field! out (p/cast i64 (.w t)))
         (push-field! out (p/cast i64 (.h t)))
-        (text/push-str! out (slice (.key t)))
+        (text/push-str! out (text/str (.key t)))
         (text/push-str! out "\t")
-        (text/push-str! out (slice (.title t)))
+        (text/push-str! out (text/str (.title t)))
         (text/push-str! out "\n")))
     (do)))
 
-(defn field-i64 [(fields (slice (slice u8))) (i i64)] (-> i64)
+(defn field-i64 [(fields (slice String)) (i i64)] (-> i64)
   (text/parse-i64 (get fields i) 0))
 
 (defn read-tiles! [(s (ptr Wall))] (-> void)
-  (let [saved (slice (.tiles (.state s)))
+  (let [saved (text/str (.tiles (.state s)))
         (mut lines) (ArrayList::new [text/Span] (alloc/malloc-allocator))
-        (mut fields) (ArrayList::new [(slice u8)] (alloc/malloc-allocator))]
+        (mut fields) (ArrayList::new [String] (alloc/malloc-allocator))]
     (text/lines! saved (mut lines))
     (for [k 0 (len lines)]
       (let [line (text/span-text saved (get lines k))
@@ -286,7 +286,7 @@
         (clear! (mut fields))
         (for [i 0 (+ (len line) 1)]
           (when (or (= i (len line)) (= (get line i) (: 9 u8)))
-            (push! (mut fields) (subslice line (load start) i))
+            (push! (mut fields) (String::sub line (load start) i))
             (set! start (+ i 1))
             0))
         (when (= (len fields) 12)
@@ -315,7 +315,7 @@
 (defn start-root! [(s (ptr Wall))] (-> void)
   (proc/start! (mut (.root-job s))
                ["git" "rev-parse" "--show-toplevel"]
-               (slice (.dir s))
+               (text/str (.dir s))
                0))
 
 ;;; Run the diff, or first find the repository's top: `git diff` names files from
@@ -326,10 +326,10 @@
         (= (len (.root s)) 0) (start-root! s)
         :else
           (let [(mut argv)
-                  (ArrayList::new [(slice u8)]
+                  (ArrayList::new [String]
                                   (alloc/malloc-allocator))]
             (wall/diff-argv! (mut (.spec s)) (mut argv))
-            (proc/start! (mut (.diff-job s)) (slice argv) (slice (.root s)) 0)
+            (proc/start! (mut (.diff-job s)) (slice argv) (text/str (.root s)) 0)
             (free! (mut argv))
             (do))))
 
@@ -341,15 +341,15 @@
                   "review"
                   "list"
                   "--repo"
-                  (slice (.root s))
+                  (text/str (.root s))
                   "--status"
                   "all"]
-                 (slice (.root s))
+                 (text/str (.root s))
                  0)
     0)
   (do))
 
-(defn fail! [(s (ptr Wall)) (job (ptr proc/Job)) (what (slice u8))] (-> void)
+(defn fail! [(s (ptr Wall)) (job (ptr proc/Job)) (what String)] (-> void)
   (clear! (mut (.error s)))
   (text/push-str! (mut (.error s)) what)
   (text/push-str! (mut (.error s)) ": ")
@@ -362,13 +362,13 @@
 
 (defn start-build! [(s (ptr Wall))] (-> void)
   (let [a (alloc/malloc-allocator)
-        (mut spec) (wall/parse-spec (slice (.args s)))
+        (mut spec) (wall/parse-spec (text/str (.args s)))
         (mut keys) (ArrayList::new [(ArrayList u8)] a)
         (mut numbers) (ArrayList::new [i64] a)]
     (set! (.per-hunk spec) (.per-hunk (.state s)))
     (for [i 0 (len (.slots s))]
       (let [t (elem (mut (.slots s)) i)]
-        (push! (mut keys) (text/owned (slice (.key t))))
+        (push! (mut keys) (text/owned (text/str (.key t))))
         (push! (mut numbers) (.number t))
         0))
     (let [b
@@ -381,7 +381,7 @@
                             (text/owned (if (proc/done? (mut (.untracked-job s)))
                                             (proc/output (mut (.untracked-job s)))
                                             ""))
-                          :root (text/owned (slice (.root s)))
+                          :root (text/owned (text/str (.root s)))
                           :id (.id (.state s))
                           :known-keys (load keys)
                           :known-numbers (load numbers)
@@ -450,8 +450,8 @@
           (set! (.h t) (.h b))
           (tile-spec! s t (mut spec))
           (if (load fresh)
-              (open-widget-at! e (slice spec) (.x b) (.y b) (.w b) (.h b))
-              (move-widget! e (slice spec) (.x b) (.y b) (.w b) (.h b)))))
+              (open-widget-at! e (text/str spec) (.x b) (.y b) (.w b) (.h b))
+              (move-widget! e (text/str spec) (.x b) (.y b) (.w b) (.h b)))))
       (fit-canvas! e)
       (wall/wall-free! (mut w))
       (free! (mut spec))
@@ -487,7 +487,7 @@
             (set! (.w t) (.w b))
             (set! (.h t) (.h b))
             (tile-spec! s t (mut spec))
-            (open-widget-at! e (slice spec) (.x b) (.y b) (.w b) (.h b)))
+            (open-widget-at! e (text/str spec) (.x b) (.y b) (.w b) (.h b)))
           0)))
     (wall/wall-free! (mut w))
     (free! (mut spec))
@@ -506,7 +506,7 @@
     (set! (.skipped s) (.skipped b))
     (set! (.next-slot (.state s)) (.next-slot b))
     (if (> (len (.problem b)) 0)
-        (text/set-str! (mut (.error s)) (slice (.problem b)))
+        (text/set-str! (mut (.error s)) (text/str (.problem b)))
         (clear! (mut (.error s))))
     (for [i 0 (len (.tiles b))]
       (let [t (elem (mut (.tiles b)) i)
@@ -516,8 +516,8 @@
             (let [old (elem (mut (.slots s)) at)]
               (push! (mut next)
                      (Slot
-                       :key (text/owned (slice (.key t)))
-                       :title (text/owned (slice (.title t)))
+                       :key (text/owned (text/str (.key t)))
+                       :title (text/owned (text/str (.title t)))
                        :number n
                        :hunk (.hunk old)
                        :rows (.rows t)
@@ -533,8 +533,8 @@
               (push! (mut opened) n)
               (push! (mut next)
                      (Slot
-                       :key (text/owned (slice (.key t)))
-                       :title (text/owned (slice (.title t)))
+                       :key (text/owned (text/str (.key t)))
+                       :title (text/owned (text/str (.title t)))
                        :number n
                        :hunk hunk
                        :rows (.rows t)
@@ -554,7 +554,7 @@
           (when (= (get (.numbers b) k) (.number old)) (set! kept true)))
         (when (not (load kept))
           (tile-spec! s old (mut spec))
-          (close-widget! e (slice spec))
+          (close-widget! e (text/str spec))
           0)
         (slot-free! old)))
     (free! (mut (.slots s)))
@@ -574,7 +574,7 @@
         (for [i 0 (len (.changed b))]
           (text/push-str! (mut notice) " ")
           (text/push-i64! (mut notice) (get (.changed b) i)))
-        (emit! e (wall/changed-topic) (slice notice))
+        (emit! e (wall/changed-topic) (text/str notice))
         (free! (mut notice))
         0))
     (free! (mut opened))
@@ -593,24 +593,24 @@
         (let [(mut path) (ArrayList::new [u8] (alloc/malloc-allocator))
               (mut scratch) (ArrayList::new [u8] (alloc/malloc-allocator))
               (mut count) 0]
-          (when (!= (slice (.reviews s)) reply)
+          (when (!= (text/str (.reviews s)) reply)
             (text/set-str! (mut (.reviews s)) reply)
             (wall/push-comments! reply
-                                 (slice (.root s))
+                                 (text/str (.root s))
                                  (mut scratch)
                                  (mut count))
             (set! (.open-threads s) (load count))
             (wall/push-reviews-path! (mut path) (.id (.state s)))
             (try (let [_
                          (try-or! (fs/write-file (alloc/malloc-allocator)
-                                                 (slice path)
+                                                 (text/str path)
                                                  reply)
                                   0)]
                    0))
             (let [(mut notice) (ArrayList::new [u8] (alloc/malloc-allocator))]
               (text/push-i64! (mut notice) (.id (.state s)))
               (text/push-str! (mut notice) " reviews")
-              (emit! e (wall/changed-topic) (slice notice))
+              (emit! e (wall/changed-topic) (text/str notice))
               (free! (mut notice)))
             0)
           (free! (mut path))
@@ -649,7 +649,7 @@
                           "--others"
                           "--exclude-standard"
                           "-z"]
-                         (slice (.root s))
+                         (text/str (.root s))
                          0)
           :else (do (proc/reset! (mut (.untracked-job s))) (start-build! s)))
     0)
@@ -671,7 +671,7 @@
   (do))
 
 (defn files-changed! [(s (ptr Wall)) (e (ptr Event))] (-> void)
-  (if (live/any-under? (.text e) (slice (.reviews-dir s)))
+  (if (live/any-under? (.text e) (text/str (.reviews-dir s)))
       (live/note! (mut (.review-refresh s)))
       (live/note! (mut (.diff-refresh s)))))
 
@@ -717,8 +717,8 @@
     (pad! ui 3.0 6.0 3.0 6.0)
     (radius! ui 5.0)
     (clip! ui)
-    (clickable! ui (slice id) false)
-    (text! ui (slice (.title t)) 12.0 gv/INK false)
+    (clickable! ui (text/str id) false)
+    (text! ui (text/str (.title t)) 12.0 gv/INK false)
     (mono! ui)
     (grow! ui 1.0)
     (gv/stat! ui (.adds t) (.dels t) 11.0)
@@ -730,10 +730,10 @@
   (let [(mut t) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (wall/push-name! (mut (.spec s))
                      (if (> (len (.root s)) 0)
-                         (slice (.root s))
-                         (slice (.dir s)))
+                         (text/str (.root s))
+                         (text/str (.dir s)))
                      (mut t))
-    (title! ui (slice t))
+    (title! ui (text/str t))
     (free! (mut t))
     (do)))
 
@@ -743,14 +743,14 @@
     (title-text! self ui)
     (when (> (len (.root self)) 0)
       (when (wall/local? (mut (.spec self)))
-        (watch! ui (slice (.root self)))
+        (watch! ui (text/str (.root self)))
         0)
-      (watch! ui (slice (.reviews-dir self)))
+      (watch! ui (text/str (.reviews-dir self)))
       0)
     (vstack! ui 6.0 10.0)
     (cond (> (len (.problem (.spec self))) 0)
             (do
-              (text! ui (slice (.problem (.spec self))) 13.0 gv/ERR false)
+              (text! ui (text/str (.problem (.spec self))) 13.0 gv/ERR false)
               (wrap! ui)
               (text! ui
                      "Open it as: [repo=PATH] [working|staged|unstaged|range BASE [HEAD]|pr N] [per=file|hunk] [path=GLOB] [exclude=GLOB] [max=N]"
@@ -777,11 +777,11 @@
               (end! ui)
               (note-line! self ui)
               (when (> (len (.error self)) 0)
-                (text! ui (slice (.error self)) 12.0 gv/ERR false)
+                (text! ui (text/str (.error self)) 12.0 gv/ERR false)
                 (wrap! ui)
                 0)
               (when (> (len (.status self)) 0)
-                (text! ui (slice (.status self)) 11.0 gv/MUTED false)
+                (text! ui (text/str (.status self)) 11.0 gv/MUTED false)
                 (wrap! ui)
                 0)
               (when (and (= (len (.slots self)) 0)
@@ -820,14 +820,14 @@
           (clicked? e "copy")
             (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))
                   (mut count) 0]
-              (wall/push-comments! (slice (.reviews self))
-                                   (slice (.root self))
+              (wall/push-comments! (text/str (.reviews self))
+                                   (text/str (.root self))
                                    (mut out)
                                    (mut count))
               (clear! (mut (.status self)))
               (if (> (load count) 0)
                   (do
-                    (copy-text! e (slice out))
+                    (copy-text! e (text/str out))
                     (text/push-str! (mut (.status self)) "Copied ")
                     (text/push-i64! (mut (.status self)) (load count))
                     (text/push-str! (mut (.status self))
@@ -843,7 +843,7 @@
               (when (>= at 0)
                 (let [(mut spec) (ArrayList::new [u8] (alloc/malloc-allocator))]
                   (tile-spec! self (elem (mut (.slots self)) at) (mut spec))
-                  (reveal-widget! e (slice spec))
+                  (reveal-widget! e (text/str spec))
                   (free! (mut spec)))
                 0)
               (do))

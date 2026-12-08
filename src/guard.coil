@@ -442,7 +442,7 @@
 ;;; Install the handlers and start the watchdog, on the main thread, before any
 ;;; widget runs. MARKER is where a crash that can't be recovered names its widget;
 ;;; HANG-MS is how long a guarded call on the main thread may run (0 for ever).
-(defn install! [(marker (slice u8)) (hang-ms i64)] (-> bool)
+(defn install! [(marker String) (hang-ms i64)] (-> bool)
   (let [st (state)]
     (if (.installed st)
         true
@@ -503,7 +503,7 @@
 ;;; Run F, a C function taking one pointer, with ARG, on behalf of the widget NAME.
 ;;; 0 when F returned; otherwise the signal that stopped it, and F's work is
 ;;; abandoned wherever it was.
-(defn call! [(f (ptr i8)) (arg (ptr i8)) (name (slice u8))] (-> i64)
+(defn call! [(f (ptr i8)) (arg (ptr i8)) (name String)] (-> i64)
   (let [st (state)
         s (own-slot!)
         on-main (and (.installed st) (= (self-thread) (.main st)))
@@ -539,7 +539,7 @@
       (p/cast i64 result))))
 
 ;;; What stopped a call, for people.
-(defn describe [(sig i64)] (-> (slice u8))
+(defn describe [(sig i64)] (-> String)
   (cond
     (= sig 11) "it crashed: a bad memory access (SIGSEGV)"
     (= sig 10) "it crashed: a bad memory access (SIGBUS)"

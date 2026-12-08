@@ -36,8 +36,8 @@
 ;;; if there is more to say.
 (defstruct Reply
   [(out (ArrayList u8))
-   (error (slice u8))
-   (detail (slice u8))])
+   (error String)
+   (detail String)])
 
 (defn reply-new [] (-> Reply)
   (let [(mut out) (ArrayList::new [u8] (heap))]
@@ -51,7 +51,7 @@
 (defn failed? [(r (ptr Reply))] (-> bool)
   (> (len (.error r)) 0))
 
-(defn fail! [(r (ptr Reply)) (problem (slice u8))] (-> void)
+(defn fail! [(r (ptr Reply)) (problem String)] (-> void)
   (when (not (failed? r)) (set! (.error r) problem) 0)
   (do))
 
@@ -67,29 +67,29 @@
             (wire/field-string! (mut line) "detail" (.detail r)))
           (wire/close-object! (mut line)))
         (do
-          (wire/push-str! (mut line) (slice (.out r)))
+          (wire/push-str! (mut line) (cast String (slice (.out r))))
           (wire/close-object! (mut line))))
     (wire/push-byte! (mut line) (: 10 u8))
-    (print! (: 1 i32) (slice line))
+    (print! (: 1 i32) (cast String (slice line)))
     (free! (mut line))
     (if (failed? r) 1 0)))
 
 ;;; ---- text -----------------------------------------------------------------------
 
 ;;; The pieces of A and B, which last as long as the process does.
-(defn join3 [(a (slice u8)) (b (slice u8)) (c (slice u8))] (-> (slice u8))
+(defn join3 [(a String) (b String) (c String)] (-> String)
   (let [(mut out) (ArrayList::new [u8] (heap))]
     (wire/push-str! (mut out) a)
     (wire/push-str! (mut out) b)
     (wire/push-str! (mut out) c)
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
-(defn decimal [(value i64)] (-> (slice u8))
+(defn decimal [(value i64)] (-> String)
   (let [(mut out) (ArrayList::new [u8] (heap))]
     (wire/push-i64! (mut out) value)
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
-(defn trim-end [(s (slice u8))] (-> (slice u8))
+(defn trim-end [(s String)] (-> String)
   (let [(mut n) (len s)]
     (while (and (> (load n) 0)
                 (let [b (get s (- (load n) 1))]
@@ -98,32 +98,32 @@
                       (= b (: 32 u8))
                       (= b (: 9 u8)))))
       (set! n (- (load n) 1)))
-    (subslice s 0 (load n))))
+    (String::sub s 0 (load n))))
 
-(defn starts-with? [(s (slice u8)) (prefix (slice u8))] (-> bool)
-  (and (>= (len s) (len prefix)) (= (subslice s 0 (len prefix)) prefix)))
+(defn starts-with? [(s String) (prefix String)] (-> bool)
+  (and (>= (len s) (len prefix)) (= (String::sub s 0 (len prefix)) prefix)))
 
 ;;; S split at each SEPARATOR byte. Pieces point into S.
-(defn split-on [(s (slice u8)) (separator u8)] (-> (ArrayList (slice u8)))
-  (let [(mut out) (ArrayList::new [(slice u8)] (heap))
+(defn split-on [(s String) (separator u8)] (-> (ArrayList String))
+  (let [(mut out) (ArrayList::new [String] (heap))
         (mut start) 0]
     (for [i 0 (len s)]
       (when (= (get s i) separator)
-        (push! (mut out) (subslice s (load start) i))
+        (push! (mut out) (String::sub s (load start) i))
         (set! start (+ i 1))))
-    (push! (mut out) (subslice s (load start) (len s)))
+    (push! (mut out) (String::sub s (load start) (len s)))
     out))
 
 ;;; The non-empty pieces of S split at each SEPARATOR byte.
-(defn fields [(s (slice u8)) (separator u8)] (-> (ArrayList (slice u8)))
+(defn fields [(s String) (separator u8)] (-> (ArrayList String))
   (let [all (split-on s separator)
-        (mut out) (ArrayList::new [(slice u8)] (heap))]
+        (mut out) (ArrayList::new [String] (heap))]
     (for [i 0 (len all)]
       (when (> (len (get all i)) 0) (push! (mut out) (get all i))))
     out))
 
 ;;; A decimal at the start of S, or 0 if there is none.
-(defn leading-integer [(s (slice u8))] (-> i64)
+(defn leading-integer [(s String)] (-> i64)
   (let [(mut value) 0
         (mut i) 0]
     (while (and (< (load i) (len s))
@@ -140,14 +140,14 @@
 ;;; ---- files ----------------------------------------------------------------------
 
 ;;; The file at PATH, or "" if it can't be read.
-(defn read-or-empty [(path (slice u8))] (-> (slice u8))
-  (try (let [bytes (try-or! (fs/read-file (heap) path) "")] bytes)))
+(defn read-or-empty [(path String)] (-> String)
+  (try (let [bytes (try-or! (fs/read-file (heap) path) "")] (cast String bytes))))
 
-(defn exists? [(path (slice u8))] (-> bool)
+(defn exists? [(path String)] (-> bool)
   (try (let [found (try-or! (fs/exists? (heap) path) false)] found)))
 
 ;;; PATH with symbolic links and dots resolved, or PATH itself if it can't be.
-(defn canonical [(path (slice u8))] (-> (slice u8))
+(defn canonical [(path String)] (-> String)
   (let [c (str/to-cstr (heap) path)
         resolved (realpath c (p/cast (ptr i8) 0))]
     (if (= (p/cast i64 resolved) 0)
@@ -156,26 +156,26 @@
           (free resolved)
           copy))))
 
-(defn working-directory [] (-> (slice u8))
+(defn working-directory [] (-> String)
   (let [(mut buffer) (zeroed (array i8 4096))
         here (getcwd (p/cast (ptr i8) (mut buffer)) (: 4096 u64))]
     (if (= (p/cast i64 here) 0) "." (join3 (str/from-cstr here) "" ""))))
 
-(defn home [] (-> (slice u8))
+(defn home [] (-> String)
   (let [value (getenv c"HOME")]
     (if (= (p/cast i64 value) 0) "" (str/from-cstr value))))
 
 ;;; ---- git ------------------------------------------------------------------------
 
 ;;; What a git run printed, and whether it exited 0. ERR is trimmed.
-(defstruct Ran [(ok bool) (out (slice u8)) (err (slice u8))])
+(defstruct Ran [(ok bool) (out String) (err String)])
 
 ;;; Run git in REPO with ARGS. READ-ONLY runs pass --no-optional-locks, so that
 ;;; reading never takes index.lock to write back a refreshed index, which would race
 ;;; the person's own commits.
-(defn git [(repo (slice u8)) (read-only bool) (args (slice (slice u8)))]
+(defn git [(repo String) (read-only bool) (args (slice String))]
   (-> Ran)
-  (let [(mut argv) (ArrayList::new [(slice u8)] (heap))]
+  (let [(mut argv) (ArrayList::new [String] (heap))]
     (when read-only (push! (mut argv) "--no-optional-locks") 0)
     (push! (mut argv) "-C")
     (push! (mut argv) repo)
@@ -203,18 +203,18 @@
                        (match (.status done)
                          (Exited [code] (= code 0))
                          (Signaled [_] false))
-                     :out (.stdout done)
-                     :err (trim-end (.stderr done)))))]
+                     :out (cast String (.stdout done))
+                     :err (trim-end (cast String (.stderr done))))))]
       (free! (mut argv))
       ran)))
 
 ;;; The trimmed output of a read-only git run, or "" if it failed or printed nothing.
-(defn git-optional [(repo (slice u8)) (args (slice (slice u8)))] (-> (slice u8))
+(defn git-optional [(repo String) (args (slice String))] (-> String)
   (let [ran (git repo true args)]
     (if (.ok ran) (trim-end (.out ran)) "")))
 
 ;;; The root of the working tree holding START, or "" if START isn't in one.
-(defn root-of [(start (slice u8))] (-> (slice u8))
+(defn root-of [(start String)] (-> String)
   (git-optional start ["rev-parse" "--show-toplevel"]))
 
 ;;; The repository the command names with --repo, or the one holding this directory.
@@ -228,10 +228,10 @@
     (when (= (len root) 0)
       (fail! r (join3 "not inside a git repository: " start ""))
       0)
-    root))
+    (cast (slice u8) root)))
 
 ;;; FNV-1a, 64 bits: a repository's stable key, from its canonical root.
-(defn fnv1a [(s (slice u8))] (-> i64)
+(defn fnv1a [(s String)] (-> i64)
   (let [(mut h) (p/cast i64 (: 14695981039346656037 u64))]
     (for [i 0 (len s)]
       (set! h (^ (load h) (p/cast i64 (get s i))))
@@ -239,7 +239,7 @@
     (load h)))
 
 ;;; VALUE as sixteen lowercase hex digits.
-(defn hex16 [(value i64)] (-> (slice u8))
+(defn hex16 [(value i64)] (-> String)
   (let [(mut out) (ArrayList::new [u8] (heap))
         bits (p/cast u64 value)]
     (for [i 0 16]
@@ -247,7 +247,7 @@
               (p/cast i64
                       (& (>> bits (p/cast u64 (* 4 (- 15 i)))) (: 15 u64)))]
         (wire/push-byte! (mut out) (wire/hex-digit nibble))))
-    (into-slice (mut out))))
+    (cast String (into-slice (mut out)))))
 
-(defn repo-key [(root (slice u8))] (-> (slice u8))
+(defn repo-key [(root String)] (-> String)
   (hex16 (fnv1a (canonical root))))

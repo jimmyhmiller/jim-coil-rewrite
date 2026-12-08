@@ -79,13 +79,13 @@
   (ArrayList::free! (mut (.runs m)))
   (do))
 
-(defn keep! [(m (ptr Model)) (s (slice u8))] (-> i64)
+(defn keep! [(m (ptr Model)) (s String)] (-> i64)
   (let [at (len (.text m))]
     (text/push-str! (field m text) s)
     at))
 
-(defn text-at [(m (ptr Model)) (at i64) (n i64)] (-> (slice u8))
-  (subslice (slice (.text m)) at (+ at n)))
+(defn text-at [(m (ptr Model)) (at i64) (n i64)] (-> String)
+  (cast String (subslice (slice (.text m)) at (+ at n))))
 
 (defn file-count [(m (ptr Model))] (-> i64)
   (len (.files m)))
@@ -99,26 +99,26 @@
 (defn hunk [(m (ptr Model)) (i i64)] (-> (ptr Hunk))
   (elem (field m hunks) i))
 
-(defn line-text [(m (ptr Model)) (l (ptr Line))] (-> (slice u8))
+(defn line-text [(m (ptr Model)) (l (ptr Line))] (-> String)
   (text-at m (.at l) (.len l)))
 
-(defn hunk-header [(m (ptr Model)) (h (ptr Hunk))] (-> (slice u8))
+(defn hunk-header [(m (ptr Model)) (h (ptr Hunk))] (-> String)
   (text-at m (.at h) (.len h)))
 
 (defn run [(m (ptr Model)) (i i64)] (-> hl/Run)
   (get (.runs m) i))
 
-(defn old-path [(m (ptr Model)) (f (ptr File))] (-> (slice u8))
+(defn old-path [(m (ptr Model)) (f (ptr File))] (-> String)
   (text-at m (.old-at f) (.old-len f)))
 
-(defn new-path [(m (ptr Model)) (f (ptr File))] (-> (slice u8))
+(defn new-path [(m (ptr Model)) (f (ptr File))] (-> String)
   (text-at m (.new-at f) (.new-len f)))
 
-(defn change [(m (ptr Model)) (f (ptr File))] (-> (slice u8))
+(defn change [(m (ptr Model)) (f (ptr File))] (-> String)
   (text-at m (.change-at f) (.change-len f)))
 
 ;;; The path to show: the new side unless the file was deleted.
-(defn path [(m (ptr Model)) (f (ptr File))] (-> (slice u8))
+(defn path [(m (ptr Model)) (f (ptr File))] (-> String)
   (if (and (> (.new-len f) 0)
            (not (text/ends-with? (new-path m f) "/dev/null")))
       (new-path m f)
@@ -138,9 +138,9 @@
 
 ;;; ---- building ----------------------------------------------------------------
 (defn begin-file! [(m (ptr Model))
-                   (old (slice u8))
-                   (new (slice u8))
-                   (change (slice u8))
+                   (old String)
+                   (new String)
+                   (change String)
                    (binary bool)] (-> void)
   (let [old-at (keep! m old)
         new-at (keep! m new)
@@ -166,7 +166,7 @@
   (file m (- (file-count m) 1)))
 
 (defn add-hunk! [(m (ptr Model))
-                 (header (slice u8))
+                 (header String)
                  (old-start i64)
                  (new-start i64)] (-> void)
   (let [f (current m)
@@ -197,7 +197,7 @@
                  (tag i64)
                  (old i64)
                  (new i64)
-                 (body (slice u8))] (-> void)
+                 (body String)] (-> void)
   (let [f (current m)
         at (keep! m body)]
     (push! (mut (.lines m))
@@ -223,16 +223,16 @@
     (do)))
 
 ;;; ---- unified diffs ---------------------------------------------------------
-(defn strip-prefix [(p (slice u8))] (-> (slice u8))
+(defn strip-prefix [(p String)] (-> String)
   (let [t (text/trim p)
         ; Drop a trailing tab-separated timestamp (diff -u).
         tab (text/index-of t "\t")
-        u (if (>= tab 0) (subslice t 0 tab) t)]
+        u (if (>= tab 0) (String::sub t 0 tab) t)]
     (if (or (text/starts-with? u "a/") (text/starts-with? u "b/"))
         (text/from u 2)
         u)))
 
-(defn first-number [(s (slice u8))] (-> i64)
+(defn first-number [(s String)] (-> i64)
   (let [(mut v) 0
         (mut i) 0]
     (while (and (< (load i) (len s)) (hl/digit? (p/cast i64 (get s (load i)))))
@@ -241,7 +241,7 @@
     (load v)))
 
 ;;; "@@ -o,c +n,c @@ …" start lines, old then new.
-(defn hunk-starts [(header (slice u8))] (-> Pair)
+(defn hunk-starts [(header String)] (-> Pair)
   (let [minus (text/index-of header "-")
         plus (text/index-of header "+")]
     (Pair
@@ -249,7 +249,7 @@
       :b (if (>= plus 0) (first-number (text/from header (+ plus 1))) 1))))
 
 ;;; Parse RAW, the output of `git diff`, `gh pr diff`, `diff -u` …, into M.
-(defn parse-unified! [(m (ptr Model)) (raw (slice u8))] (-> void)
+(defn parse-unified! [(m (ptr Model)) (raw String)] (-> void)
   (let [(mut spans) (ArrayList::new [text/Span] (alloc/malloc-allocator))
         (mut have) false
         (mut in-hunk) false
@@ -269,7 +269,7 @@
                         b (text/index-of rest " b/")]
                     (begin-file! m
                                  (strip-prefix (if (>= b 0)
-                                                   (subslice rest 0 b)
+                                                   (String::sub rest 0 b)
                                                    rest))
                                  (strip-prefix (if (>= b 0)
                                                    (text/from rest (+ b 1))

@@ -40,12 +40,12 @@
         (= tag diff/DEL) REMOVED
         :else MUTED))
 
-(defn sign-text [(tag i64)] (-> (slice u8))
+(defn sign-text [(tag i64)] (-> String)
   (cond (= tag diff/ADD) "+"
         (= tag diff/DEL) "-"
         :else " "))
 
-(defn mono-text! [(ui (ptr api/Ui)) (value (slice u8)) (size f64) (color i64)]
+(defn mono-text! [(ui (ptr api/Ui)) (value String) (size f64) (color i64)]
   (-> void)
   (api/text! ui value size color false)
   (api/mono! ui))
@@ -60,7 +60,7 @@
     (if (> (.new l) 0)
         (text/push-padded! (mut out) (.new l) 4)
         (text/push-str! (mut out) "    "))
-    (mono-text! ui (slice out) 11.0 MUTED)
+    (mono-text! ui (text/str out) 11.0 MUTED)
     (free! (mut out))
     (do)))
 
@@ -85,7 +85,7 @@
 (defn line-row! [(ui (ptr api/Ui))
                  (m (ptr diff/Model))
                  (l (ptr diff/Line))
-                 (id (slice u8))
+                 (id String)
                  (focused bool)] (-> void)
   (api/hstack! ui 8.0 0.0)
   (api/align! ui api/START)
@@ -99,7 +99,7 @@
   (code! ui m l)
   (api/end! ui))
 
-(defn hunk-row! [(ui (ptr api/Ui)) (header (slice u8))] (-> void)
+(defn hunk-row! [(ui (ptr api/Ui)) (header String)] (-> void)
   (api/hstack! ui 0.0 0.0)
   (api/height! ui ROW-H)
   (api/pad! ui 2.0 6.0 2.0 6.0)

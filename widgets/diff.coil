@@ -116,12 +116,12 @@
    (slot (ArrayList u8))
    (per-hunk bool)])
 
-(defn say! [(s (ptr Diff)) (message (slice u8))] (-> void)
+(defn say! [(s (ptr Diff)) (message String)] (-> void)
   (text/set-str! (field s status) message))
 
-(defn repo [(s (ptr Diff))] (-> (slice u8))
-  (cond (> (len (.repo (.state s))) 0) (slice (.repo (.state s)))
-        (> (len (.project s)) 0) (slice (.project s))
+(defn repo [(s (ptr Diff))] (-> String)
+  (cond (> (len (.repo (.state s))) 0) (text/str (.repo (.state s)))
+        (> (len (.project s)) 0) (text/str (.project s))
         :else "."))
 
 (defn now-ms [] (-> i64)
@@ -131,14 +131,14 @@
   (= (.source (.state s)) TILE))
 
 ;;; ---- loading ---------------------------------------------------------------
-(defn word [(s (slice u8)) (n i64)] (-> (slice u8))
-  (let [(mut spans) (ArrayList::new [(slice u8)] (alloc/malloc-allocator))
+(defn word [(s String) (n i64)] (-> String)
+  (let [(mut spans) (ArrayList::new [String] (alloc/malloc-allocator))
         (mut start) -1]
     (for [i 0 (+ (len s) 1)]
       (let [space (or (= i (len s)) (= (get s i) (: 32 u8)))]
         (cond (and space (>= (load start) 0))
                 (do
-                  (push! (mut spans) (subslice s (load start) i))
+                  (push! (mut spans) (String::sub s (load start) i))
                   (set! start -1)
                   0)
               (and (not space) (< (load start) 0)) (do (set! start i) 0)
@@ -154,12 +154,12 @@
   (let [(mut path) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (wall/push-patch-path! (mut path)
                            (.wall-id s)
-                           (text/parse-i64 (slice (.slot s)) -1))
+                           (text/parse-i64 (text/str (.slot s)) -1))
     (try (let [raw
-                 (try-or! (fs/read-file (alloc/malloc-allocator) (slice path))
+                 (try-or! (fs/read-file (alloc/malloc-allocator) (text/str path))
                           (do (say! s "Waiting for the wall…") 0))]
            (do
-             (load-diff! s raw)
+             (load-diff! s (cast String raw))
              (alloc/free [u8] (alloc/malloc-allocator) raw)
              0)))
     (free! (mut path))
@@ -168,7 +168,7 @@
 (defn run-source! [(s (ptr Diff))] (-> void)
   (live/started! (field s diff-refresh))
   (let [r (repo s)
-        arg (text/trim (slice (.arg (.state s))))]
+        arg (text/trim (text/str (.arg (.state s))))]
     (cond (= (.source (.state s)) TILE) (load-tile! s)
           (= (.source (.state s)) FILE)
             (let [(mut path) (ArrayList::new [u8] (alloc/malloc-allocator))]
@@ -179,14 +179,14 @@
               (text/push-str! (mut path) arg)
               (try (let [raw
                            (try-or! (fs/read-file (alloc/malloc-allocator)
-                                                  (slice path))
+                                                  (text/str path))
                                     (do
                                       (say! s "cannot read ")
                                       (text/push-str! (field s status)
-                                                      (slice path))
+                                                      (text/str path))
                                       0))]
                      (do
-                       (load-diff! s raw)
+                       (load-diff! s (cast String raw))
                        (alloc/free [u8] (alloc/malloc-allocator) raw)
                        0)))
               (free! (mut path))
@@ -217,7 +217,7 @@
 (impl Task Parse
   (run [(self (ptr Parse))]
     (-> void)
-    (d/parse-unified! (field self model) (slice (.raw self)))
+    (d/parse-unified! (field self model) (text/str (.raw self)))
     (d/highlight-all! (field self model))
     (do)))
 
@@ -232,7 +232,7 @@
 
 ;;; Parse RAW in the background. A newer diff replaces one still being parsed:
 ;;; that parse finishes unseen and is dropped.
-(defn load-diff! [(s (ptr Diff)) (raw (slice u8))] (-> void)
+(defn load-diff! [(s (ptr Diff)) (raw String)] (-> void)
   (if (parsing? s)
       (text/set-str! (field s pending) raw)
       (let [t
@@ -252,9 +252,9 @@
     (parse-free! t)
     (set! (.parse s) (p/cast (ptr Parse) 0))
     (when (> (len (.pending s)) 0)
-      (let [(mut next) (text/owned (slice (.pending s)))]
+      (let [(mut next) (text/owned (text/str (.pending s)))]
         (clear! (mut (.pending s)))
-        (load-diff! s (slice next))
+        (load-diff! s (text/str next))
         (free! (mut next))
         0)
       0)
@@ -282,10 +282,10 @@
   (let [(mut path) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (wall/push-reviews-path! (mut path) (.wall-id s))
     (try (let [raw
-                 (try-or! (fs/read-file (alloc/malloc-allocator) (slice path))
+                 (try-or! (fs/read-file (alloc/malloc-allocator) (text/str path))
                           0)]
            (do
-             (read-threads! s raw)
+             (read-threads! s (cast String raw))
              (alloc/free [u8] (alloc/malloc-allocator) raw)
              0)))
     (free! (mut path))
@@ -304,7 +304,7 @@
     0)
   (do))
 
-(defn keep! [(s (ptr Diff)) (r (ptr json/Reply)) (i i64) (key (slice u8))]
+(defn keep! [(s (ptr Diff)) (r (ptr json/Reply)) (i i64) (key String)]
   (-> i64)
   (let [before (len (.strings s))]
     (json/field-into! r i key (field s strings) "")
@@ -313,10 +313,10 @@
 (defn kept-len [(s (ptr Diff)) (at i64)] (-> i64)
   (- (len (.strings s)) at))
 
-(defn string-at [(s (ptr Diff)) (at i64) (n i64)] (-> (slice u8))
-  (subslice (slice (.strings s)) at (+ at n)))
+(defn string-at [(s (ptr Diff)) (at i64) (n i64)] (-> String)
+  (String::sub (text/str (.strings s)) at (+ at n)))
 
-(defn read-threads! [(s (ptr Diff)) (raw (slice u8))] (-> void)
+(defn read-threads! [(s (ptr Diff)) (raw String)] (-> void)
   (let [(mut r) (json/parse raw)]
     (if (not (json/ok? (mut r)))
         (do (say! s "reviews: ") (json/error-into! (mut r) (field s status)) 0)
@@ -371,7 +371,7 @@
 
 (defn base-ref [(s (ptr Diff)) (out (ptr (ArrayList u8)))] (-> void)
   (cond (= (.source (.state s)) TILE)
-          (let [arg (text/trim (slice (.arg (.state s))))]
+          (let [arg (text/trim (text/str (.arg (.state s))))]
             ; "ID SLOT file|hunk BASE-REF"
             (text/push-str! out
                             (text/trim (text/from arg
@@ -382,11 +382,11 @@
         (= (.source (.state s)) RANGE)
           (do
             (text/push-str! out "range ")
-            (text/push-str! out (text/trim (slice (.arg (.state s))))))
+            (text/push-str! out (text/trim (text/str (.arg (.state s))))))
         (= (.source (.state s)) PR)
           (do
             (text/push-str! out "pr ")
-            (text/push-str! out (text/trim (slice (.arg (.state s))))))
+            (text/push-str! out (text/trim (text/str (.arg (.state s))))))
         :else (text/push-str! out "working")))
 
 (defn line-number [(l (ptr d/Line))] (-> i64)
@@ -396,7 +396,7 @@
   (d/file (field s model) (.file (.state s))))
 
 (defn save-draft! [(s (ptr Diff))] (-> void)
-  (let [body (text/trim (slice (.draft-text s)))]
+  (let [body (text/trim (text/str (.draft-text s)))]
     (if (or (= (.draft s) NONE) (= (len body) 0))
         (set! (.draft s) NONE)
         (let [m (field s model)
@@ -414,11 +414,11 @@
                         "--file"
                         (d/path m (current-file s))
                         "--line"
-                        (slice n)
+                        (text/str n)
                         "--body"
                         body
                         "--base-ref"
-                        (slice ref)
+                        (text/str ref)
                         "--author"
                         "user"]
                        (repo s)
@@ -445,7 +445,7 @@
                       "--repo"
                       (repo s)
                       "--id"
-                      (slice n)
+                      (text/str n)
                       "--reopen"]
                      (repo s)
                      0)
@@ -456,7 +456,7 @@
                       "--repo"
                       (repo s)
                       "--id"
-                      (slice n)]
+                      (text/str n)]
                      (repo s)
                      0))
     (free! (mut n))
@@ -512,13 +512,13 @@
 ;;; Files changed under a watch: review-store changes reload threads; anything
 ;;; else may change the diff.
 (defn files-changed! [(s (ptr Diff)) (e (ptr Event))] (-> void)
-  (if (live/any-under? (.text e) (slice (.reviews-dir s)))
+  (if (live/any-under? (.text e) (text/str (.reviews-dir s)))
       (live/note! (field s review-refresh))
       (live/note! (field s diff-refresh))))
 
 ;;; ---- rendering -------------------------------------------------------------
 (defn threads-on [(s (ptr Diff))
-                  (path (slice u8))
+                  (path String)
                   (l (ptr d/Line))
                   (out (ptr (ArrayList i64)))] (-> void)
   (clear! (mut out))
@@ -532,7 +532,7 @@
     0)
   (do))
 
-(defn author-color [(name (slice u8))] (-> i64)
+(defn author-color [(name String)] (-> i64)
   (if (text/starts-with? name "agent:") gv/WARN gv/ACCENT))
 
 (defn thread-card! [(s (ptr Diff)) (ui (ptr Ui)) (k i64) (now i64)] (-> void)
@@ -550,10 +550,10 @@
     (radius! ui 6.0)
     (hstack! ui 6.0 0.0)
     (text! ui author 10.5 (author-color author) true)
-    (text! ui (slice age) 10.0 gv/MUTED false)
+    (text! ui (text/str age) 10.0 gv/MUTED false)
     (text! ui (if (.stale t) "(line moved)" "") 10.0 gv/MUTED false)
     (grow! ui 1.0)
-    (button! ui (slice id) (if (.resolved t) "Reopen" "Resolve"))
+    (button! ui (text/str id) (if (.resolved t) "Reopen" "Resolve"))
     (end! ui)
     (text! ui
            (string-at s (.body-at t) (.body-len t))
@@ -582,7 +582,7 @@
   (margin! ui 2.0 8.0 4.0 60.0)
   (textarea! ui
              "draft"
-             (slice (.draft-text s))
+             (text/str (.draft-text s))
              "Comment… (⌘Return to save)"
              3)
   (hstack! ui 6.0 0.0)
@@ -599,7 +599,7 @@
 ;;; Height of unified row I, including its threads and any open draft.
 (defn row-height [(s (ptr Diff))
                   (i i64)
-                  (path (slice u8))
+                  (path String)
                   (on (ptr (ArrayList i64)))] (-> f64)
   (let [m (field s model)
         l (d/line m i)
@@ -613,7 +613,7 @@
 (defn unified-row! [(s (ptr Diff))
                     (ui (ptr Ui))
                     (i i64)
-                    (path (slice u8))
+                    (path String)
                     (on (ptr (ArrayList i64)))
                     (now i64)] (-> void)
   (let [m (field s model)
@@ -625,7 +625,7 @@
           (text/push-i64! (mut id) i)
           (threads-on s path l on)
           (vstack! ui 0.0 0.0)
-          (gv/line-row! ui m l (slice id) (= (.draft s) i))
+          (gv/line-row! ui m l (text/str id) (= (.draft s) i))
           (for [k 0 (len (load on))]
             (thread-card! s ui (get (load on) k) now))
           (when (= (.draft s) i) (draft-editor! s ui) 0)
@@ -733,7 +733,7 @@
     (vstack! ui 1.0 0.0)
     (pad! ui 5.0 8.0 5.0 8.0)
     (radius! ui 6.0)
-    (clickable! ui (slice id) selected)
+    (clickable! ui (text/str id) selected)
     (text! ui (text/basename (d/path m f)) 12.0 gv/INK selected)
     (mono! ui)
     (hstack! ui 6.0 0.0)
@@ -771,13 +771,13 @@
     (rows! s ui)
     (end! ui)))
 
-(defn source-label [(s (ptr Diff))] (-> (slice u8))
+(defn source-label [(s (ptr Diff))] (-> String)
   (cond (= (.source (.state s)) RANGE) "range"
         (= (.source (.state s)) PR) "PR"
         (= (.source (.state s)) FILE) "file"
         :else "working tree"))
 
-(defn arg-placeholder [(s (ptr Diff))] (-> (slice u8))
+(defn arg-placeholder [(s (ptr Diff))] (-> String)
   (cond (= (.source (.state s)) RANGE) "base head  (e.g. main HEAD)"
         (= (.source (.state s)) PR) "PR number"
         (= (.source (.state s)) FILE) "path to .diff"
@@ -792,14 +792,14 @@
   (tab! ui "src_file" "File" (= (.source (.state s)) FILE))
   (button! ui "view" (if (= (.view (.state s)) UNIFIED) "Split" "Unified"))
   (button! ui "refresh" "↻")
-  (text! ui (slice (.status s)) 11.0 gv/MUTED false)
+  (text! ui (text/str (.status s)) 11.0 gv/MUTED false)
   (end! ui)
   (hstack! ui 6.0 0.0)
   (text! ui (source-label s) 11.0 gv/MUTED false)
   (append! ui ":")
-  (input! ui "repo" (slice (.repo (.state s))) (repo s))
+  (input! ui "repo" (text/str (.repo (.state s))) (repo s))
   (grow! ui 1.0)
-  (input! ui "arg" (slice (.arg (.state s))) (arg-placeholder s))
+  (input! ui "arg" (text/str (.arg (.state s))) (arg-placeholder s))
   (grow! ui 2.0)
   (button! ui "load" "Load")
   (end! ui))
@@ -829,7 +829,7 @@
             0)
           (do))
         (text/push-str! (mut t) "Diff tile"))
-    (title! ui (slice t))
+    (title! ui (text/str t))
     (free! (mut t))
     (do)))
 
@@ -839,7 +839,7 @@
   (vstack! ui 6.0 8.0)
   (if (= (d/file-count (field s model)) 0)
       (text! ui
-             (if (parsing? s) "Loading…" (slice (.status s)))
+             (if (parsing? s) "Loading…" (text/str (.status s)))
              13.0
              gv/MUTED
              false)
@@ -854,8 +854,8 @@
           (badge! ui (d/change m f) 0x33383f)
           0)
         (end! ui)
-        (when (text/starts-with? (slice (.status s)) "review write")
-          (text! ui (slice (.status s)) 11.0 gv/ERR false)
+        (when (text/starts-with? (text/str (.status s)) "review write")
+          (text! ui (text/str (.status s)) 11.0 gv/ERR false)
           0)
         (rows! s ui)
         (do)))
@@ -865,17 +865,17 @@
   (let [(mut t) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (text/push-str! (mut t) "Diff · ")
     (text/push-str! (mut t) (source-label s))
-    (when (> (len (text/trim (slice (.arg (.state s))))) 0)
+    (when (> (len (text/trim (text/str (.arg (.state s))))) 0)
       (text/push-str! (mut t) " ")
-      (text/push-str! (mut t) (text/trim (slice (.arg (.state s)))))
+      (text/push-str! (mut t) (text/trim (text/str (.arg (.state s)))))
       0)
-    (title! ui (slice t))
+    (title! ui (text/str t))
     (free! (mut t))
     (do)))
 
 ;;; The wall says what changed: reload this tile's diff or threads if it is named.
 (defn wall-changed! [(s (ptr Diff)) (e (ptr Event))] (-> void)
-  (when (wall/notice-names? (.text e) (.wall-id s) (slice (.slot s)))
+  (when (wall/notice-names? (.text e) (.wall-id s) (text/str (.slot s)))
     (run-source! s)
     0)
   (when (wall/notice-names? (.text e) (.wall-id s) "reviews")
@@ -885,7 +885,7 @@
 
 (defn set-source! [(s (ptr Diff)) (source i64)] (-> void)
   (set! (.source (.state s)) source)
-  (if (or (= source WORKING) (> (len (text/trim (slice (.arg (.state s))))) 0))
+  (if (or (= source WORKING) (> (len (text/trim (text/str (.arg (.state s))))) 0))
       (run-source! s)
       (do (d/clear! (field s model)) (say! s "enter an argument, then Load"))))
 
@@ -897,7 +897,7 @@
         (do
           (title-text! self ui)
           (watch! ui (repo self))
-          (watch! ui (slice (.reviews-dir self)))
+          (watch! ui (text/str (.reviews-dir self)))
           (vstack! ui 10.0 14.0)
           (toolbar! self ui)
           (divider! ui)
@@ -1004,7 +1004,7 @@
     (do)))
 
 ;;; "working" | "range BASE HEAD" | "pr N" | "file PATH" from the palette.
-(defn source-of [(word (slice u8))] (-> i64)
+(defn source-of [(word String)] (-> i64)
   (cond (= word "range") RANGE
         (= word "pr") PR
         (= word "file") FILE
@@ -1057,7 +1057,7 @@
                         :per-hunk false))]
     (live/home-path! "/.jim-coil/reviews" (field s reviews-dir))
     (when (tile? s)
-      (let [arg (text/trim (slice (.arg (.state s))))]
+      (let [arg (text/trim (text/str (.arg (.state s))))]
         (set! (.wall-id s) (text/parse-i64 (word arg 0) -1))
         (text/set-str! (field s slot) (word arg 1))
         (set! (.per-hunk s) (= (word arg 2) "hunk")))

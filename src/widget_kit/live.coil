@@ -46,19 +46,19 @@
   (.pending r))
 
 ;;; $HOME/REST into OUT.
-(defn home-path! [(rest (slice u8)) (out (ptr (ArrayList u8)))] (-> void)
+(defn home-path! [(rest String) (out (ptr (ArrayList u8)))] (-> void)
   (let [home (os/getenv c"HOME")]
     (when (!= (p/cast i64 home) 0)
       (let [c (p/cast (ptr u8) home)
             (mut n) 0]
         (while (!= (load (index c (load n))) (: 0 u8))
           (set! n (+ (load n) 1)))
-        (text/push-str! out (slice::new c (load n))))
+        (text/push-str! out (cast String (slice::new c (load n)))))
       0)
     (text/push-str! out rest)))
 
 ;;; True when any line of PATHS (one per line) starts with PREFIX.
-(defn any-under? [(paths (slice u8)) (prefix (slice u8))] (-> bool)
+(defn any-under? [(paths String) (prefix String)] (-> bool)
   (let [(mut spans) (ArrayList::new [text/Span] (alloc/malloc-allocator))
         (mut found) false]
     (text/lines! paths (mut spans))
