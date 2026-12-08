@@ -1,0 +1,1079 @@
+(module jim.jimc.git)
+(import "coil.alloc" :as alloc)
+(import "coil.arraylist" :use *)
+(import "coil.fs" :as fs)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+(import "coil.str" :as str)
+(import "coil.temp" :as temp)
+(import "jim.jimc.line" :use *)
+(import "jim.jimc.repo" :use *)
+(import "jim.jimc.textdiff" :as td)
+(import "jim.remote-wire" :as wire)
+
+;;; `jimc git`: the repository reads and writes the git widgets are built on. Each
+;;; subcommand prints one line of JSON, {"ok":true,…} or {"ok":false,"error":…}, even
+;;; when it fails, because a widget reads only what a process prints on stdout.
+;;;
+;;; Staging a hunk is safe against the files changing underneath it: the diff is
+;;; computed again here, the hunk found by its header, a patch made of it alone, and
+;;; that patch checked with `git apply --check` before it is applied. A header that no
+;;; longer matches, or a check that fails, answers {"ok":false,"error":"stale"}, and the
+;;; widget refreshes. Renamed, binary and untracked files are staged whole.
+
+(const USAGE
+       "usage: jimc git <command> [flags]    (every reply is one line of JSON)
+
+reading:
+  status    [--repo P]                       branch, counts, worktrees
+  branches  [--repo P]                       local branches and their upstreams
+  worktrees [--repo P]
+  log       [--repo P] [--limit N] [--path F]
+  diff      [--repo P] [--mode working|staged|unstaged|range] [--base B] [--head H]
+            [--no-text]                      hunks carry the header stage-hunk takes
+changing:
+  checkout     --ref R [--create] [--repo P]
+  branch-new   --name N [--from REF] [--repo P]
+  worktree-add --path WP --branch B [--new-branch] [--from REF] [--repo P]
+  worktree-rm  --path WP [--force] [--repo P]
+  fetch        [--remote R] [--repo P]
+staging:
+  stage-hunk / unstage-hunk --file F --hunk-header \"@@ -a,b +c,d @@\" [--repo P]
+  stage-file / unstage-file --file F [--repo P]
+
+P defaults to the repository holding this directory.
+")
+
+;;; A file's change, as the reply names it.
+(const ADDED 0)
+
+(const REMOVED 1)
+
+(const MODIFIED 2)
+
+(const RENAMED 3)
+
+(const UNTRACKED 4)
+
+(defn change-name [(change i64)] (-> (slice u8))
+  (cond (= change ADDED) "added"
+        (= change REMOVED) "removed"
+        (= change RENAMED) "renamed"
+        (= change UNTRACKED) "untracked"
+        :else "modified"))
+
+;;; Three lines of context, as git shows.
+(const CONTEXT-LINES 3)
+
+;;; ---- status ---------------------------------------------------------------------
+
+(defstruct Worktree
+  [(path (slice u8))
+   (branch (slice u8))
+   (head (slice u8))
+   (main bool)
+   (locked bool)])
+
+(defn worktrees [(root (slice u8))] (-> (ArrayList Worktree))
+  (let [(mut out) (ArrayList::new [Worktree] (heap))
+        ran (git root true ["worktree" "list" "--porcelain"])]
+    (when (.ok ran)
+      (let [lines (split-on (.out ran) (: 10 u8))]
+        (for [i 0 (len lines)]
+          (let [line (get lines i)
+                last (- (len out) 1)]
+            (cond (starts-with? line "worktree ")
+                    (push! (mut out)
+                           (Worktree
+                             :path (subslice line 9 (len line))
+                             :branch ""
+                             :head ""
+                             :main (= (len out) 0)
+                             :locked false))
+                  (< last 0) (do)
+                  (starts-with? line "HEAD ")
+                    (set! (.head (elem out last)) (subslice line 5 (len line)))
+                  (starts-with? line "branch ")
+                    (let [branch (subslice line 7 (len line))]
+                      (set! (.branch (elem out last))
+                            (if (starts-with? branch "refs/heads/")
+                                (subslice branch 11 (len branch))
+                                branch)))
+                  (or (= line "locked") (starts-with? line "locked "))
+                    (set! (.locked (elem out last)) true)
+                  :else (do)))))
+      0)
+    out))
+
+(defn worktree-json! [(out (ptr (ArrayList u8))) (w Worktree)] (-> void)
+  (wire/open-object! out "")
+  (wire/field-string! out "path" (.path w))
+  (if (= (len (.branch w)) 0)
+      (wire/field-null! out "branch")
+      (wire/field-string! out "branch" (.branch w)))
+  (wire/field-string! out "head" (.head w))
+  (wire/field-bool! out "is_main" (.main w))
+  (wire/field-bool! out "locked" (.locked w))
+  (wire/close-object! out))
+
+(defn worktrees-json! [(out (ptr (ArrayList u8)))
+                       (list (ptr (ArrayList Worktree)))]
+  (-> void)
+  (wire/open-array! out "worktrees")
+  (for [i 0 (len list)]
+    (worktree-json! out (get list i)))
+  (wire/close-array! out))
+
+(defn optional-field! [(out (ptr (ArrayList u8)))
+                       (name (slice u8))
+                       (value (slice u8))] (-> void)
+  (if (= (len value) 0)
+      (wire/field-null! out name)
+      (wire/field-string! out name value)))
+
+;;; Whether ROOT is a working tree, setting the reply's error if not.
+(defn work-tree? [(root (slice u8)) (r (ptr Reply))] (-> bool)
+  (let [ran (git root true ["rev-parse" "--is-inside-work-tree"])]
+    (if (and (.ok ran) (= (trim-end (.out ran)) "true"))
+        true
+        (do
+          (fail! r
+                 (join3 "not a git work tree: "
+                        (if (.ok ran) root (.err ran))
+                        ""))
+          false))))
+
+(defn status! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [found (resolve-repo line r)]
+    (when (and (not (failed? r)) (work-tree? found r))
+      (let [root (canonical found)
+            out (field r out)
+            branch (git-optional root ["symbolic-ref" "--short" "-q" "HEAD"])
+            upstream
+              (git-optional root
+                            ["rev-parse"
+                             "--abbrev-ref"
+                             "--symbolic-full-name"
+                             "@{u}"])
+            counts
+              (if (> (len upstream) 0)
+                  (fields (git-optional root
+                                        ["rev-list"
+                                         "--left-right"
+                                         "--count"
+                                         "@{u}...HEAD"])
+                          (: 9 u8))
+                  (ArrayList::new [(slice u8)] (heap)))
+            git-dir (git-optional root ["rev-parse" "--absolute-git-dir"])
+            last-commit
+              (split-on (git-optional root
+                                      ["log"
+                                       "-1"
+                                       "--format=%H%x1f%s%x1f%an%x1f%at"])
+                        (: 31 u8))
+            (mut trees) (worktrees root)
+            (mut staged) 0
+            (mut unstaged) 0
+            (mut untracked) 0
+            (mut conflicted) 0]
+        (let [ran
+                (git root
+                     true
+                     ["status" "--porcelain" "-z" "--untracked-files=all"])]
+          (when (.ok ran)
+            (let [entries (fields (.out ran) (: 0 u8))
+                  (mut i) 0]
+              (while (< (load i) (len entries))
+                (let [entry (get entries (load i))]
+                  (when (>= (len entry) 3)
+                    (let [x (get entry 0)
+                          y (get entry 1)]
+                      ; A rename's original path is the next field.
+                      (when (or (= x (: 82 u8)) (= x (: 67 u8)))
+                        (set! i (+ (load i) 1)))
+                      (cond (and (= x (: 63 u8)) (= y (: 63 u8)))
+                              (set! untracked (+ (load untracked) 1))
+                            (or (= x (: 85 u8))
+                                (= y (: 85 u8))
+                                (and (= x (: 65 u8)) (= y (: 65 u8)))
+                                (and (= x (: 68 u8)) (= y (: 68 u8))))
+                              (set! conflicted (+ (load conflicted) 1))
+                            :else
+                              (do
+                                (when (!= x (: 32 u8))
+                                  (set! staged (+ (load staged) 1)))
+                                (when (!= y (: 32 u8))
+                                  (set! unstaged (+ (load unstaged) 1))))))))
+                (set! i (+ (load i) 1))))
+            0))
+        (wire/open-object! out "state")
+        (wire/field-string! out "root" root)
+        (wire/field-string! out "repo_id" (hex16 (fnv1a root)))
+        (wire/field-string! out
+                            "common_root"
+                            (if (and (> (len trees) 0) (.main (get trees 0)))
+                                (.path (get trees 0))
+                                root))
+        (optional-field! out "branch" branch)
+        (wire/field-string! out
+                            "head_sha"
+                            (git-optional root ["rev-parse" "HEAD"]))
+        (optional-field! out "upstream" upstream)
+        (wire/field-i64! out
+                         "ahead"
+                         (if (= (len counts) 2)
+                             (leading-integer (get counts 1))
+                             0))
+        (wire/field-i64! out
+                         "behind"
+                         (if (= (len counts) 2)
+                             (leading-integer (get counts 0))
+                             0))
+        (wire/field-i64! out "staged" (load staged))
+        (wire/field-i64! out "unstaged" (load unstaged))
+        (wire/field-i64! out "untracked" (load untracked))
+        (wire/field-i64! out "conflicted" (load conflicted))
+        (wire/field-bool! out
+                          "merge_in_progress"
+                          (and (> (len git-dir) 0)
+                               (exists? (join3 git-dir "/MERGE_HEAD" ""))))
+        (wire/field-bool! out
+                          "rebase_in_progress"
+                          (and (> (len git-dir) 0)
+                               (or (exists? (join3 git-dir "/rebase-merge" ""))
+                                   (exists? (join3 git-dir "/rebase-apply" "")))))
+        (if (= (len last-commit) 4)
+            (do
+              (wire/open-object! out "last_commit")
+              (wire/field-string! out "sha" (get last-commit 0))
+              (wire/field-string! out "subject" (get last-commit 1))
+              (wire/field-string! out "author" (get last-commit 2))
+              (wire/field-i64! out
+                               "ts_ms"
+                               (* (leading-integer (get last-commit 3)) 1000))
+              (wire/close-object! out))
+            (wire/field-null! out "last_commit"))
+        (worktrees-json! out (mut trees))
+        (wire/field-i64! out "updated_ms" (now-ms))
+        (wire/close-object! out)
+        0))
+    (do)))
+
+(defn worktrees! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)]
+    (when (and (not (failed? r)) (work-tree? root r))
+      (let [(mut trees) (worktrees (canonical root))]
+        (worktrees-json! (field r out) (mut trees))
+        0))
+    (do)))
+
+(defn branches! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)]
+    (when (not (failed? r))
+      (let [ran
+              (git root
+                   true
+                   ["for-each-ref"
+                    "refs/heads"
+                    "--format=%(HEAD)%1f%(refname:short)%1f%(upstream:short)%1f%(upstream:track)%1f%(objectname:short)%1f%(committerdate:unix)%1f%(contents:subject)"])
+            out (field r out)]
+        (if (not (.ok ran))
+            (fail! r (.err ran))
+            (do
+              (wire/open-array! out "branches")
+              (let [lines (split-on (.out ran) (: 10 u8))]
+                (for [i 0 (len lines)]
+                  (let [parts (split-on (get lines i) (: 31 u8))]
+                    (when (>= (len parts) 7)
+                      (let [track (get parts 3)
+                            gone (contains? track "gone")]
+                        (wire/open-object! out "")
+                        (wire/field-string! out "name" (get parts 1))
+                        (wire/field-bool! out "current" (= (get parts 0) "*"))
+                        (optional-field! out "upstream" (get parts 2))
+                        (wire/field-bool! out "upstream_gone" gone)
+                        (wire/field-i64! out
+                                         "ahead"
+                                         (if gone 0 (after-word track "ahead ")))
+                        (wire/field-i64! out
+                                         "behind"
+                                         (if gone
+                                             0
+                                             (after-word track "behind ")))
+                        (wire/field-string! out "head" (get parts 4))
+                        (wire/field-i64! out
+                                         "last_ts_ms"
+                                         (* (leading-integer (get parts 5))
+                                            1000))
+                        (wire/field-string! out "last_subject" (get parts 6))
+                        (wire/close-object! out))
+                      0))))
+              (wire/close-array! out))))
+      0)
+    (do)))
+
+(defn contains? [(s (slice u8)) (part (slice u8))] (-> bool)
+  (let [(mut found) false]
+    (for [i 0 (+ (- (len s) (len part)) 1)]
+      (when (= (subslice s i (+ i (len part))) part) (set! found true)))
+    (load found)))
+
+;;; The number after WORD in TRACK, such as 2 from "[ahead 2, behind 1]", or 0.
+(defn after-word [(track (slice u8)) (word (slice u8))] (-> i64)
+  (let [(mut value) 0]
+    (for [i 0 (+ (- (len track) (len word)) 1)]
+      (when (= (subslice track i (+ i (len word))) word)
+        (set! value
+              (leading-integer (subslice track (+ i (len word)) (len track))))))
+    (load value)))
+
+(defn log! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        limit (if (flag? line "--limit") (flag-value line "--limit") "20")]
+    (cond (failed? r) (do)
+          (not (integer? limit)) (fail! r (join3 "bad --limit: " limit ""))
+          :else
+            (let [(mut args) (ArrayList::new [(slice u8)] (heap))
+                  out (field r out)]
+              (push! (mut args) "log")
+              (push! (mut args) "--format=%H%x1f%s%x1f%an%x1f%at")
+              (push! (mut args) (join3 "-n" limit ""))
+              (when (flag? line "--path")
+                (push! (mut args) "--")
+                (push! (mut args) (flag-value line "--path")))
+              (let [ran (git root true (slice args))]
+                (if (not (.ok ran))
+                    (fail! r (.err ran))
+                    (do
+                      (wire/open-array! out "commits")
+                      (let [lines (split-on (.out ran) (: 10 u8))]
+                        (for [i 0 (len lines)]
+                          (let [parts (split-on (get lines i) (: 31 u8))]
+                            (when (>= (len parts) 4)
+                              (wire/open-object! out "")
+                              (wire/field-string! out "sha" (get parts 0))
+                              (wire/field-string! out "subject" (get parts 1))
+                              (wire/field-string! out "author" (get parts 2))
+                              (wire/field-i64! out
+                                               "ts_ms"
+                                               (* (leading-integer (get parts 3))
+                                                  1000))
+                              (wire/close-object! out)
+                              0))))
+                      (wire/close-array! out))))))))
+
+;;; ---- diffs ----------------------------------------------------------------------
+
+;;; One file's change. A text that isn't there (a new file's old side, a deleted
+;;; file's new side, either side of a binary file) is "" with its HAS- flag false.
+(defstruct FileDiff
+  [(path (slice u8))
+   (old-path (slice u8))
+   (change i64)
+   (binary bool)
+   (old-text (slice u8))
+   (has-old-text bool)
+   (new-text (slice u8))
+   (has-new-text bool)
+   (diff td/Diff)])
+
+(defn binary? [(text (slice u8))] (-> bool)
+  (let [(mut found) false]
+    (for [i 0 (len text)]
+      (when (= (get text i) (: 0 u8)) (set! found true)))
+    (load found)))
+
+(defn file-diff [(path (slice u8))
+                 (old-path (slice u8))
+                 (change i64)
+                 (old (slice u8))
+                 (new (slice u8))] (-> FileDiff)
+  (if (or (binary? old) (binary? new))
+      (FileDiff
+        :path path
+        :old-path old-path
+        :change change
+        :binary true
+        :old-text ""
+        :has-old-text false
+        :new-text ""
+        :has-new-text false
+        :diff (td/diff "" "" CONTEXT-LINES))
+      (FileDiff
+        :path path
+        :old-path old-path
+        :change change
+        :binary false
+        :old-text old
+        :has-old-text (not (and (= (len old) 0) (= change ADDED)))
+        :new-text new
+        :has-new-text (not (and (= (len new) 0) (= change REMOVED)))
+        :diff (td/diff old new CONTEXT-LINES))))
+
+;;; The blob SPEC names, such as HEAD:src/x or :src/x for the index, or "".
+(defn show [(root (slice u8)) (spec (slice u8))] (-> (slice u8))
+  (let [ran (git root true ["show" spec])]
+    (if (.ok ran) (.out ran) "")))
+
+(defn working-file [(root (slice u8)) (path (slice u8))] (-> (slice u8))
+  (read-or-empty (join3 root "/" path)))
+
+(defstruct Named [(change i64) (old-path (slice u8)) (path (slice u8))])
+
+;;; `--name-status -z` output as changes.
+(defn name-status [(text (slice u8))] (-> (ArrayList Named))
+  (let [parts (fields text (: 0 u8))
+        (mut out) (ArrayList::new [Named] (heap))
+        (mut i) 0]
+    (while (< (load i) (len parts))
+      (let [code (get (get parts (load i)) 0)]
+        (cond (or (= code (: 82 u8)) (= code (: 67 u8)))
+                (do
+                  (when (< (+ (load i) 2) (len parts))
+                    (push! (mut out)
+                           (Named
+                             :change RENAMED
+                             :old-path (get parts (+ (load i) 1))
+                             :path (get parts (+ (load i) 2))))
+                    0)
+                  (set! i (+ (load i) 3)))
+              :else
+                (do
+                  (when (< (+ (load i) 1) (len parts))
+                    (push! (mut out)
+                           (Named
+                             :change
+                               (cond (= code (: 65 u8)) ADDED
+                                     (= code (: 68 u8)) REMOVED
+                                     :else MODIFIED)
+                             :old-path ""
+                             :path (get parts (+ (load i) 1))))
+                    0)
+                  (set! i (+ (load i) 2))))))
+    out))
+
+(defstruct DiffSet [(files (ArrayList FileDiff)) (ok bool) (error (slice u8))])
+
+(defn diff-set [] (-> DiffSet)
+  (DiffSet
+    :files (ArrayList::new [FileDiff] (heap))
+    :ok true
+    :error ""))
+
+(defn diff-failed [(message (slice u8))] (-> DiffSet)
+  (DiffSet
+    :files (ArrayList::new [FileDiff] (heap))
+    :ok false
+    :error (join3 "git error: " message "")))
+
+(defn sorted! [(set (ptr DiffSet))] (-> void)
+  (sort (slice (.files set)) (fn [a b] (str/cmp (.path a) (.path b))))
+  (do))
+
+(defn inside? [(root (slice u8))] (-> bool)
+  (= (git-optional root ["rev-parse" "--is-inside-work-tree"]) "true"))
+
+(defn not-a-work-tree [(root (slice u8))] (-> DiffSet)
+  (DiffSet
+    :files (ArrayList::new [FileDiff] (heap))
+    :ok false
+    :error (join3 "not a git work tree: " root "")))
+
+;;; HEAD against the working tree: staged, unstaged and untracked changes together.
+(defn working-diff [(root (slice u8))] (-> DiffSet)
+  (if (not (inside? root))
+      (not-a-work-tree root)
+      (let [ran
+              (git root
+                   true
+                   ["status" "--porcelain" "-z" "--untracked-files=all"])]
+        (if (not (.ok ran))
+            (diff-failed (.err ran))
+            (let [(mut set) (diff-set)
+                  entries (fields (.out ran) (: 0 u8))
+                  (mut i) 0]
+              (while (< (load i) (len entries))
+                (let [entry (get entries (load i))]
+                  (when (>= (len entry) 3)
+                    (let [x (get entry 0)
+                          y (get entry 1)
+                          path (subslice entry 3 (len entry))
+                          renamed
+                            (or (= x (: 82 u8))
+                                (= y (: 82 u8))
+                                (= x (: 67 u8))
+                                (= y (: 67 u8)))
+                          original
+                            (if (and renamed (< (+ (load i) 1) (len entries)))
+                                (do
+                                  (set! i (+ (load i) 1))
+                                  (get entries (load i)))
+                                "")
+                          untracked (and (= x (: 63 u8)) (= y (: 63 u8)))
+                          deleted (or (= x (: 68 u8)) (= y (: 68 u8)))
+                          added (or (= x (: 65 u8)) untracked)
+                          change
+                            (cond untracked UNTRACKED
+                                  added ADDED
+                                  deleted REMOVED
+                                  renamed RENAMED
+                                  :else MODIFIED)
+                          old
+                            (if added
+                                ""
+                                (show root
+                                      (join3 "HEAD:"
+                                             (if renamed original path)
+                                             "")))
+                          new (if deleted "" (working-file root path))]
+                      (push! (mut (.files set))
+                             (file-diff path original change old new))
+                      0)))
+                (set! i (+ (load i) 1)))
+              (sorted! (mut set))
+              set)))))
+
+;;; HEAD against the index: what is staged. With no commit yet, the whole index.
+(defn staged-diff [(root (slice u8))] (-> DiffSet)
+  (if (not (inside? root))
+      (not-a-work-tree root)
+      (let [(mut set) (diff-set)]
+        (if (> (len (git-optional root ["rev-parse" "--verify" "-q" "HEAD"])) 0)
+            (let [ran
+                    (git root
+                         true
+                         ["diff"
+                          "--cached"
+                          "--name-status"
+                          "-z"
+                          "--find-renames"])]
+              (if (not (.ok ran))
+                  (set! set (diff-failed (.err ran)))
+                  (let [named (name-status (.out ran))]
+                    (for [i 0 (len named)]
+                      (let [n (get named i)
+                            from
+                              (if (= (.change n) RENAMED)
+                                  (.old-path n)
+                                  (.path n))]
+                        (push! (mut (.files set))
+                               (file-diff (.path n)
+                                          (.old-path n)
+                                          (.change n)
+                                          (if (= (.change n) ADDED)
+                                              ""
+                                              (show root
+                                                    (join3 "HEAD:" from "")))
+                                          (if (= (.change n) REMOVED)
+                                              ""
+                                              (show root
+                                                    (join3 ":" (.path n) "")))))))
+                    0)))
+            (let [ran (git root true ["ls-files" "-z" "--cached"])]
+              (if (not (.ok ran))
+                  (set! set (diff-failed (.err ran)))
+                  (let [paths (fields (.out ran) (: 0 u8))]
+                    (for [i 0 (len paths)]
+                      (push! (mut (.files set))
+                             (file-diff (get paths i)
+                                        ""
+                                        ADDED
+                                        ""
+                                        (show root (join3 ":" (get paths i) "")))))
+                    0))))
+        (sorted! (mut set))
+        set)))
+
+;;; The index against the working tree, and untracked files: what is not staged.
+(defn unstaged-diff [(root (slice u8))] (-> DiffSet)
+  (if (not (inside? root))
+      (not-a-work-tree root)
+      (let [ran (git root true ["diff" "--name-status" "-z" "--find-renames"])]
+        (if (not (.ok ran))
+            (diff-failed (.err ran))
+            (let [(mut set) (diff-set)
+                  named (name-status (.out ran))]
+              (for [i 0 (len named)]
+                (let [n (get named i)
+                      from (if (= (.change n) RENAMED) (.old-path n) (.path n))]
+                  (push! (mut (.files set))
+                         (file-diff (.path n)
+                                    (.old-path n)
+                                    (.change n)
+                                    (if (= (.change n) ADDED)
+                                        ""
+                                        (show root (join3 ":" from "")))
+                                    (if (= (.change n) REMOVED)
+                                        ""
+                                        (working-file root (.path n)))))))
+              (let [others
+                      (git root
+                           true
+                           ["ls-files" "-z" "--others" "--exclude-standard"])]
+                (if (not (.ok others))
+                    (set! set (diff-failed (.err others)))
+                    (let [paths (fields (.out others) (: 0 u8))]
+                      (for [i 0 (len paths)]
+                        (push! (mut (.files set))
+                               (file-diff (get paths i)
+                                          ""
+                                          UNTRACKED
+                                          ""
+                                          (working-file root (get paths i)))))
+                      0)))
+              (sorted! (mut set))
+              set)))))
+
+;;; BASE..HEAD, between two commits.
+(defn range-diff [(root (slice u8)) (base (slice u8)) (head (slice u8))]
+  (-> DiffSet)
+  (if (not (inside? root))
+      (not-a-work-tree root)
+      (let [ran
+              (git root
+                   true
+                   ["diff"
+                    "--name-status"
+                    "-z"
+                    "--find-renames"
+                    (join3 base ".." head)])]
+        (if (not (.ok ran))
+            (diff-failed (.err ran))
+            (let [(mut set) (diff-set)
+                  named (name-status (.out ran))]
+              (for [i 0 (len named)]
+                (let [n (get named i)
+                      from (if (= (.change n) RENAMED) (.old-path n) (.path n))]
+                  (push! (mut (.files set))
+                         (file-diff (.path n)
+                                    (.old-path n)
+                                    (.change n)
+                                    (if (= (.change n) ADDED)
+                                        ""
+                                        (show root (join3 base ":" from)))
+                                    (if (= (.change n) REMOVED)
+                                        ""
+                                        (show root (join3 head ":" (.path n))))))))
+              (sorted! (mut set))
+              set)))))
+
+;;; Where a hunk starts on one side, and how many lines it has there. With no lines,
+;;; the unified format's start is the line the hunk goes after.
+(defn hunk-side [(d (ptr td/Diff)) (h td/Hunk) (old bool)] (-> (array i64 2))
+  (let [(mut start) 0
+        (mut count) 0]
+    (for [i 0 (.count h)]
+      (let [l (td/hunk-line d h i)
+            number (if old (.old l) (.new l))]
+        (when (> number 0)
+          (when (= (load count) 0) (set! start number))
+          (set! count (+ (load count) 1)))))
+    (when (= (load count) 0)
+      (let [given (if old (.old-start h) (.new-start h))]
+        (set! start (if (> given 0) (- given 1) 0))))
+    [(load start) (load count)]))
+
+;;; The header that names a hunk to stage-hunk and unstage-hunk: the one its patch
+;;; carries, so a header read from `jimc git diff` always finds its hunk.
+(defn hunk-header [(d (ptr td/Diff)) (h td/Hunk)] (-> (slice u8))
+  (let [old (hunk-side d h true)
+        new (hunk-side d h false)
+        (mut out) (ArrayList::new [u8] (heap))]
+    (wire/push-str! (mut out) "@@ -")
+    (wire/push-i64! (mut out) (get old 0))
+    (wire/push-byte! (mut out) (: 44 u8))
+    (wire/push-i64! (mut out) (get old 1))
+    (wire/push-str! (mut out) " +")
+    (wire/push-i64! (mut out) (get new 0))
+    (wire/push-byte! (mut out) (: 44 u8))
+    (wire/push-i64! (mut out) (get new 1))
+    (wire/push-str! (mut out) " @@")
+    (into-slice (mut out))))
+
+(defn line-number! [(out (ptr (ArrayList u8))) (name (slice u8)) (value i64)]
+  (-> void)
+  (if (> value 0) (wire/field-i64! out name value) (wire/field-null! out name)))
+
+(defn diff-json! [(out (ptr (ArrayList u8))) (set (ptr DiffSet)) (text bool)]
+  (-> void)
+  (let [(mut added) 0
+        (mut removed) 0]
+    (wire/open-object! out "diff")
+    (wire/open-array! out "files")
+    (for [i 0 (len (.files set))]
+      (let [f (elem (field set files) i)
+            d (field f diff)]
+        (set! added (+ (load added) (.added d)))
+        (set! removed (+ (load removed) (.removed d)))
+        (wire/open-object! out "")
+        (wire/field-string! out "path" (.path f))
+        (optional-field! out "old_path" (.old-path f))
+        (wire/field-string! out "change" (change-name (.change f)))
+        (wire/field-i64! out "added" (.added d))
+        (wire/field-i64! out "removed" (.removed d))
+        (wire/field-bool! out "binary" (.binary f))
+        (wire/open-array! out "hunks")
+        (for [j 0 (len (.hunks d))]
+          (let [h (get (.hunks d) j)]
+            (wire/open-object! out "")
+            (wire/field-string! out "header" (hunk-header d h))
+            (wire/field-i64! out "old_start" (.old-start h))
+            (wire/field-i64! out "new_start" (.new-start h))
+            (wire/open-array! out "lines")
+            (for [k 0 (.count h)]
+              (let [l (td/hunk-line d h k)]
+                (wire/open-object! out "")
+                (wire/field-string! out
+                                    "kind"
+                                    (cond (= (.kind l) td/ADDED) "added"
+                                          (= (.kind l) td/REMOVED) "removed"
+                                          :else "context"))
+                (line-number! out "old" (.old l))
+                (line-number! out "new" (.new l))
+                (wire/field-string! out "text" (.text l))
+                (wire/close-object! out)))
+            (wire/close-array! out)
+            (wire/close-object! out)))
+        (wire/close-array! out)
+        (when text
+          (if (.has-old-text f)
+              (wire/field-string! out "old_text" (.old-text f))
+              (wire/field-null! out "old_text"))
+          (if (.has-new-text f)
+              (wire/field-string! out "new_text" (.new-text f))
+              (wire/field-null! out "new_text")))
+        (wire/close-object! out)))
+    (wire/close-array! out)
+    (wire/field-i64! out "total_added" (load added))
+    (wire/field-i64! out "total_removed" (load removed))
+    (wire/close-object! out)))
+
+(defn diff! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        mode (if (flag? line "--mode") (flag-value line "--mode") "working")]
+    (when (not (failed? r))
+      (let [(mut set)
+              (cond (= mode "working") (working-diff root)
+                    (= mode "staged") (staged-diff root)
+                    (= mode "unstaged") (unstaged-diff root)
+                    (= mode "range")
+                      (if (flag? line "--base")
+                          (range-diff root
+                                      (flag-value line "--base")
+                                      (if (flag? line "--head")
+                                          (flag-value line "--head")
+                                          "HEAD"))
+                          (DiffSet
+                            :files (ArrayList::new [FileDiff] (heap))
+                            :ok false
+                            :error "--mode range needs --base"))
+                    :else
+                      (DiffSet
+                        :files (ArrayList::new [FileDiff] (heap))
+                        :ok false
+                        :error
+                          (join3 "bad --mode '"
+                                 mode
+                                 "' (working|staged|unstaged|range)")))]
+        (if (.ok set)
+            (diff-json! (field r out) (mut set) (not (flag? line "--no-text")))
+            (fail! r (.error set)))
+        0))
+    (do)))
+
+;;; ---- changes --------------------------------------------------------------------
+
+;;; Run a git command that changes the repository, failing the reply with what git
+;;; said if it fails.
+(defn change! [(root (slice u8)) (r (ptr Reply)) (args (slice (slice u8)))]
+  (-> bool)
+  (let [ran (git root false args)]
+    (when (not (.ok ran)) (fail! r (.err ran)) 0)
+    (.ok ran)))
+
+;;; FLAG's value, or "" after failing the reply because it is missing.
+(defn required [(line (ptr Parsed)) (r (ptr Reply)) (flag (slice u8))]
+  (-> (slice u8))
+  (if (flag? line flag)
+      (flag-value line flag)
+      (do (fail! r (join3 flag " is required" "")) "")))
+
+(defn checkout! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        ref (required line r "--ref")]
+    (when (and (not (failed? r))
+               (change! root
+                        r
+                        (if (flag? line "--create")
+                            ["checkout" "-b" ref]
+                            ["checkout" ref])))
+      (wire/field-string! (field r out) "ref" ref)
+      0)
+    (do)))
+
+(defn branch-new! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        name (required line r "--name")]
+    (when (and (not (failed? r))
+               (change! root
+                        r
+                        (if (flag? line "--from")
+                            ["branch" name (flag-value line "--from")]
+                            ["branch" name])))
+      (wire/field-string! (field r out) "branch" name)
+      0)
+    (do)))
+
+(defn worktree-add! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        path (required line r "--path")
+        branch (required line r "--branch")]
+    (when (and (not (failed? r))
+               (change! root
+                        r
+                        (cond (not (flag? line "--new-branch"))
+                                ["worktree" "add" path branch]
+                              (flag? line "--from")
+                                ["worktree"
+                                 "add"
+                                 "-b"
+                                 branch
+                                 path
+                                 (flag-value line "--from")]
+                              :else ["worktree" "add" "-b" branch path])))
+      (wire/field-string! (field r out) "path" path)
+      (wire/field-string! (field r out) "branch" branch)
+      0)
+    (do)))
+
+(defn worktree-rm! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        path (required line r "--path")]
+    (when (and (not (failed? r))
+               (change! root
+                        r
+                        (if (flag? line "--force")
+                            ["worktree" "remove" "--force" path]
+                            ["worktree" "remove" path])))
+      (wire/field-string! (field r out) "removed" path)
+      0)
+    (do)))
+
+(defn fetch! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)]
+    (when (and (not (failed? r))
+               (change! root
+                        r
+                        (if (flag? line "--remote")
+                            ["fetch" (flag-value line "--remote")]
+                            ["fetch"])))
+      (wire/field-bool! (field r out) "fetched" true)
+      0)
+    (do)))
+
+;;; ---- staging --------------------------------------------------------------------
+
+;;; Stage or unstage a whole file. Also what renamed, binary and untracked files use.
+(defn whole-file! [(line (ptr Parsed)) (r (ptr Reply)) (stage bool)] (-> void)
+  (let [root (resolve-repo line r)
+        file (required line r "--file")]
+    (when (and (not (failed? r))
+               (change! root
+                        r
+                        (if stage
+                            ["add" "--" file]
+                            ["reset" "-q" "--" file])))
+      (wire/field-string! (field r out) "file" file)
+      (wire/field-bool! (field r out) "staged" stage)
+      0)
+    (do)))
+
+(defn lines-in [(text (slice u8))] (-> i64)
+  (let [(mut count) 0]
+    (for [i 0 (len text)]
+      (when (= (get text i) (: 10 u8)) (set! count (+ (load count) 1))))
+    (if (and (> (len text) 0) (!= (get text (- (len text) 1)) (: 10 u8)))
+        (+ (load count) 1)
+        (load count))))
+
+(defn ends-with-newline? [(text (slice u8))] (-> bool)
+  (or (= (len text) 0) (= (get text (- (len text) 1)) (: 10 u8))))
+
+;;; A unified diff of file F holding hunk H alone, for `git apply --cached`. A side
+;;; that isn't there is /dev/null, and a last line without its newline is marked.
+(defn hunk-patch [(f (ptr FileDiff)) (h td/Hunk)] (-> (slice u8))
+  (let [d (field f diff)
+        (mut out) (ArrayList::new [u8] (heap))
+        old-total (if (.has-old-text f) (lines-in (.old-text f)) 0)
+        new-total (if (.has-new-text f) (lines-in (.new-text f)) 0)
+        old-ends (or (not (.has-old-text f)) (ends-with-newline? (.old-text f)))
+        new-ends (or (not (.has-new-text f)) (ends-with-newline? (.new-text f)))]
+    (wire/push-str! (mut out) "--- ")
+    (if (or (= (.change f) ADDED) (= (.change f) UNTRACKED))
+        (wire/push-str! (mut out) "/dev/null")
+        (do
+          (wire/push-str! (mut out) "a/")
+          (wire/push-str! (mut out)
+                          (if (> (len (.old-path f)) 0) (.old-path f) (.path f)))))
+    (wire/push-str! (mut out) "\n+++ ")
+    (if (= (.change f) REMOVED)
+        (wire/push-str! (mut out) "/dev/null")
+        (do
+          (wire/push-str! (mut out) "b/")
+          (wire/push-str! (mut out) (.path f))))
+    (wire/push-byte! (mut out) (: 10 u8))
+    (wire/push-str! (mut out) (hunk-header d h))
+    (wire/push-byte! (mut out) (: 10 u8))
+    (for [i 0 (.count h)]
+      (let [l (td/hunk-line d h i)]
+        (wire/push-byte! (mut out)
+                         (cond (= (.kind l) td/ADDED) (: 43 u8)
+                               (= (.kind l) td/REMOVED) (: 45 u8)
+                               :else (: 32 u8)))
+        (wire/push-str! (mut out) (.text l))
+        (wire/push-byte! (mut out) (: 10 u8))
+        (when (or (and (!= (.kind l) td/ADDED)
+                       (not old-ends)
+                       (= (.old l) old-total))
+                  (and (!= (.kind l) td/REMOVED)
+                       (not new-ends)
+                       (= (.new l) new-total)))
+          (wire/push-str! (mut out) "\\ No newline at end of file\n"))))
+    (into-slice (mut out))))
+
+;;; Stage hunk --hunk-header of --file from the unstaged diff, or unstage it from the
+;;; staged one.
+(defn hunk! [(line (ptr Parsed)) (r (ptr Reply)) (stage bool)] (-> void)
+  (let [root (resolve-repo line r)
+        file (required line r "--file")
+        header (required line r "--hunk-header")]
+    (when (not (failed? r))
+      (let [(mut set) (if stage (unstaged-diff root) (staged-diff root))
+            (mut at) -1]
+        (for [i 0 (len (.files set))]
+          (when (= (.path (get (.files set) i)) file) (set! at i)))
+        (cond (not (.ok set)) (fail! r (.error set))
+              (< (load at) 0) (fail! r "stale")
+              :else
+                (let [f (elem (field set files) (load at))
+                      reason
+                        (cond (.binary f) "binary"
+                              (= (.change f) RENAMED) "renamed"
+                              (= (.change f) UNTRACKED) "untracked"
+                              :else "")]
+                  (if (> (len reason) 0)
+                      (fail! r
+                             (join3 (join3 "hunk-level staging not supported for "
+                                           reason
+                                           " files; use ")
+                                    (if stage "stage-file" "unstage-file")
+                                    (join3 " --file " file "")))
+                      (let [d (field f diff)
+                            (mut found) -1]
+                        (for [i 0 (len (.hunks d))]
+                          (when (= (hunk-header d (get (.hunks d) i)) header)
+                            (set! found i)))
+                        (if (< (load found) 0)
+                            (fail! r "stale")
+                            (apply-hunk! root
+                                         r
+                                         f
+                                         (get (.hunks d) (load found))
+                                         stage
+                                         file
+                                         header))))))
+        0))
+    (do)))
+
+(defn apply-hunk! [(root (slice u8))
+                   (r (ptr Reply))
+                   (f (ptr FileDiff))
+                   (h td/Hunk)
+                   (stage bool)
+                   (file (slice u8))
+                   (header (slice u8))] (-> void)
+  (let [d (field f diff)
+        (mut context) false]
+    (for [i 0 (.count h)]
+      (when (= (.kind (td/hunk-line d h i)) td/CONTEXT) (set! context true)))
+    (try (let [patch-path
+                 (try-or! (temp/path "hunk.patch")
+                          (fail! r
+                                 "could not make a temporary file for the patch"))]
+           (match (fs/write-file (heap) patch-path (hunk-patch f h))
+             (Err [_] (fail! r "could not write the patch"))
+             (Ok [_]
+                 (let [(mut args) (ArrayList::new [(slice u8)] (heap))]
+                   (push! (mut args) "apply")
+                   (push! (mut args) "--cached")
+                   (when (not stage) (push! (mut args) "-R") 0)
+                   ; A hunk at the edge of a file may have no context.
+                   (when (not (load context))
+                     (push! (mut args) "--unidiff-zero")
+                     0)
+                   (let [(mut check) (ArrayList::new [(slice u8)] (heap))]
+                     (for [i 0 (len args)]
+                       (push! (mut check) (get args i)))
+                     (push! (mut check) "--check")
+                     (push! (mut check) patch-path)
+                     (push! (mut args) patch-path)
+                     (let [checked (git root false (slice check))]
+                       (cond (not (.ok checked))
+                               (do
+                                 (fail! r "stale")
+                                 (set! (.detail r) (.err checked)))
+                             (change! root r (slice args))
+                               (do
+                                 (wire/field-string! (field r out) "file" file)
+                                 (wire/field-string! (field r out)
+                                                     "hunk"
+                                                     header)
+                                 (wire/field-bool! (field r out) "staged" stage))
+                             :else (do))))
+                   (temp/remove! patch-path)
+                   0)))))
+    (do)))
+
+;;; ---- the command ----------------------------------------------------------------
+
+(defn usage! [] (-> i64)
+  (print! (: 2 i32) USAGE)
+  2)
+
+;;; `jimc git VERB …`: the flags each verb takes, then the verb.
+(defn run! [(verb (slice u8))] (-> i64)
+  (if (or (= verb "") (= verb "help") (= verb "--help") (= verb "-h"))
+      (if (= verb "") (usage!) (do (print! (: 1 i32) USAGE) 0))
+      (let [(mut line)
+              (parse-from 3
+                          "--repo --limit --path --mode --base --head --ref --name --from --remote --file --hunk-header"
+                          "--no-text --create --new-branch --force")
+            l (p/cast (ptr Parsed) (mut line))
+            (mut r) (reply-new)
+            reply (p/cast (ptr Reply) (mut r))]
+        (cond (> (len (.problem line)) 0) (fail! reply (.problem line))
+              (> (word-count l) 0)
+                (fail! reply
+                       (join3 "git "
+                              verb
+                              " takes no words, only flags: see jimc git help"))
+              (= verb "status") (status! l reply)
+              (= verb "branches") (branches! l reply)
+              (= verb "worktrees") (worktrees! l reply)
+              (= verb "log") (log! l reply)
+              (= verb "diff") (diff! l reply)
+              (= verb "checkout") (checkout! l reply)
+              (= verb "branch-new") (branch-new! l reply)
+              (= verb "worktree-add") (worktree-add! l reply)
+              (= verb "worktree-rm") (worktree-rm! l reply)
+              (= verb "fetch") (fetch! l reply)
+              (= verb "stage-hunk") (hunk! l reply true)
+              (= verb "unstage-hunk") (hunk! l reply false)
+              (= verb "stage-file") (whole-file! l reply true)
+              (= verb "unstage-file") (whole-file! l reply false)
+              :else
+                (fail! reply
+                       (join3 "unknown subcommand '"
+                              verb
+                              "' (see jimc git help)")))
+        (finish! reply))))

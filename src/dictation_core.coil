@@ -6,8 +6,7 @@
 
 ;;; Hands-free dictation's engine: phrases cut from the microphone's audio and decoded
 ;;; by a Phonon server, reported as the whole transcript so far. No AppKit, because it
-;;; runs on its own thread. The rules and numbers are original Jim's
-;;; (crates/jim-app/src/dictation/phonon.rs), which are Phonon's own apart from the cap.
+;;; runs on its own thread. The rules and numbers are Phonon's own, apart from the cap.
 
 (extern malloc :cc (cc/C) [u64] (-> (ptr i8)))
 
@@ -164,8 +163,7 @@
   (set! b (zeroed Samples))
   0)
 
-;;; How loud COUNT samples are, from 0 at -60 dB or quieter to 1 at full scale, as
-;;; original Jim's meter reads them.
+;;; How loud COUNT samples are, from 0 at -60 dB or quieter to 1 at full scale.
 (defn level-of [(samples (ptr f32)) (count i64)] (-> f32)
   (if (<= count 0)
       (: 0.0 f32)
@@ -176,9 +174,10 @@
         (let [rms (math/sqrt (/ (load sum) (p/cast f32 count)))
               db (* (: 20.0 f32) (log10f (+ rms (: 0.000000001 f32))))
               level (/ (+ db (: 60.0 f32)) (: 60.0 f32))]
-          (cond (< level (: 0.0 f32)) (: 0.0 f32)
-                (> level (: 1.0 f32)) (: 1.0 f32)
-                :else level)))))
+          (cond
+            (< level (: 0.0 f32)) (: 0.0 f32)
+            (> level (: 1.0 f32)) (: 1.0 f32)
+            :else level)))))
 
 ;;; ---- segmenting -----------------------------------------------------------------
 ;;; Nothing is dropped from speech: closed phrases keep their trailing quiet, so the
@@ -275,30 +274,31 @@
                     (set! (.last-voice seg) (+ i 1))
                     0))
                 (let [blocks (+ i 1)]
-                  (cond (and (.voiced seg)
-                             (>= (- blocks (.last-voice seg))
-                                 SILENCE-CLOSE-BLOCKS))
-                          (cut! seg blocks closed)
-                        (>= blocks MAX-SEGMENT-BLOCKS)
-                          (if (.voiced seg)
-                              (cut! seg
-                                    (+ (quietest-block seg
-                                                       (- blocks
-                                                          CAP-LOOKBACK-BLOCKS)
-                                                       blocks)
-                                       1)
-                                    closed)
-                              (do
-                                (memmove (p/cast (ptr i8) (.data audio))
-                                         (p/cast (ptr i8)
-                                                 (index (.data audio)
-                                                        (- (.len audio)
-                                                           IDLE-KEEP)))
-                                         (p/cast u64 (* IDLE-KEEP 4)))
-                                (set! (.len audio) IDLE-KEEP)
-                                (restart! seg)
-                                0))
-                        :else 0)))))
+                  (cond
+                    (and (.voiced seg)
+                         (>= (- blocks (.last-voice seg))
+                             SILENCE-CLOSE-BLOCKS))
+                    (cut! seg blocks closed)
+                    (>= blocks MAX-SEGMENT-BLOCKS)
+                    (if (.voiced seg)
+                        (cut! seg
+                              (+ (quietest-block seg
+                                                 (- blocks
+                                                    CAP-LOOKBACK-BLOCKS)
+                                                 blocks)
+                                 1)
+                              closed)
+                        (do
+                          (memmove (p/cast (ptr i8) (.data audio))
+                                   (p/cast (ptr i8)
+                                           (index (.data audio)
+                                                  (- (.len audio)
+                                                     IDLE-KEEP)))
+                                   (p/cast u64 (* IDLE-KEEP 4)))
+                          (set! (.len audio) IDLE-KEEP)
+                          (restart! seg)
+                          0))
+                    :else 0)))))
     0))
 
 ;;; ---- text -----------------------------------------------------------------------
@@ -439,9 +439,10 @@
     (for [i 0 count]
       (let [sample (load (index samples i))
             clamped
-              (cond (> sample (: 1.0 f32)) (: 1.0 f32)
-                    (< sample (: -1.0 f32)) (: -1.0 f32)
-                    :else sample)
+              (cond
+                (> sample (: 1.0 f32)) (: 1.0 f32)
+                (< sample (: -1.0 f32)) (: -1.0 f32)
+                :else sample)
             value (p/cast i32 (* clamped (: 32767.0 f32)))]
         (put-u16-le! out
                      (+ WAV-HEADER (* 2 i))
@@ -484,29 +485,30 @@
                                                (- length
                                                   (- (p/cast i64 (load rest))
                                                      (p/cast i64 bytes)))))]
-                        (cond (= (p/cast i64 line) 0) (break)
-                              (= size 0) (do (set! complete true) (break))
-                              :else
-                                (let [data-at
-                                        (+ (- (p/cast i64 line)
-                                              (p/cast i64 bytes))
-                                           2)]
-                                  (if (> (+ data-at size) length)
-                                      (break)
-                                      (do
-                                        (memmove (index body (load to))
-                                                 (index bytes data-at)
-                                                 (p/cast u64 size))
-                                        (set! to (+ (load to) size))
-                                        (set! from (+ data-at size 2))))))))
+                        (cond
+                          (= (p/cast i64 line) 0) (break)
+                          (= size 0) (do (set! complete true) (break))
+                          :else
+                          (let [data-at
+                                  (+ (- (p/cast i64 line)
+                                        (p/cast i64 bytes))
+                                     2)]
+                            (if (> (+ data-at size) length)
+                                (break)
+                                (do
+                                  (memmove (index body (load to))
+                                           (index bytes data-at)
+                                           (p/cast u64 size))
+                                  (set! to (+ (load to) size))
+                                  (set! from (+ data-at size 2))))))))
                 (if (load complete)
                     (do (set! (index out-length 0) (load to)) body)
                     (p/cast (ptr i8) 0))))))))
 
 ;;; ---- the shared Phonon server ---------------------------------------------------
-;;; Exactly original Jim's arrangement (dictation/server.rs): one server per user,
-;;; recorded in ~/.jim/phonon-server, that outlives the app, because loading the model
-;;; is the slow part. Both apps adopt what is recorded, so they never run two.
+;;; One server per user, recorded in ~/.jim-coil/phonon-server, that outlives the app,
+;;; because loading the model is the slow part. Jim uses what is recorded, so a
+;;; development build and a release never run two.
 
 (const AF-INET 2)
 
@@ -547,7 +549,7 @@
   0)
 
 (defn jim-path [(out (ptr i8)) (capacity u64) (name (ptr i8))] (-> i64)
-  (snprintf out capacity c"%s/.jim/%s" (getenv c"HOME") name)
+  (snprintf out capacity c"%s/.jim-coil/%s" (getenv c"HOME") name)
   0)
 
 (defn loopback-address [(out (ptr i8)) (port i32)] (-> i64)
@@ -640,7 +642,7 @@
           port))))
 
 ;;; Start `phonon serve` in its own process group, logging to its own file, with the
-;;; environment plus the two settings original Jim gives it.
+;;; environment plus two settings: Phonon on the CPU, and the model never downloaded again.
 (defn spawn-server [(bin (ptr i8)) (port i32)] (-> i32)
   (let [(mut port-text) (zeroed (array i8 16))
         (mut log) (zeroed (array i8 1100))
@@ -725,8 +727,8 @@
         0)
       0)))
 
-;;; The port of a running server, starting one if need be. Holds the same lock as
-;;; original Jim, so the two apps can't both start one. -1 with the reason set.
+;;; The port of a running server, starting one if need be. Holds a lock, so a
+;;; development build and a release can't both start one. -1 with the reason set.
 (defn ensure-server [] (-> i32)
   (let [running (recorded-port)]
     (if (>= running (: 0 i32))
@@ -764,13 +766,14 @@
                                   (let [(mut waited) 0]
                                     ; A cold load takes ~9 s. The first run in an
                                     ; environment also compiles its CPU runtime.
-                                    (loop (cond (port-answers? chosen) (break)
-                                                (>= (load waited) 480) (break)
-                                                :else
-                                                  (do
-                                                    (usleep (: 250000 u32))
-                                                    (set! waited
-                                                          (+ (load waited) 1)))))
+                                    (loop (cond
+                                            (port-answers? chosen) (break)
+                                            (>= (load waited) 480) (break)
+                                            :else
+                                            (do
+                                              (usleep (: 250000 u32))
+                                              (set! waited
+                                                    (+ (load waited) 1)))))
                                     (if (port-answers? chosen)
                                         (do
                                           (write-record pid
@@ -784,7 +787,7 @@
                     (close lock)
                     0)
                   (when (< port (: 0 i32))
-                    (set-error! c"The Phonon server wouldn't start. See ~/.jim/phonon-server.log.")
+                    (set-error! c"The Phonon server wouldn't start. See ~/.jim-coil/phonon-server.log.")
                     0)
                   port)))))))
 
@@ -970,29 +973,31 @@
 ;;; Do whatever is due: 1 if the transcript changed, 0 if not, -1 with the reason set.
 (defn session-step! [(s (ptr Session))] (-> i64)
   (let [ok
-          (cond (phrases-waiting? (field s closed))
-                  (let [(mut phrase) (phrases-pop! (field s closed))]
-                    (freeze! s (mut phrase)))
-                (partial-due? s)
-                  (let [audio (field (field s seg) audio)
-                        n (.len audio)
-                        text (decode (.data audio) n)]
-                    (if (= (p/cast i64 text) 0)
-                        false
+          (cond
+            (phrases-waiting? (field s closed))
+            (let [(mut phrase) (phrases-pop! (field s closed))]
+              (freeze! s (mut phrase)))
+            (partial-due? s)
+            (let [audio (field (field s seg) audio)
+                  n (.len audio)
+                  text (decode (.data audio) n)]
+              (if (= (p/cast i64 text) 0)
+                  false
+                  (do
+                    (set! (.partial-at s) n)
+                    (if (and (> (strlen text) (: 0 u64))
+                             (!= (strcmp text (.partial s)) (: 0 i32)))
                         (do
-                          (set! (.partial-at s) n)
-                          (if (and (> (strlen text) (: 0 u64))
-                                   (!= (strcmp text (.partial s)) (: 0 i32)))
-                              (do
-                                (free (.partial s))
-                                (set! (.partial s) text)
-                                (set! (.dirty s) true)
-                                true)
-                              (do (free text) true)))))
-                :else true)]
-    (cond (not ok) -1
-          (.dirty s) (do (set! (.dirty s) false) 1)
-          :else 0)))
+                          (free (.partial s))
+                          (set! (.partial s) text)
+                          (set! (.dirty s) true)
+                          true)
+                        (do (free text) true)))))
+            :else true)]
+    (cond
+      (not ok) -1
+      (.dirty s) (do (set! (.dirty s) false) 1)
+      :else 0)))
 
 ;;; All the audio is in. Freeze what's left. False with the reason set if it failed.
 (defn session-finish! [(s (ptr Session))] (-> bool)
@@ -1017,18 +1022,17 @@
           true))))
 
 ;;; ---- installing Phonon -------------------------------------------------------------
-;;; As original Jim does: on first use, in the background, with the same script, lock and
-;;; files, so whichever app gets there first installs it for both.
+;;; On first use, in the background, under a lock, so a development build and a release
+;;; that both want it install it once.
 
-;;; Original Jim's scripts/install-phonon.sh, compiled in so a release can run it, except
-;;; that it uses only the person's own uv. The original falls back to a pinned uv 0.5.9 in
-;;; $PHONON_HOME/uv, which fails on settings newer than itself.
+;;; The installer, compiled in so a release can run it. It uses only the person's own
+;;; uv: a pinned old uv fails on settings newer than itself.
 (defn install-script [] (-> (ptr i8))
   c"set -euo pipefail
 
 PIN=\"fermion-research==0.2.11\"
 PYTHON_VERSION=\"3.12\"
-PHONON_HOME=\"${PHONON_HOME:-$HOME/.jim/phonon}\"
+PHONON_HOME=\"${PHONON_HOME:-$HOME/.jim-coil/phonon}\"
 VENV=\"$PHONON_HOME/venv\"
 MARKER=\"$PHONON_HOME/installed\"
 
@@ -1062,9 +1066,9 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
   0)
 
 ;;; Whether the install in HOME finished: the script writes the marker as its last step,
-;;; so an interrupted one doesn't count. Any finished install will do, whichever pin: the
-;;; two apps share it, and insisting on our own would have them reinstalling over each
-;;; other whenever their pins differ.
+;;; so an interrupted one doesn't count. Any finished install will do, whichever pin: a
+;;; development build and a release share it, and insisting on its own pin would have
+;;; each reinstall over the other whenever their pins differ.
 (defn installed-at? [(home (ptr i8))] (-> bool)
   (let [(mut marker) (zeroed (array i8 1100))
         (mut bin) (zeroed (array i8 1100))
@@ -1132,7 +1136,7 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
                   (if (< n 0) 0 n))))]
     (snprintf (p/cast (ptr i8) (mut line))
               (: 300 u64)
-              c"Phonon install failed: %s (log: ~/.jim/phonon/install.log)"
+              c"Phonon install failed: %s (log: ~/.jim-coil/phonon/install.log)"
               (last-line (p/cast (ptr i8) (mut tail)) size))
     (set-error! (p/cast (ptr i8) (mut line)))
     0))
@@ -1253,16 +1257,17 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
                             false)
                           (let [waited
                                   (waitpid (load pid) (mut status) (: 0 i32))]
-                            (cond (and (= waited (load pid))
-                                       (!= (load status) (: 0 i32)))
-                                    (do
-                                      (report-install-failure! log-text)
-                                      false)
-                                  (installed-at? home) true
-                                  :else
-                                    (do
-                                      (set-error! c"The Phonon installer finished without installing it. See ~/.jim/phonon/install.log.")
-                                      false)))))))]
+                            (cond
+                              (and (= waited (load pid))
+                                   (!= (load status) (: 0 i32)))
+                              (do
+                                (report-install-failure! log-text)
+                                false)
+                              (installed-at? home) true
+                              :else
+                              (do
+                                (set-error! c"The Phonon installer finished without installing it. See ~/.jim-coil/phonon/install.log.")
+                                false)))))))]
         (when (>= lock (: 0 i32)) (close lock) 0)
         result))))
 
@@ -1282,7 +1287,7 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
             (free (p/cast (ptr i8) quiet))
             (free text)
             (when (not ok)
-              (set-error! c"Phonon installed, but its server didn't answer. See ~/.jim/phonon-server.log.")
+              (set-error! c"Phonon installed, but its server didn't answer. See ~/.jim-coil/phonon-server.log.")
               0)
             ok)))))
 

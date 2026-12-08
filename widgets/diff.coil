@@ -16,20 +16,20 @@
 (import "jim.widget-kit.live" :as live)
 (import "jim.widget-kit.wall" :as wall)
 
-;;; A code diff / review pane, ported from Jim's diff.ft.
+;;; A code diff / review pane.
 ;;;
 ;;; Sources: the working tree (`git diff`), a range (`git diff BASE HEAD`), a
 ;;; pull request (`gh pr diff N`), or a .diff/.patch file. Open with
 ;;; "diff", "diff range main HEAD", "diff pr 123" or "diff file x.patch";
 ;;; a leading "repo=PATH" diffs another repository or worktree.
 ;;; Unified or side-by-side view, syntax colors, a changed-files sidebar, and
-;;; the shared review threads from `jimctl review`: click a line to comment,
+;;; the shared review threads from `jimc review`: click a line to comment,
 ;;; resolve or reopen threads inline. Only the rows near the viewport are
 ;;; built, so a large diff stays cheap to render and scroll.
 ;;;
 ;;; A diff wall's tiles are this widget too, opened as "diff tile ID SLOT file|hunk
 ;;; BASE-REF" by the wall: one file or hunk, no controls. The wall runs git and
-;;; `jimctl review` once for all of them, leaves each tile's diff and the threads
+;;; `jimc review` once for all of them, leaves each tile's diff and the threads
 ;;; in files, and says when they change.
 (const WORKING 0)
 
@@ -102,7 +102,7 @@
    (draft i64)
    (draft-text (ArrayList u8))
    (pairs (ArrayList Pair))
-   ;; The review store (~/.jim/reviews), watched alongside the repository.
+   ;; The review store (~/.jim-coil/reviews), watched alongside the repository.
    (reviews-dir (ArrayList u8))
    (host (dyn Host))
    (parse (ptr Parse))
@@ -298,7 +298,7 @@
     0)
   (when (and (not (tile? s)) (not (proc/running? (field s review-job))))
     (proc/start! (field s review-job)
-                 ["jimctl" "review" "list" "--repo" (repo s) "--status" "all"]
+                 ["jimc" "review" "list" "--repo" (repo s) "--status" "all"]
                  (repo s)
                  0)
     0)
@@ -406,7 +406,7 @@
           (text/push-i64! (mut n) (line-number l))
           (base-ref s (mut ref))
           (proc/start! (field s write-job)
-                       ["jimctl"
+                       ["jimc"
                         "review"
                         "add"
                         "--repo"
@@ -439,7 +439,7 @@
     (text/push-i64! (mut n) id)
     (if (load resolved)
         (proc/start! (field s write-job)
-                     ["jimctl"
+                     ["jimc"
                       "review"
                       "resolve"
                       "--repo"
@@ -450,7 +450,7 @@
                      (repo s)
                      0)
         (proc/start! (field s write-job)
-                     ["jimctl"
+                     ["jimc"
                       "review"
                       "resolve"
                       "--repo"
@@ -1055,7 +1055,7 @@
                         :wall-id -1
                         :slot (ArrayList::new [u8] a)
                         :per-hunk false))]
-    (live/home-path! "/.jim/reviews" (field s reviews-dir))
+    (live/home-path! "/.jim-coil/reviews" (field s reviews-dir))
     (when (tile? s)
       (let [arg (text/trim (slice (.arg (.state s))))]
         (set! (.wall-id s) (text/parse-i64 (word arg 0) -1))

@@ -349,30 +349,31 @@
         handler (load (p/cast (ptr (ptr i8)) prev))
         flags (load (p/cast (ptr i32) (index prev SA-FLAGS-OFFSET)))
         address (p/cast i64 handler)]
-    (cond (and (!= (& flags (p/cast i32 SA-SIGINFO)) (: 0 i32)) (!= address 0))
-            (call-ptr (p/cast (fnptr (cc/C) [i32 (ptr u8) (ptr u8)] void)
-                              handler)
-                      sig
-                      info
-                      context)
-          (and (= (& flags (p/cast i32 SA-SIGINFO)) (: 0 i32)) (> address 1))
-            (call-ptr (p/cast (fnptr (cc/C) [i32] void) handler) sig)
-          :else
-            (do
-              ; Restore the default. A fault then happens again as the instruction
-              ; is retried; a signal something sent is raised again.
-              (let [(mut default) (zeroed (array u8 16))]
-                (sigaction sig
-                           (p/cast (ptr i8) (mut default))
-                           (p/cast (ptr i8) 0)))
-              (when (or (= (p/cast i64 info) 0)
-                        (<= (load (p/cast (ptr i32)
-                                          (index info SIGINFO-CODE-OFFSET)))
-                            (: 0 i32))
-                        (= (p/cast i64 sig) SIGABRT))
-                (raise sig)
-                0)
-              (do)))))
+    (cond
+      (and (!= (& flags (p/cast i32 SA-SIGINFO)) (: 0 i32)) (!= address 0))
+      (call-ptr (p/cast (fnptr (cc/C) [i32 (ptr u8) (ptr u8)] void)
+                        handler)
+                sig
+                info
+                context)
+      (and (= (& flags (p/cast i32 SA-SIGINFO)) (: 0 i32)) (> address 1))
+      (call-ptr (p/cast (fnptr (cc/C) [i32] void) handler) sig)
+      :else
+      (do
+        ; Restore the default. A fault then happens again as the instruction
+        ; is retried; a signal something sent is raised again.
+        (let [(mut default) (zeroed (array u8 16))]
+          (sigaction sig
+                     (p/cast (ptr i8) (mut default))
+                     (p/cast (ptr i8) 0)))
+        (when (or (= (p/cast i64 info) 0)
+                  (<= (load (p/cast (ptr i32)
+                                    (index info SIGINFO-CODE-OFFSET)))
+                      (: 0 i32))
+                  (= (p/cast i64 sig) SIGABRT))
+          (raise sig)
+          0)
+        (do)))))
 
 (defn on-fatal [(sig i32) (info (ptr u8)) (context (ptr u8))] (-> void)
   (let [s (find-slot)
@@ -539,12 +540,13 @@
 
 ;;; What stopped a call, for people.
 (defn describe [(sig i64)] (-> (slice u8))
-  (cond (= sig 11) "it crashed: a bad memory access (SIGSEGV)"
-        (= sig 10) "it crashed: a bad memory access (SIGBUS)"
-        (= sig SIGABRT) "it failed a check or assertion, or panicked (SIGABRT)"
-        (= sig SIGTRAP) "it hit a trap (SIGTRAP)"
-        (= sig 4) "it ran an illegal instruction (SIGILL)"
-        (= sig 8) "it failed arithmetic (SIGFPE)"
-        (= sig SIGSYS) "it made a bad system call (SIGSYS)"
-        (= sig HANG) "it ran too long without returning"
-        :else "it crashed"))
+  (cond
+    (= sig 11) "it crashed: a bad memory access (SIGSEGV)"
+    (= sig 10) "it crashed: a bad memory access (SIGBUS)"
+    (= sig SIGABRT) "it failed a check or assertion, or panicked (SIGABRT)"
+    (= sig SIGTRAP) "it hit a trap (SIGTRAP)"
+    (= sig 4) "it ran an illegal instruction (SIGILL)"
+    (= sig 8) "it failed arithmetic (SIGFPE)"
+    (= sig SIGSYS) "it made a bad system call (SIGSYS)"
+    (= sig HANG) "it ran too long without returning"
+    :else "it crashed"))

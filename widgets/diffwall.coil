@@ -17,15 +17,13 @@
 (import "jim.widget-kit.wall" :as wall)
 
 ;;; A diff wall: a whole diff laid out across a project's canvas, one `diff` tile
-;;; per file or hunk, so a change can be read at once and in place. Port of
-;;; original Jim's `jimctl git diff-wall`. The palette's "Diff: Open diff wall"
+;;; per file or hunk, so a change can be read at once and in place. The palette's "Diff: Open diff wall"
 ;;; makes a project and opens this widget in it.
 ;;;
 ;;; This pane is the wall's index and its only link to the world. It runs one git
-;;; diff and one `jimctl review list` for every tile, leaves each tile's diff and
+;;; diff and one `jimc review list` for every tile, leaves each tile's diff and
 ;;; the threads in files, and tells the tiles which changed, so a hundred tiles
-;;; never mean a hundred git processes. Unlike the original's fixed snapshot it stays
-;;; current: changed files update in place, new ones get a tile in the shortest
+;;; never mean a hundred git processes. The wall stays current: changed files update in place, new ones get a tile in the shortest
 ;;; column, and tiles of files with nothing left to review close.
 (extern mkdir :cc (cc/C) [(ptr i8) u16] (-> i32))
 
@@ -339,7 +337,7 @@
   (live/started! (mut (.review-refresh s)))
   (when (and (> (len (.root s)) 0) (not (proc/running? (mut (.review-job s)))))
     (proc/start! (mut (.review-job s))
-                 ["jimctl"
+                 ["jimc"
                   "review"
                   "list"
                   "--repo"
@@ -928,7 +926,7 @@
                         :rearrange false
                         :diff-refresh (live/refresher)
                         :review-refresh (live/refresher)))]
-    (live/home-path! "/.jim/reviews" (mut (.reviews-dir s)))
+    (live/home-path! "/.jim-coil/reviews" (mut (.reviews-dir s)))
     (read-tiles! s)
     (refresh! s)
     s))

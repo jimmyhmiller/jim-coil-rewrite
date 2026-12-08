@@ -194,9 +194,10 @@
                                           (index (data (slice big)) (load at)))
                                   (p/cast isize (- (len big) (load at)))
                                   (: 0 i32))]
-            (cond (> sent (: 0 isize)) (set! at (+ (load at) (p/cast i64 sent)))
-                  (!= (os/errno) remote/EAGAIN) (set! open false)
-                  :else (do))
+            (cond
+              (> sent (: 0 isize)) (set! at (+ (load at) (p/cast i64 sent)))
+              (!= (os/errno) remote/EAGAIN) (set! open false)
+              :else (do))
             (remote/pump! s 1.0))))
       (let [(mut reply) (reply-of s client)]
         (assert (= (slice reply)

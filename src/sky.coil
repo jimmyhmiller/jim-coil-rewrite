@@ -4,7 +4,7 @@
 (import "coil.primitive" :as p)
 (import "coil.math" :use [Float])
 
-;;; The night around the cube, after Jim's: a sky that darkens upward with a
+;;; The night around the cube: a sky that darkens upward with a
 ;;; glow above the cube and twinkling stars, a floor below the horizon, and a
 ;;; fade over the reflection nearest the viewer. Jim spins the ring, never the
 ;;; camera, so none of this moves while the cube turns: it is laid out in the
@@ -26,7 +26,7 @@
 
 (const STAR-COUNT 170)
 
-;;; Stars twinkle as Jim's do: max(0, 0.35 + 0.65 sin(3t)), a 2.1 s period
+;;; Stars twinkle: max(0, 0.35 + 0.65 sin(3t)), a 2.1 s period
 ;;; sampled at TWINKLE-STEPS points.
 (const TWINKLE-PERIOD 2.0943951023931953)
 
@@ -224,7 +224,7 @@
                      (sel c"objectAtIndex:")
                      [u64]
                      (p/cast u64 i))
-              ; Denser toward the top, as Jim's are brighter there.
+              ; Denser toward the top, where the sky is darkest.
               up (sqrt (noise (+ (* i 5) 1)))]
           (msg i64
                star

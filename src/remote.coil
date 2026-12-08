@@ -178,51 +178,50 @@
 (defn listen! [(path (ptr i8))] (-> (ptr Server))
   (let [none (p/cast (ptr Server) 0)
         length (p/cast i64 (strlen path))]
-    (cond (>= length 104)
-            (do (transport/log! c"remote path-too-long" 0 0 0 0) none)
-          (not (private-parent? path))
+    (cond
+      (>= length 104) (do (transport/log! c"remote path-too-long" 0 0 0 0) none)
+      (not (private-parent? path))
+      (do
+        (transport/log! c"remote directory-not-private" 0 0 0 0)
+        none)
+      (transport/session-running? path)
+      (do (transport/log! c"remote already-served" 0 0 0 0) none)
+      :else
+      (let [fd (transport/socket transport/AF-UNIX transport/SOCK-STREAM 0)
+            address (p/alloc-stack transport/SockaddrUn)]
+        (when (socket-file? path) (unlink path) 0)
+        (set! address (zeroed transport/SockaddrUn))
+        (set! (.length address) (: 106 u8))
+        (set! (.family address) (p/cast u8 transport/AF-UNIX))
+        (memcpy (p/cast (ptr i8) (index (field address path) 0))
+                path
+                (p/cast u64 (+ length 1)))
+        (if (or (< fd (: 0 i32))
+                (< (transport/fcntl fd
+                                    transport/F-SETFD
+                                    transport/FD-CLOEXEC)
+                   (: 0 i32))
+                (not (nonblocking! fd))
+                (< (bind fd (p/cast (ptr i8) address) (: 106 u32))
+                   (: 0 i32))
+                (< (listen fd (: 16 i32)) (: 0 i32)))
             (do
-              (transport/log! c"remote directory-not-private" 0 0 0 0)
+              (when (>= fd (: 0 i32)) (transport/close fd) 0)
+              (transport/log! c"remote bind-failed errno=%ld"
+                              (p/cast i64 (os/errno))
+                              0
+                              0
+                              0)
               none)
-          (transport/session-running? path)
-            (do (transport/log! c"remote already-served" 0 0 0 0) none)
-          :else
-            (let [fd
-                    (transport/socket transport/AF-UNIX transport/SOCK-STREAM 0)
-                  address (p/alloc-stack transport/SockaddrUn)]
-              (when (socket-file? path) (unlink path) 0)
-              (set! address (zeroed transport/SockaddrUn))
-              (set! (.length address) (: 106 u8))
-              (set! (.family address) (p/cast u8 transport/AF-UNIX))
-              (memcpy (p/cast (ptr i8) (index (field address path) 0))
-                      path
-                      (p/cast u64 (+ length 1)))
-              (if (or (< fd (: 0 i32))
-                      (< (transport/fcntl fd
-                                          transport/F-SETFD
-                                          transport/FD-CLOEXEC)
-                         (: 0 i32))
-                      (not (nonblocking! fd))
-                      (< (bind fd (p/cast (ptr i8) address) (: 106 u32))
-                         (: 0 i32))
-                      (< (listen fd (: 16 i32)) (: 0 i32)))
-                  (do
-                    (when (>= fd (: 0 i32)) (transport/close fd) 0)
-                    (transport/log! c"remote bind-failed errno=%ld"
-                                    (p/cast i64 (os/errno))
-                                    0
-                                    0
-                                    0)
-                    none)
-                  (let [a (alloc/malloc-allocator)
-                        s (alloc/box! a Server (zeroed Server))]
-                    (set! (.listener s) fd)
-                    (set! (.path s) (ArrayList::new [u8] a))
-                    (wire/push-str! (field s path) (path-bytes path))
-                    (push! (field s path) (: 0 u8))
-                    (set! (.connections s)
-                          (ArrayList::new [(ptr Connection)] a))
-                    s))))))
+            (let [a (alloc/malloc-allocator)
+                  s (alloc/box! a Server (zeroed Server))]
+              (set! (.listener s) fd)
+              (set! (.path s) (ArrayList::new [u8] a))
+              (wire/push-str! (field s path) (path-bytes path))
+              (push! (field s path) (: 0 u8))
+              (set! (.connections s)
+                    (ArrayList::new [(ptr Connection)] a))
+              s))))))
 
 ;;; ---- the run loop --------------------------------------------------------------
 
@@ -337,22 +336,23 @@
                               (p/cast (ptr i8) (mut buffer))
                               (: 65536 isize)
                               (: 0 i32))]
-        (cond (> got (: 0 isize))
-                (do
-                  (extend! (field c input)
-                           (p/cast (ptr u8) (mut buffer))
-                           (p/cast i64 got))
-                  (cond (>= (newline-at (slice (.input c))) 0)
-                          (set! (.state c) READY)
-                        (> (len (.input c)) wire/MAX-REQUEST)
-                          (reply-failure! c "Request is too long")
-                        :else (do)))
-              (= got (: 0 isize))
-                (set! (.state c) (if (> (len (.input c)) 0) READY CLOSED))
-              :else
-                (do
-                  (set! more false)
-                  (when (!= (os/errno) EAGAIN) (set! (.state c) CLOSED))))))))
+        (cond
+          (> got (: 0 isize))
+          (do
+            (extend! (field c input)
+                     (p/cast (ptr u8) (mut buffer))
+                     (p/cast i64 got))
+            (cond
+              (>= (newline-at (slice (.input c))) 0) (set! (.state c) READY)
+              (> (len (.input c)) wire/MAX-REQUEST)
+              (reply-failure! c "Request is too long")
+              :else (do)))
+          (= got (: 0 isize))
+          (set! (.state c) (if (> (len (.input c)) 0) READY CLOSED))
+          :else
+          (do
+            (set! more false)
+            (when (!= (os/errno) EAGAIN) (set! (.state c) CLOSED))))))))
 
 (defn write-reply! [(c (ptr Connection))] (-> void)
   (let [(mut more) true
@@ -376,13 +376,14 @@
 ;;; Ask the run loop about what C is waiting for. Callbacks are one-shot.
 (defn rearm! [(c (ptr Connection))] (-> void)
   (when (not (nil? (.descriptor (.watch c))))
-    (cond (= (.state c) READING)
-            (CFFileDescriptorEnableCallBacks (.descriptor (.watch c))
-                                             READ-CALLBACK)
-          (= (.state c) WRITING)
-            (CFFileDescriptorEnableCallBacks (.descriptor (.watch c))
-                                             WRITE-CALLBACK)
-          :else (do))))
+    (cond
+      (= (.state c) READING)
+      (CFFileDescriptorEnableCallBacks (.descriptor (.watch c))
+                                       READ-CALLBACK)
+      (= (.state c) WRITING)
+      (CFFileDescriptorEnableCallBacks (.descriptor (.watch c))
+                                       WRITE-CALLBACK)
+      :else (do))))
 
 (defn timed-out? [(c (ptr Connection)) (now f64)] (-> bool)
   (let [waited (- now (.opened c))]

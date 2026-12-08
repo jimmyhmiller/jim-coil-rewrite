@@ -60,19 +60,18 @@ another Mac, clear the download's quarantine first with
 
 ## Controls
 
-Canvas controls follow the original Jim handler:
+Canvas controls:
 
 | Input | Behavior |
 |---|---|
 | ⌘ + scroll | Pan the canvas |
 | ⌘⌥ + scroll | Zoom at the pointer |
-| Pinch | Zoom at the pointer, with Jim's 3.5 gain |
+| Pinch | Zoom at the pointer, with a 3.5 gain |
 | Middle drag or Space + left drag | Pan |
 | Plain / Option-only scroll | Scroll the pane under the pointer |
 | ⌘= / ⌘− | Zoom at window center |
 | ⌘0 | Reset zoom to 1×, retaining pan |
 | ⌘⇧0 | Reset pan and zoom |
-| ⌘⇧Z | Toggle zoom |
 | Double-click a pane away from 1× | Jump to 1× with a 24-point margin |
 | Drag pane header | Move pane |
 | Drag any pane edge or corner | Resize pane |
@@ -85,13 +84,13 @@ Canvas controls follow the original Jim handler:
 | ⌘⇧\ / All workspaces | Toggle cube; drag spins and tilts, scroll zooms, click or Return enters, Esc returns |
 | ⌘⇧E | Toggle Exposé; click a pane to focus it, Esc returns |
 
-Default empty-canvas left drag does not pan, matching Jim. Zoom spans 0.2×–4×.
+Default empty-canvas left drag does not pan. Zoom spans 0.2×–4×.
 Pan stops at the top-left origin; the canvas extends to the right and down.
 Directional edge shading points back toward the origin as it leaves the viewport.
 The Fit all panes button is an additional way to find the project's panes.
 
 **The cube.** ⌘⇧\ pulls back from the project into a ring with one face per
-visible project, after Jim's Compiz-style cube (`jim-app/src/cube.rs`): the
+visible project, a Compiz-style cube: the
 camera stands back and above the ring, under a night sky with twinkling stars,
 and the ring is reflected in the floor. Each face shows its project's whole
 layout scaled to fit, its panes floating off the face. A drag throws the ring,
@@ -105,15 +104,17 @@ shows. The sky and floor are views beside the cube's stage rather than
 inside it: Core Animation depth-tests layers under one perspective, and an
 opaque sky at depth 0 would hide the ring behind it.
 
-**Pinned panes.** As in Jim, a pane pinned to the background sits behind every
-other pane, loses its header and background, and never takes the keyboard. Clicks,
-scrolling and drops pass through it, except onto a widget's buttons, links and text
-fields. Exposé leaves it where it is, and the cube lays it flat on its face. Pinning is
+**Pinned panes.** A pane pinned to the background sits behind every
+other pane and loses its header and background. Pinning takes the keyboard from it.
+Clicks, scrolling and drops pass through it, except onto a widget's buttons, links and
+text fields, and anywhere on a terminal. A pinned terminal is a TUI left running on
+the background: clicking it gives it the keyboard without raising it, and its mouse
+and scrolling are its own, as are drops onto it. Exposé leaves it where it is, and the cube lays it flat on its face. Pinning is
 saved with the layout. "Move to project" lists the projects the profile shows; the
 pane keeps its place on the canvas, its pin and its shell.
 
-**Exposé.** ⌘⇧E spreads every pane of the project into a grid, after Jim's
-(`jim-app/src/expose.rs`): each goes to the cell nearest where it lies, shrunk
+**Exposé.** ⌘⇧E spreads every pane of the project into a grid: each goes to the
+cell nearest where it lies, shrunk
 to fit and never resized, so terminals and widgets keep their layout. Hovering
 lifts a pane; clicking it, Esc or ⌘⇧E brings the panes home, and a clicked pane
 is focused and raised. The camera moves only when that pane would be entirely
@@ -158,8 +159,8 @@ to follow the pointer during Command-scroll, even without mouse movement.
 
 ## Controlling Jim from a shell
 
-`jimc` is to this app what `jimctl` is to original Jim: scripts and agents use it to
-drive a running Jim. Building links it as `~/.local/bin/jimc`. `jimc help` lists
+Scripts and agents drive a running Jim with `jimc`, and widgets do their repository
+work with it. Building links it as `~/.local/bin/jimc`. `jimc help` lists
 everything:
 
 ```sh
@@ -190,10 +191,15 @@ The protocol is one JSON object per line on `~/.jim-coil/control/socket`, or the
 your own user can connect. The first app running owns the socket, so with the
 development app and a release both open, `jimc` reaches whichever started first and
 `jimc status` says which. A release ships `jimc` in its root; link it yourself with
-`ln -s ~/Library/Application\ Support/JimCoil/root/build/jimc ~/.local/bin/jimc`.
+`ln -s ~/Library/Application\ Support/JimCoil/root/build/bin/jimc ~/.local/bin/jimc`.
 
-`jimctl git …` and `jimctl review …` read the repository and need no app, so they are
-still how you do those things. Everything else in `jimctl` talks to original Jim.
+`jimc git …` and `jimc review …` work on a repository and need no app. `jimc git` reads
+status, branches, worktrees, logs and structured diffs, and stages or unstages a file or
+a single hunk, named by the header `jimc git diff` gives it. `jimc review` keeps review
+threads on a repository's code in `~/.jim-coil/reviews`, anchored to lines that follow
+the code as it is edited; agents read them with `jimc review list` and answer with
+`jimc review reply --author agent:NAME`. `jimc git help` and `jimc review help` list
+their flags.
 
 ## Widgets
 
@@ -202,16 +208,35 @@ with Coil's JIT and hot-reloads on save. To write one, see
 [docs/widgets.md](docs/widgets.md). Open one with the palette action
 **Widget: Open widget** and enter `NAME ARGS…`:
 
-| Widget | Port of | Open with |
-|---|---|---|
-| `diff` | `diff.ft` | `diff`, `diff range main HEAD`, `diff pr 123`, `diff file x.patch`; a leading `repo=PATH` picks another repository |
-| `diffwall` | `jimctl git diff-wall` | `jimc diff-wall`, or the palette's **Diff: Open diff wall**, below |
-| `stage` | `stage.ft` | `stage [REPO]` — stage/unstage hunks or files, commit |
-| `branches` | `branches.ft` | `branches [REPO]` — checkout, new branch, worktrees, diffs |
-| `markdown` | `markdown.ft` | `markdown [PATH]` |
-| `editor` | — | the palette's **Editor: New note** (no file: its text is kept with the layout) or **Editor: Open file…**, or `editor [PATH]`. ⌘S saves (a note asks where), ⌘O opens a file in a new pane |
-| `counter` | `controls_demo.ft` | `counter` |
-| `git` | — | `git` — status and recent commits |
+| Widget | Open with |
+|---|---|
+| `diff` | `diff`, `diff range main HEAD`, `diff pr 123`, `diff file x.patch`; a leading `repo=PATH` picks another repository |
+| `diffwall` | `jimc diff-wall`, or the palette's **Diff: Open diff wall**, below |
+| `stage` | `stage [REPO]` — stage/unstage hunks or files, commit |
+| `branches` | `branches [REPO]` — checkout, new branch, worktrees, diffs |
+| `markdown` | `markdown [PATH]` |
+| `editor` | the palette's **Editor: New note** (no file: its text is kept with the layout) or **Editor: Open file…**, or `editor [PATH]`. ⌘S saves (a note asks where), ⌘O opens a file in a new pane |
+| `run` | the palette's **Run: New command runner**, which opens an empty one to type a command into, or `run [name=NAME] [dir=DIR] [start=yes] COMMAND` — Run and Stop, and a log that folds away |
+| `counter` | `counter` |
+| `git` | `git` — status and recent commits |
+
+**The run widget** runs one command in your own shell (`$SHELL`), started as a login,
+interactive shell the way terminals start it, so your `PATH` and shell setup apply. It
+runs in the project's directory or `dir=`. Return in the command field runs it too. Stop sends SIGTERM
+to the command and everything it started; while they are still going it becomes Kill.
+The log drops colors and keeps what a carriage return redraws, follows the end of the
+output, and pages back with Older and Newer; Copy takes all of it. The pane's title
+says the name and how the last run went, so `jimc pane list` shows it. A reload of
+the widget or a restart of Jim stops a run.
+
+Agents make run panes and drive them with `jimc`:
+
+```sh
+jimc widget open run -- name=tests npm test          # a pane that runs npm test on Run
+jimc widget open run -- name=dev start=yes npm run dev  # and runs it at once
+jimc msg run.tests run          # also: stop, restart, 'command CMD', 'dir DIR'
+jimc pane list                  # titles read like "tests · failed with exit code 1"
+```
 
 **Diff: Open diff wall** lays a whole diff out across a new project's canvas, one
 pane per file, for reading a change at once and in place. Its prompt takes:
@@ -259,8 +284,9 @@ utilities, non-blocking child processes (`proc`), JSON replies (`json`), a
 unified-diff model and parser (`diff`), a lexical syntax highlighter
 (`highlight`), the shared diff row primitives (`git-view`), and the diff wall's
 specs, tiles and layout (`wall`). The git widgets
-talk to git through `jimctl git …` and `jimctl review …`. Jim adopts the login
-shell's `PATH` at startup so those tools are found when launched from Finder.
+talk to git through `jimc git …` and `jimc review …`. Jim adopts the login
+shell's `PATH` at startup so tools such as `gh` are found when launched from Finder,
+and puts its own `build/bin` first, so widgets always run this Jim's `jimc`.
 
 Widgets never block Jim's main thread for long work:
 
@@ -349,13 +375,12 @@ footprint once; later widgets and reloads reuse that memory.
 scripts/test.sh
 ```
 
-Tests cover Ghostty ABI layouts, camera projection, original Jim's input routing
-and sensitivity, origin shading, hot-load validation, project/profile semantics,
+Tests cover Ghostty ABI layouts, camera projection, input routing and sensitivity, origin shading, hot-load validation, project/profile semantics,
 and real daemon detach/reconnect, terminal responses, and shell exit. See
 [architecture](docs/architecture.md) for ownership and extension boundaries.
 
-This is the shell foundation. It does not yet migrate Jim's editor, browser,
-whiteboard, nested canvases, or every existing pane type. Projects and profiles are dynamic. App restart reconnects the saved terminal
+This is the shell foundation. It does not yet have a browser, a whiteboard or nested
+canvases. Projects and profiles are dynamic. App restart reconnects the saved terminal
 sessions through Jim’s private service, preserving running shells and their state. Native IME/Unicode wiring is present;
 full input-method and accessibility parity still needs broader interactive QA.
 
@@ -383,36 +408,8 @@ Reconnect focused terminal” retries an unavailable connection without discardi
 its saved identity. An exited shell remains readable until its pane is closed.
 
 Recovery uses an ordered in-memory journal of output and resizes that keeps the newest
-64 MiB of each session, the same limit as original Jim, so disk use and replay time
+64 MiB of each session, so disk use and replay time
 are bounded. Older output is gone from recovery; a client replaying a trimmed journal
 is told the size, directory and input modes the trimmed part established. Sessions
 survive app closure, not daemon crashes or machine restarts. Recovery of terminal
 graphics that reference temporary files has not been validated.
-
-### Bringing projects across from original Jim
-
-Run “Project: Import from original Jim” from the action palette and pick one project.
-The list holds only projects with something left to bring across, those with terminals
-first. The project joins one of the same name, or is created with its saved directory,
-and is shown. Every terminal of it still running under original Jim's daemons comes
-with it, and those shells keep running throughout. Original Jim's saved data is only
-read. Widgets and other non-terminal panes are not brought across.
-
-Original Jim must be closed for its terminals to come. If it is open the project is
-still imported, and importing it again after quitting brings them. The list then shows
-every saved terminal, since checking which are alive would disturb them, and original
-Jim may not have saved its newest changes.
-
-An imported pane is a `jim-session --adopt` service in front of that daemon. Closing
-the app detaches from the service as usual; closing the pane ends the shell. Reopening
-original Jim takes its terminals back: the service stops without touching the shell
-and never reconnects, and the pane offers Terminal: Reconnect. While original Jim is
-open, the rewrite will not adopt a daemon. After a machine restart a pane whose daemon
-is gone starts a new shell, like any other pane.
-
-Imported shells keep the environment they started with, including `TERM`. Commands
-that need the original app, such as `jimctl open`, need it running, and the original
-daemons' shells still cannot launch GUI apps. History comes from the daemon's own
-64 MiB buffer, which records no resizes and may begin mid-sequence, so old scrollback
-can look as it does when original Jim relaunches. Modes set before that buffer begins
-are unknown to everyone, until the program sets them again.

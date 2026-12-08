@@ -587,7 +587,7 @@
         (set! after-paren (and (= c 40) (= lang LANG-LISP)))))
     (do)))
 
-;;; Theme color for a run kind (0xRRGGBB), matching Jim's diff palette.
+;;; Theme color for a run kind (0xRRGGBB), the diff widgets' palette.
 (defn color [(kind i64)] (-> i64)
   (cond (= kind KEYWORD) 0xc78fe6
         (= kind STRING) 0xa6df99

@@ -29,6 +29,9 @@
 (defn transparent-key [] (-> (ptr i8))
   (p/cast (ptr i8) (p/alloc-static i8)))
 
+(defn occupied-key [] (-> (ptr i8))
+  (p/cast (ptr i8) (p/alloc-static i8)))
+
 (defn flag [(view (ptr i8)) (key (ptr i8))] (-> bool)
   (!= (msg i8 (objc_getAssociatedObject view key) (sel c"boolValue") [])
       (: 0 i8)))
@@ -47,7 +50,8 @@
 
 (defn paint! [(view (ptr i8))] (-> void)
   (let [hover (flag view (hover-key))
-        selected (flag view (selected-key))]
+        selected (flag view (selected-key))
+        occupied (flag view (occupied-key))]
     (do
       (transaction! 0.0)
       (msg i64
@@ -61,10 +65,24 @@
                (sel c"setBackgroundColor:")
                [(ptr i8)]
                (msg (ptr i8) (color 0.0 0.0 0.0 0.0) (sel c"CGColor") []))
+          ;; Occupied is the resting ground deepened to 0.88 of the light,
+          ;; measured linearly.
           (background! view
-                       (if selected (if hover 0.20 0.15) (if hover 0.13 0.075))
-                       (if selected (if hover 0.30 0.22) (if hover 0.18 0.09))
-                       (if selected (if hover 0.40 0.29) (if hover 0.24 0.12))))
+                       (cond
+                         selected (if hover 0.20 0.15)
+                         hover 0.13
+                         occupied 0.068
+                         :else 0.075)
+                       (cond
+                         selected (if hover 0.30 0.22)
+                         hover 0.18
+                         occupied 0.082
+                         :else 0.09)
+                       (cond
+                         selected (if hover 0.40 0.29)
+                         hover 0.24
+                         occupied 0.111
+                         :else 0.12)))
       (commit!)
       (do))))
 
@@ -73,6 +91,11 @@
 
 (defn select! [(view (ptr i8)) (selected bool)] (-> void)
   (do (flag! view (selected-key) selected) (paint! view)))
+
+;;; Mark VIEW as standing for something in use, which deepens it while it is neither
+;;; selected nor hovered.
+(defn occupy! [(view (ptr i8)) (occupied bool)] (-> void)
+  (do (flag! view (occupied-key) occupied) (paint! view)))
 
 (defn hover [(self (ptr i8)) (cmd (ptr i8)) (event (ptr i8))] (-> void)
   (let [target (msg (ptr i8) self (sel c"target") [])]

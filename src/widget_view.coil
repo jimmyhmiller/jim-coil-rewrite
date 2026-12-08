@@ -67,17 +67,66 @@
   (!= (p/cast i64 w) 0))
 
 ;;; ---- AppKit helpers --------------------------------------------------------
+;;; BYTES as an NSString, or nil when they are not UTF-8.
+(defn utf8-string [(bytes (slice u8))] (-> (ptr i8))
+  (let [s
+          (msg (ptr i8)
+               (msg (ptr i8) (class c"NSString") (sel c"alloc") [])
+               (sel c"initWithBytes:length:encoding:")
+               [(ptr u8) u64 u64]
+               (data bytes)
+               (p/cast u64 (len bytes))
+               (: 4 u64))]
+    (if (= (p/cast i64 s) 0) s (msg (ptr i8) s (sel c"autorelease") []))))
+
+;;; The length of the well-formed UTF-8 sequence at I in BYTES, or 0 if none starts there.
+(defn utf8-sequence [(bytes (slice u8)) (i i64)] (-> i64)
+  (let [b (p/cast i64 (get bytes i))
+        need
+          (cond
+            (< b 0x80) 1
+            (and (>= b 0xc2) (<= b 0xdf)) 2
+            (and (>= b 0xe0) (<= b 0xef)) 3
+            (and (>= b 0xf0) (<= b 0xf4)) 4
+            :else 0)
+        ; The second byte's range rules out overlong forms, surrogates and code
+        ; points past U+10FFFF.
+        low (cond (= b 0xe0) 0xa0 (= b 0xf0) 0x90 :else 0x80)
+        high (cond (= b 0xed) 0x9f (= b 0xf4) 0x8f :else 0xbf)
+        (mut ok) (and (> need 0) (<= (+ i need) (len bytes)))]
+    (when (load ok)
+      (for [k 1 need]
+        (let [c (p/cast i64 (get bytes (+ i k)))]
+          (when (or (< c (if (= k 1) low 0x80)) (> c (if (= k 1) high 0xbf)))
+            (set! ok false)
+            0)))
+      0)
+    (if (load ok) need 0)))
+
+;;; BYTES as an NSString, each byte that is not part of well-formed UTF-8 shown as
+;;; U+FFFD, so output from a program never goes missing for one stray byte.
 (defn string [(bytes (slice u8))] (-> (ptr i8))
-  (msg (ptr i8)
-       (msg (ptr i8)
-            (msg (ptr i8) (class c"NSString") (sel c"alloc") [])
-            (sel c"initWithBytes:length:encoding:")
-            [(ptr u8) u64 u64]
-            (data bytes)
-            (p/cast u64 (len bytes))
-            (: 4 u64))
-       (sel c"autorelease")
-       []))
+  (let [s (utf8-string bytes)]
+    (if (!= (p/cast i64 s) 0)
+        s
+        (let [(mut clean) (ArrayList::new [u8] (alloc/malloc-allocator))
+              (mut i) 0]
+          (while (< (load i) (len bytes))
+            (let [n (utf8-sequence bytes (load i))]
+              (if (= n 0)
+                  (do
+                    (push! (mut clean) (: 0xef u8))
+                    (push! (mut clean) (: 0xbf u8))
+                    (push! (mut clean) (: 0xbd u8))
+                    (set! i (+ (load i) 1)))
+                  (do
+                    (extend! (mut clean)
+                             (data (subslice bytes (load i) (+ (load i) n)))
+                             n)
+                    (set! i (+ (load i) n))))))
+          (let [result (utf8-string (slice clean))]
+            (ArrayList::free! (mut clean))
+            result)))))
 
 (defn string-bytes [(s (ptr i8))] (-> (slice u8))
   (let [c (utf8 s)]
@@ -545,16 +594,17 @@
             label (label-size u node)
             _ (do (set! (elem (field w line-heights) i) (.h label)) 0)
             content
-              (cond (= kind api/TEXT) (.w label)
-                    (= kind api/BUTTON) (+ (.w label) (* 2.0 BUTTON-PAD-X))
-                    (= kind api/TOGGLE) (+ (+ TOGGLE-BOX TOGGLE-GAP) (.w label))
-                    (= kind api/SPACER) (.width node)
-                    (= kind api/INPUT) INPUT-W
-                    (= kind api/TEXTAREA) (* INPUT-W 1.5)
-                    (= kind api/HSTACK) (children-natural w node true)
-                    (= kind api/TABLE) (table-natural w i)
-                    (api/container? kind) (children-natural w node false)
-                    :else 0.0)]
+              (cond
+                (= kind api/TEXT) (.w label)
+                (= kind api/BUTTON) (+ (.w label) (* 2.0 BUTTON-PAD-X))
+                (= kind api/TOGGLE) (+ (+ TOGGLE-BOX TOGGLE-GAP) (.w label))
+                (= kind api/SPACER) (.width node)
+                (= kind api/INPUT) INPUT-W
+                (= kind api/TEXTAREA) (* INPUT-W 1.5)
+                (= kind api/HSTACK) (children-natural w node true)
+                (= kind api/TABLE) (table-natural w i)
+                (api/container? kind) (children-natural w node false)
+                :else 0.0)]
         (set! (elem (field w natural) i)
               (if (and (> (.width node) 0.0) (!= kind api/SPACER))
                   (.width node)
@@ -599,30 +649,31 @@
               width)
         inner (max-f 0.0 (- own-w (pad-x node)))
         content-h
-          (cond (= kind api/TEXT)
-                  (if (.wrap node)
-                      (wrapped-height (api/node-text u node)
-                                      (node-font node)
-                                      inner)
-                      (get (.line-heights w) i))
-                (= kind api/BUTTON)
-                  (+ (get (.line-heights w) i)
-                     (* 2.0 BUTTON-PAD-Y))
-                (= kind api/TOGGLE)
-                  (max-f TOGGLE-BOX
-                         (get (.line-heights w) i))
-                (= kind api/DIVIDER) 1.0
-                (= kind api/SPACER)
-                  (if (= (parent-kind w node) api/HSTACK) 0.0 (.height node))
-                (= kind api/INPUT) INPUT-H
-                (= kind api/TEXTAREA)
-                  (+ 8.0
-                     (* LINE-H
-                        (p/cast f64 (if (> (.rows node) 0) (.rows node) 3))))
-                (= kind api/HSTACK) (size-row! w i inner)
-                (= kind api/TABLE) (size-table! w i inner)
-                (api/container? kind) (size-column! w i inner)
-                :else 0.0)
+          (cond
+            (= kind api/TEXT)
+            (if (.wrap node)
+                (wrapped-height (api/node-text u node)
+                                (node-font node)
+                                inner)
+                (get (.line-heights w) i))
+            (= kind api/BUTTON)
+            (+ (get (.line-heights w) i)
+               (* 2.0 BUTTON-PAD-Y))
+            (= kind api/TOGGLE)
+            (max-f TOGGLE-BOX
+                   (get (.line-heights w) i))
+            (= kind api/DIVIDER) 1.0
+            (= kind api/SPACER)
+            (if (= (parent-kind w node) api/HSTACK) 0.0 (.height node))
+            (= kind api/INPUT) INPUT-H
+            (= kind api/TEXTAREA)
+            (+ 8.0
+               (* LINE-H
+                  (p/cast f64 (if (> (.rows node) 0) (.rows node) 3))))
+            (= kind api/HSTACK) (size-row! w i inner)
+            (= kind api/TABLE) (size-table! w i inner)
+            (api/container? kind) (size-column! w i inner)
+            :else 0.0)
         own-h
           (if (and (> (.height node) 0.0) (!= kind api/SPACER))
               (.height node)
@@ -769,56 +820,59 @@
         inner-h (- (.h s) (pad-y node))]
     (set! (elem (field w boxes) i) box)
     (set! (elem (field w clips) i) clip)
-    (cond (= kind api/HSTACK)
-            (let [(mut cx) (+ x (.pad-left node))
-                  (mut c) (.first-child node)]
-              (while (!= (load c) api/NONE)
-                (let [child (nd w (load c))
-                      cs (load (size-of w (load c)))
-                      free (- (- inner-h (.h cs)) (margin-y child))
-                      offset
-                        (cond (= (.align node) api/CENTER) (/ free 2.0)
-                              (= (.align node) api/END) free
-                              :else 0.0)]
-                  (when (in-flow? w (load c))
-                    (place! w
-                            (load c)
-                            (+ (load cx) (.margin-left child))
-                            (+ (+ y (.pad-top node))
-                               (+ (.margin-top child) offset))
-                            inner-clip)
-                    (set! cx
-                          (+ (load cx)
-                             (+ (+ (.w cs) (margin-x child)) (.gap node))))
-                    0)
-                  (set! c (.next child))))
-              (do))
-          (= kind api/TABLE) (place-table! w i x y inner-clip)
-          (api/container? kind)
-            (let [(mut cy) (+ y (.pad-top node))
-                  (mut c) (.first-child node)]
-              (while (!= (load c) api/NONE)
-                (let [child (nd w (load c))
-                      cs (load (size-of w (load c)))
-                      free (- (- inner-w (.w cs)) (margin-x child))
-                      offset
-                        (cond (= (.align node) api/CENTER) (/ free 2.0)
-                              (= (.align node) api/END) free
-                              :else 0.0)]
-                  (when (in-flow? w (load c))
-                    (place! w
-                            (load c)
-                            (+ (+ x (.pad-left node))
-                               (+ (.margin-left child) offset))
-                            (+ (load cy) (.margin-top child))
-                            inner-clip)
-                    (set! cy
-                          (+ (load cy)
-                             (+ (+ (.h cs) (margin-y child)) (.gap node))))
-                    0)
-                  (set! c (.next child))))
-              (do))
-          :else (do))
+    (cond
+      (= kind api/HSTACK)
+      (let [(mut cx) (+ x (.pad-left node))
+            (mut c) (.first-child node)]
+        (while (!= (load c) api/NONE)
+          (let [child (nd w (load c))
+                cs (load (size-of w (load c)))
+                free (- (- inner-h (.h cs)) (margin-y child))
+                offset
+                  (cond
+                    (= (.align node) api/CENTER) (/ free 2.0)
+                    (= (.align node) api/END) free
+                    :else 0.0)]
+            (when (in-flow? w (load c))
+              (place! w
+                      (load c)
+                      (+ (load cx) (.margin-left child))
+                      (+ (+ y (.pad-top node))
+                         (+ (.margin-top child) offset))
+                      inner-clip)
+              (set! cx
+                    (+ (load cx)
+                       (+ (+ (.w cs) (margin-x child)) (.gap node))))
+              0)
+            (set! c (.next child))))
+        (do))
+      (= kind api/TABLE) (place-table! w i x y inner-clip)
+      (api/container? kind)
+      (let [(mut cy) (+ y (.pad-top node))
+            (mut c) (.first-child node)]
+        (while (!= (load c) api/NONE)
+          (let [child (nd w (load c))
+                cs (load (size-of w (load c)))
+                free (- (- inner-w (.w cs)) (margin-x child))
+                offset
+                  (cond
+                    (= (.align node) api/CENTER) (/ free 2.0)
+                    (= (.align node) api/END) free
+                    :else 0.0)]
+            (when (in-flow? w (load c))
+              (place! w
+                      (load c)
+                      (+ (+ x (.pad-left node))
+                         (+ (.margin-left child) offset))
+                      (+ (load cy) (.margin-top child))
+                      inner-clip)
+              (set! cy
+                    (+ (load cy)
+                       (+ (+ (.h cs) (margin-y child)) (.gap node))))
+              0)
+            (set! c (.next child))))
+        (do))
+      :else (do))
     (do)))
 
 (defn place-table! [(w (ptr WidgetPane)) (i i64) (x f64) (y f64) (clip Rect)]
@@ -942,7 +996,9 @@
 (defn text-view-key [(self (ptr i8)) (cmd (ptr i8)) (event (ptr i8))] (-> void)
   (let [flags (msg u64 event (sel c"modifierFlags") [])
         key (msg u16 event (sel c"keyCode") [])]
-    (if (and (!= (& flags 1048576) (: 0 u64)) (= key (: 36 u16)))
+    (if (and (!= (& flags 1048576) (: 0 u64))
+             (= key (: 36 u16))
+             (!= (msg i8 self (sel c"isEditable") []) (: 0 i8)))
         (deliver-field! self (msg (ptr i8) self (sel c"string") []) true)
         (let [(mut sup)
                 (ObjcSuper :receiver self :super-class (class c"NSTextView"))]
@@ -1045,6 +1101,8 @@
           (msg i64 scroll (sel c"setHasVerticalScroller:") [i8] (: 1 i8))
           (msg i64 scroll (sel c"setBorderType:") [u64] (: 2 u64))
           (msg i64 tv (sel c"setRichText:") [i8] (: 0 i8))
+          ; ⌘Z and the Edit menu's Undo reach it.
+          (msg i64 tv (sel c"setAllowsUndo:") [i8] (: 1 i8))
           (msg i64 tv (sel c"setFont:") [(ptr i8)] (font 13.0 false false))
           (msg i64 tv (sel c"setVerticallyResizable:") [i8] (: 1 i8))
           (msg i64 tv (sel c"setHorizontallyResizable:") [i8] (: 0 i8))
@@ -1102,6 +1160,71 @@
 (defn same-string? [(a (ptr i8)) (b (ptr i8))] (-> bool)
   (!= (msg i8 a (sel c"isEqualToString:") [(ptr i8)] b) (: 0 i8)))
 
+;;; Give F's native view N's font and editability. Returns whether it just became
+;;; read-only, so its text is replaced whatever the view holds.
+(defn configure-field! [(f (ptr Field)) (n (ptr api/Node))] (-> bool)
+  (let [editor (.editor f)
+        wanted (node-font n)
+        current (msg (ptr i8) editor (sel c"font") [])
+        editable (!= (msg i8 editor (sel c"isEditable") []) (: 0 i8))
+        readonly (.readonly n)]
+    (when (or (= (p/cast i64 current) 0)
+              (= (msg i8 current (sel c"isEqual:") [(ptr i8)] wanted) (: 0 i8)))
+      (msg i64 editor (sel c"setFont:") [(ptr i8)] wanted)
+      0)
+    (if (= editable readonly)
+        (do
+          (msg i64
+               editor
+               (sel c"setEditable:")
+               [i8]
+               (p/cast i8 (if readonly 0 1)))
+          (msg i64 editor (sel c"setSelectable:") [i8] (: 1 i8))
+          (when (and readonly (= (.kind f) api/TEXTAREA))
+            ; A long log lays out only the part on screen.
+            (msg i64
+                 (msg (ptr i8) editor (sel c"layoutManager") [])
+                 (sel c"setAllowsNonContiguousLayout:")
+                 [i8]
+                 (: 1 i8))
+            0)
+          readonly)
+        false)))
+
+;;; Show VALUE in read-only field F. A text area that was scrolled to its end stays
+;;; there, and text that only grew is appended, keeping the selection.
+(defn show-readonly! [(f (ptr Field)) (value (ptr i8))] (-> void)
+  (if (= (.kind f) api/INPUT)
+      (do
+        (msg i64 (.editor f) (sel c"setStringValue:") [(ptr i8)] value)
+        (do))
+      (let [tv (.editor f)
+            current (msg (ptr i8) tv (sel c"string") [])
+            shown (msg u64 current (sel c"length") [])
+            visible (msg Rect tv (sel c"visibleRect") [])
+            bounds (msg Rect tv (sel c"bounds") [])
+            at-end (>= (+ (.y visible) (.h visible)) (- (.h bounds) 4.0))]
+        (if (and (> shown (: 0 u64))
+                 (!= (msg i8 value (sel c"hasPrefix:") [(ptr i8)] current)
+                     (: 0 i8)))
+            (msg i64
+                 tv
+                 (sel c"replaceCharactersInRange:withString:")
+                 [Range (ptr i8)]
+                 (Range :location shown :length (: 0 u64))
+                 (msg (ptr i8) value (sel c"substringFromIndex:") [u64] shown))
+            (msg i64 tv (sel c"setString:") [(ptr i8)] value))
+        (when at-end
+          (msg i64
+               tv
+               (sel c"scrollRangeToVisible:")
+               [Range]
+               (Range
+                 :location (msg u64 value (sel c"length") [])
+                 :length (: 0 u64)))
+          0)
+        (do))))
+
 ;;; Create, move and update the native views for the current frame's fields;
 ;;; remove the ones the frame no longer has.
 (defn sync-fields! [(w (ptr WidgetPane))] (-> void)
@@ -1130,14 +1253,17 @@
                     (and (> (rect-h (intersect b clip)) 0.0)
                          (or (= (.dialog w) api/NONE) (inside-dialog? w i)))
                   given (api/node-text u n)
-                  value (string given)
+                  changed (not (= given (slice (.given f))))
+                  ; Going read-only drops anything typed into the field.
+                  refill (or (configure-field! f n) changed)
                   ; A field being edited keeps its text unless the widget
                   ; changed the value, such as by reloading a file.
-                  apply
-                    (or (not (editing? w f)) (not (= given (slice (.given f)))))]
+                  apply (or (not (editing? w f)) changed)]
               (set! (.seen f) true)
-              (clear! (mut (.given f)))
-              (extend! (mut (.given f)) (data given) (len given))
+              (when changed
+                (clear! (mut (.given f)))
+                (extend! (mut (.given f)) (data given) (len given))
+                0)
               (frame! (.view f)
                       (rect (.x b) (- (.y b) (.scroll w)) (.w b) (.h b)))
               (msg i64
@@ -1145,27 +1271,34 @@
                    (sel c"setHidden:")
                    [i8]
                    (p/cast i8 (if visible 0 1)))
-              (when apply
-                (if (= kind api/INPUT)
-                    (when (not (same-string? (msg (ptr i8)
-                                                  (.editor f)
-                                                  (sel c"stringValue")
-                                                  [])
-                                             value))
-                      (msg i64
-                           (.editor f)
-                           (sel c"setStringValue:")
-                           [(ptr i8)]
-                           value)
-                      0)
-                    (when (not (same-string? (msg (ptr i8)
-                                                  (.editor f)
-                                                  (sel c"string")
-                                                  [])
-                                             value))
-                      (msg i64 (.editor f) (sel c"setString:") [(ptr i8)] value)
-                      0))
-                0)
+              (cond
+                (.readonly n) (when refill (show-readonly! f (string given)) 0)
+                apply
+                (let [value (string given)]
+                  (if (= kind api/INPUT)
+                      (when (not (same-string? (msg (ptr i8)
+                                                    (.editor f)
+                                                    (sel c"stringValue")
+                                                    [])
+                                               value))
+                        (msg i64
+                             (.editor f)
+                             (sel c"setStringValue:")
+                             [(ptr i8)]
+                             value)
+                        0)
+                      (when (not (same-string? (msg (ptr i8)
+                                                    (.editor f)
+                                                    (sel c"string")
+                                                    [])
+                                               value))
+                        (msg i64
+                             (.editor f)
+                             (sel c"setString:")
+                             [(ptr i8)]
+                             value)
+                        0)))
+                :else 0)
               ; NSTextView takes a placeholder only on systems that support it.
               (when (!= (msg i8
                              (.editor f)
@@ -1274,12 +1407,13 @@
 
 (defn button-fill [(n (ptr api/Node)) (hot bool) (pressed bool)] (-> i64)
   (let [variant (.variant n)]
-    (cond pressed 0x4a90c8
-          (= variant api/SELECTED) (if hot 0x46699a 0x3b5b86)
-          (= variant api/PRIMARY) (if hot 0x3a8260 0x2f6f4f)
-          (= variant api/DANGER) (if hot 0x7d333a 0x6b2a30)
-          (= variant api/GHOST) (if hot 0x2b3340 api/NONE)
-          :else (if hot 0x353f4f 0x2b3340))))
+    (cond
+      pressed 0x4a90c8
+      (= variant api/SELECTED) (if hot 0x46699a 0x3b5b86)
+      (= variant api/PRIMARY) (if hot 0x3a8260 0x2f6f4f)
+      (= variant api/DANGER) (if hot 0x7d333a 0x6b2a30)
+      (= variant api/GHOST) (if hot 0x2b3340 api/NONE)
+      :else (if hot 0x353f4f 0x2b3340))))
 
 (defn content-rect [(n (ptr api/Node)) (b Rect)] (-> Rect)
   (rect (+ (.x b) (.pad-left n))
@@ -1296,54 +1430,56 @@
         hot (= (.hovered w) i)
         clickable (and (api/container? kind) (> (.id-len n) 0))
         fill
-          (cond (and clickable (.checked n))
-                  (if (!= (.background n) api/NONE) (.background n) 0x243142)
-                (and clickable hot) 0x222a36
-                :else (.background n))]
+          (cond
+            (and clickable (.checked n))
+            (if (!= (.background n) api/NONE) (.background n) 0x243142)
+            (and clickable hot) 0x222a36
+            :else (.background n))]
     (when (and (!= fill api/NONE) (!= kind api/BUTTON))
       (fill! b (rgb fill) (.radius n))
       0)
     (when (!= (.border n) api/NONE) (stroke! b (rgb (.border n)) (.radius n)) 0)
-    (cond (= kind api/TEXT)
-            (if (.wrap n)
-                (draw-wrapped! (api/node-text u n)
-                               c
-                               (node-font n)
-                               (.color n))
-                (draw-text! (api/node-text u n)
-                            (Point :x (.x c) :y (.y c))
-                            (node-font n)
-                            (.color n)))
-          (= kind api/BUTTON)
-            (let [bf (button-fill n hot (= (.pressed w) i))]
-              (when (!= bf api/NONE) (fill! b (rgb bf) 5.0) 0)
-              (draw-text! (api/node-text u n)
-                          (Point
-                            :x (+ (.x c) BUTTON-PAD-X)
-                            :y (+ (.y c) BUTTON-PAD-Y))
-                          (node-font n)
-                          0xe1e6ee))
-          (= kind api/TOGGLE)
-            (let [box
-                    (rect (.x c)
-                          (+ (.y c) (/ (- (.h c) TOGGLE-BOX) 2.0))
-                          TOGGLE-BOX
-                          TOGGLE-BOX)]
-              (fill! box (rgb (if hot 0x6d7789 0x5a6372)) 3.0)
-              (fill! (rect (+ (.x box) 1.5)
-                           (+ (.y box) 1.5)
-                           (- TOGGLE-BOX 3.0)
-                           (- TOGGLE-BOX 3.0))
-                     (rgb (if (.checked n) 0x66c7f5 0x1b2029))
-                     2.0)
-              (draw-text! (api/node-text u n)
-                          (Point
-                            :x (+ (.x c) (+ TOGGLE-BOX TOGGLE-GAP))
-                            :y (.y c))
-                          (node-font n)
-                          (.color n)))
-          (= kind api/DIVIDER) (fill! b (rgb 0x2c323c) 0.0)
-          :else (do))
+    (cond
+      (= kind api/TEXT)
+      (if (.wrap n)
+          (draw-wrapped! (api/node-text u n)
+                         c
+                         (node-font n)
+                         (.color n))
+          (draw-text! (api/node-text u n)
+                      (Point :x (.x c) :y (.y c))
+                      (node-font n)
+                      (.color n)))
+      (= kind api/BUTTON)
+      (let [bf (button-fill n hot (= (.pressed w) i))]
+        (when (!= bf api/NONE) (fill! b (rgb bf) 5.0) 0)
+        (draw-text! (api/node-text u n)
+                    (Point
+                      :x (+ (.x c) BUTTON-PAD-X)
+                      :y (+ (.y c) BUTTON-PAD-Y))
+                    (node-font n)
+                    0xe1e6ee))
+      (= kind api/TOGGLE)
+      (let [box
+              (rect (.x c)
+                    (+ (.y c) (/ (- (.h c) TOGGLE-BOX) 2.0))
+                    TOGGLE-BOX
+                    TOGGLE-BOX)]
+        (fill! box (rgb (if hot 0x6d7789 0x5a6372)) 3.0)
+        (fill! (rect (+ (.x box) 1.5)
+                     (+ (.y box) 1.5)
+                     (- TOGGLE-BOX 3.0)
+                     (- TOGGLE-BOX 3.0))
+               (rgb (if (.checked n) 0x66c7f5 0x1b2029))
+               2.0)
+        (draw-text! (api/node-text u n)
+                    (Point
+                      :x (+ (.x c) (+ TOGGLE-BOX TOGGLE-GAP))
+                      :y (.y c))
+                    (node-font n)
+                    (.color n)))
+      (= kind api/DIVIDER) (fill! b (rgb 0x2c323c) 0.0)
+      :else (do))
     (do)))
 
 (defn inside-dialog? [(w (ptr WidgetPane)) (i i64)] (-> bool)
@@ -1713,10 +1849,11 @@
           (mut watched) (line-at key 0)
           (mut k) 0]
       (loop (let [candidate (line-at key (load k))]
-              (cond (= (len candidate) 0) (break)
-                    (starts-with? first candidate)
-                      (do (set! watched candidate) (break))
-                    :else (set! k (+ (load k) 1)))))
+              (cond
+                (= (len candidate) 0) (break)
+                (starts-with? first candidate)
+                (do (set! watched candidate) (break))
+                :else (set! k (+ (load k) 1)))))
       (widgets/files-changed! (.runtime w) (load watched) (slice changed)))
     (ArrayList::free! (mut changed))
     (set! (.state-dirty w) true)
@@ -1766,31 +1903,32 @@
                 (set! target i)
                 0))
             0)
-          (cond (!= (load target) api/NONE)
+          (cond
+            (!= (load target) api/NONE)
+            (do
+              (widgets/activate! (.runtime w) (load target))
+              (set! (.state-dirty w) true)
+              (refresh! w)
+              true)
+            (and (live-pane? w) (.shown w))
+            (let [u (ui w)
+                  (mut found) -1]
+              (for [i 0 (len (.shortcuts u))]
+                (when (and (< (load found) 0)
+                           (= (.key (get (.shortcuts u) i)) key))
+                  (set! found i)
+                  0))
+              (if (< (load found) 0)
+                  false
                   (do
-                    (widgets/activate! (.runtime w) (load target))
+                    (widgets/click! (.runtime w)
+                                    (api/shortcut-id u
+                                                     (get (.shortcuts u)
+                                                          (load found))))
                     (set! (.state-dirty w) true)
                     (refresh! w)
-                    true)
-                (and (live-pane? w) (.shown w))
-                  (let [u (ui w)
-                        (mut found) -1]
-                    (for [i 0 (len (.shortcuts u))]
-                      (when (and (< (load found) 0)
-                                 (= (.key (get (.shortcuts u) i)) key))
-                        (set! found i)
-                        0))
-                    (if (< (load found) 0)
-                        false
-                        (do
-                          (widgets/click! (.runtime w)
-                                          (api/shortcut-id u
-                                                           (get (.shortcuts u)
-                                                                (load found))))
-                          (set! (.state-dirty w) true)
-                          (refresh! w)
-                          true)))
-                :else false)))))
+                    true)))
+            :else false)))))
 
 ;;; ---- the Open sheet ----------------------------------------------------------
 
@@ -1847,21 +1985,22 @@
               (if (= (p/cast i64 url) 0)
                   (nil)
                   (msg (ptr i8) url (sel c"path") []))]
-        (cond (= (p/cast i64 path) 0) 0
-              (!= (p/cast i64 view) 0)
-                (let [w (pane-of view)]
-                  (when (live-pane? w)
-                    (widgets/file-chosen! (.runtime w)
-                                          (if (.saving c) "save" "open")
-                                          (string-bytes path))
-                    (set! (.state-dirty w) true)
-                    (refresh! w)
-                    0)
-                  0)
-              :else
-                (do
-                  (call-ptr (p/cast (fnptr (cc/C) [(ptr i8)] void) done) path)
-                  0)))
+        (cond
+          (= (p/cast i64 path) 0) 0
+          (!= (p/cast i64 view) 0)
+          (let [w (pane-of view)]
+            (when (live-pane? w)
+              (widgets/file-chosen! (.runtime w)
+                                    (if (.saving c) "save" "open")
+                                    (string-bytes path))
+              (set! (.state-dirty w) true)
+              (refresh! w)
+              0)
+            0)
+          :else
+          (do
+            (call-ptr (p/cast (fnptr (cc/C) [(ptr i8)] void) done) path)
+            0)))
       0)
     (release panel)
     (when (!= (p/cast i64 view) 0) (release view) 0)
@@ -2050,15 +2189,16 @@
             r (.runtime w)]
         (when (and poll (widgets/changed? r)) (widgets/reload! r) 0)
         (let [u (widgets/take-update! r)]
-          (cond (< u 0) (do (set! result -1) (refresh! w) 0)
-                (> u 0)
-                  (do
-                    (when (>= (load result) 0)
-                      (set! result (+ (load result) 1))
-                      0)
-                    (refresh! w)
-                    0)
-                :else 0))
+          (cond
+            (< u 0) (do (set! result -1) (refresh! w) 0)
+            (> u 0)
+            (do
+              (when (>= (load result) 0)
+                (set! result (+ (load result) 1))
+                0)
+              (refresh! w)
+              0)
+            :else 0))
         (tick! w now)))
     (load result)))
 

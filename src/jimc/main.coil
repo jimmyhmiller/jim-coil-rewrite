@@ -8,6 +8,9 @@
 (import "coil.primitive" :as p)
 (import "coil.slice" :use *)
 (import "coil.str" :as str)
+(import "jim.jimc.git" :as git)
+(import "jim.jimc.line" :use *)
+(import "jim.jimc.review" :as review)
 (import "jim.remote-wire" :as wire)
 (import "jim.session.transport" :as transport)
 
@@ -18,8 +21,6 @@
 (extern getenv :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
 
 (extern getcwd :cc (cc/C) [(ptr i8) u64] (-> (ptr i8)))
-
-(extern write :cc (cc/C) [i32 (ptr i8) u64] (-> isize))
 
 (const USAGE-EXIT 2)
 
@@ -42,7 +43,7 @@ commands:
   pane list [--project P]
   pane focus ID [--project P]                switches project and takes the keyboard
   pane move ID X Y [W H] [--project P]
-  pane pin ID [--project P]                  behind every pane, without chrome or keyboard
+  pane pin ID [--project P]                  behind every pane, without chrome; click to type
   pane unpin ID [--project P]
   pane move-to ID PROJECT [--project P]      keeps its place on the canvas and its shell
   pane close ID [--project P]                closing a terminal ends its shell
@@ -71,19 +72,6 @@ SPEC is what the palette's Diff: Open diff wall takes:
 The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
 ")
 
-(defstruct Flag [(name (slice u8)) (value (slice u8))])
-
-;;; A command line after the words that chose the command.
-(defstruct Parsed
-  [(words (ArrayList (slice u8)))
-   (flags (ArrayList Flag))
-   ;; The first thing wrong with the line, or "".
-   (problem (slice u8))])
-
-(defn print! [(fd i32) (text (slice u8))] (-> void)
-  (write fd (p/cast (ptr i8) (data text)) (p/cast u64 (len text)))
-  (do))
-
 (defn usage-failure [(problem (slice u8)) (detail (slice u8))] (-> i64)
   (print! (: 2 i32) "jimc: ")
   (print! (: 2 i32) problem)
@@ -91,99 +79,6 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
   (print! (: 2 i32) "\n\n")
   (print! (: 2 i32) USAGE)
   USAGE-EXIT)
-
-;;; Whether WORD is one of the space-separated words in LIST.
-(defn listed? [(list (slice u8)) (word (slice u8))] (-> bool)
-  (let [(mut start) 0
-        (mut found) false]
-    (for [i 0 (+ (len list) 1)]
-      (when (or (= i (len list)) (= (get list i) (: 32 u8)))
-        (when (= (subslice list (load start) i) word) (set! found true))
-        (set! start (+ i 1))))
-    (load found)))
-
-;;; A and B as one slice, which lasts as long as the process does.
-(defn joined-text [(a (slice u8)) (b (slice u8))] (-> (slice u8))
-  (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
-    (wire/push-str! (mut out) a)
-    (wire/push-str! (mut out) b)
-    (into-slice (mut out))))
-
-;;; Sort the arguments from index FIRST into words and flags. VALUED flags take the next
-;;; argument, BARE flags stand alone, and everything after `--` is a word, so text that
-;;; starts with dashes can be sent.
-(defn parse-from [(first i64) (valued (slice u8)) (bare (slice u8))] (-> Parsed)
-  (let [a (alloc/malloc-allocator)
-        (mut out)
-          (Parsed
-            :words (ArrayList::new [(slice u8)] a)
-            :flags (ArrayList::new [Flag] a)
-            :problem "")
-        (mut i) first
-        (mut literal) false]
-    (while (< (load i) (args/count))
-      (let [word (args/nth (load i))
-            dashed
-              (and (not (load literal))
-                   (>= (len word) 2)
-                   (= (subslice word 0 2) "--"))]
-        (cond (and dashed (= (len word) 2)) (set! literal true)
-              (and dashed (listed? valued word))
-                (if (>= (+ (load i) 1) (args/count))
-                    (when (= (len (.problem out)) 0)
-                      (set! (.problem out)
-                            (joined-text "this flag needs a value: " word)))
-                    (do
-                      (push! (mut (.flags out))
-                             (Flag :name word :value (args/nth (+ (load i) 1))))
-                      (set! i (+ (load i) 1))))
-              (and dashed (listed? bare word))
-                (push! (mut (.flags out)) (Flag :name word :value ""))
-              dashed
-                (when (= (len (.problem out)) 0)
-                  (set! (.problem out)
-                        (joined-text "this command has no flag " word)))
-              :else (push! (mut (.words out)) word)))
-      (set! i (+ (load i) 1)))
-    out))
-
-(defn flag-at [(line (ptr Parsed)) (name (slice u8))] (-> i64)
-  (let [(mut found) -1]
-    (for [i 0 (len (.flags line))]
-      (when (= (.name (get (.flags line) i)) name) (set! found i)))
-    (load found)))
-
-(defn flag? [(line (ptr Parsed)) (name (slice u8))] (-> bool)
-  (>= (flag-at line name) 0))
-
-(defn flag-value [(line (ptr Parsed)) (name (slice u8))] (-> (slice u8))
-  (let [at (flag-at line name)]
-    (if (>= at 0) (.value (get (.flags line) at)) "")))
-
-(defn word [(line (ptr Parsed)) (i i64)] (-> (slice u8))
-  (if (< i (len (.words line))) (get (.words line) i) ""))
-
-(defn word-count [(line (ptr Parsed))] (-> i64)
-  (len (.words line)))
-
-(defn integer? [(text (slice u8))] (-> bool)
-  (let [digits
-          (if (and (> (len text) 0) (= (get text 0) (: 45 u8)))
-              (subslice text 1 (len text))
-              text)
-        (mut ok) (and (> (len digits) 0) (<= (len digits) 15))]
-    (for [i 0 (len digits)]
-      (when (or (< (get digits i) (: 48 u8)) (> (get digits i) (: 57 u8)))
-        (set! ok false)))
-    (load ok)))
-
-(defn integer-of [(text (slice u8))] (-> i64)
-  (let [negative (and (> (len text) 0) (= (get text 0) (: 45 u8)))
-        (mut value) 0]
-    (for [i (if negative 1 0) (len text)]
-      (set! value
-            (+ (* (load value) 10) (p/cast i64 (- (get text i) (: 48 u8))))))
-    (if negative (- 0 (load value)) (load value))))
 
 (defn begin! [(out (ptr (ArrayList u8))) (action (slice u8))] (-> void)
   (wire/open-object! out "")
@@ -623,6 +518,8 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
                 :else "")]
     (cond (or (= noun "") (= noun "help") (= noun "--help") (= noun "-h"))
             (do (print! (: 1 i32) USAGE) 0)
+          (= noun "git") (git/run! verb)
+          (= noun "review") (review/run! verb)
           (= noun "raw")
             (if (= (args/count) 3)
                 (exchange verb)

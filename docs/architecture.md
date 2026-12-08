@@ -7,7 +7,7 @@ compose those surfaces into movable panes and project faces without CPU readback
 
 `canvas_model.coil` contains camera projection, gesture math, and origin feedback.
 `canvas.coil` owns dynamic collections of stable heap-allocated panes. The canvas
-uses top-left coordinates, with the same top-left wall as Jim; it has no right or
+uses top-left coordinates, with a wall at the top and left; it has no right or
 bottom wall. Native pane frames are projected from world coordinates. Pane bounds
 remain in world units, preserving native mouse/IME coordinate conversion through
 zoom. Moving a pane or camera changes its position without resizing its terminal.
@@ -18,11 +18,10 @@ Each dynamic project has its own camera, pane collection, z-order, focus, and
 working directory. Profiles reference global project identities and store hidden
 projects plus an active project. They never duplicate canvases or terminal sessions.
 Normal selection swaps flat views immediately; cube transforms are opt-in.
-Nested canvases and the rest of Jim's pane kinds remain migration work.
+Nested canvases are not built yet.
 
-The origin indicators match `jim-app/src/canvas.rs`: screen-space edge gradients
-are behind panes, and their strength measures how far the origin lies beyond that
-viewport edge in world units. Width, saturation distance, strength, and shadow
+The origin indicators are screen-space edge gradients behind panes. Their strength
+measures how far the origin lies beyond that viewport edge in world units. Width, saturation distance, strength, and shadow
 color are live theme values. Main surfaces and pane chrome also have explicit
 tokens. Ghostty's own palette/configuration lives in `config/ghostty`.
 
@@ -34,9 +33,8 @@ last good theme.
 
 Layout persistence stores project cameras, pane rectangles, z-order, and focus in
 `~/Library/Application Support/JimCoil/layout.json`, using an atomic replacement.
-It is separate from original Jim's data. Version 2 adds project/profile metadata
-and stable terminal UUIDs. Version 1 migration preserves the earlier rewrite's
-layouts. Invalid saved documents are rejected without overwriting them. Session
+Version 2 adds project/profile metadata and stable terminal UUIDs. Version 1
+migration preserves the first version's layouts. Invalid saved documents are rejected without overwriting them. Session
 connection failures retain recoverable panes rather than deleting saved metadata.
 
 The Ghostty dependency is pinned to v1.4.0
@@ -53,9 +51,13 @@ experiment and are maintained in `src/` as Jim modules; see
 A canvas's pane array is its z-order, back to front, and pinned panes are its first
 entries, so no pane is ever raised behind one. A pane's host view is a `JimPaneView`
 whose `hitTest:` answers NSView's, except that a pinned pane returns nil unless the
-point is on a widget element that takes clicks (`widget-view/reacts-at?`) or inside
-one of its text fields. AppKit then routes clicks, scrolls and drops to whatever is
-behind it. The canvas's own gestures skip pinned panes the same way.
+point is on its terminal, on a widget element that takes clicks
+(`widget-view/reacts-at?`), or inside one of its text fields. AppKit then routes
+clicks, scrolls and drops to whatever is behind it. The canvas's own gestures skip
+pinned panes the same way. A press that no unpinned pane covers asks the canvas view's
+`hitTest:` whether a pinned terminal will take it (`canvas/pinned-terminal-at`), and
+if so focuses that pane without raising it, so the canvas's focus agrees with the
+first responder the terminal makes itself.
 
 `src/pane_menu.coil` builds the pane menu as a native NSMenu with a project submenu.
 What was picked waits for the main loop and names its pane by project and pane id,
@@ -101,13 +103,13 @@ aligned with the renderer. Cwd is out-of-band metadata so it cannot split
 an unfinished escape sequence. Reads and writes handle partial frames. A bounded
 input queue applies backpressure; output is journaled in memory, never on disk, and streamed. Slow/disconnected clients do not stop PTY reads.
 
-The journal keeps the newest 64 MiB of frames, original Jim's limit. Trimmed frames
+The journal keeps the newest 64 MiB of frames. Trimmed frames
 leave from the front on a frame boundary and fresh pages replace theirs, returning the memory,
 so offsets never move and nothing is copied. Frames a client has yet to read are kept
 until it falls 256 MiB behind, when it loses its connection instead. Replay after a
 trim starts with the size and directory the trimmed frames established, and ends with
 the input modes and Kitty keyboard flags the session's core reports as set, so keys
-and mice keep working. It may begin mid-sequence, as original Jim's replay can.
+and mice keep working. It may begin mid-sequence.
 The service sends as many frames as fit in 1 MiB at once, on a socket with a 1 MiB send
 buffer. One frame per send had the service and the app taking turns a kilobyte at a
 time, and a full journal took up to 20 seconds to replay. It now takes about half a second.
@@ -141,9 +143,8 @@ history rings nothing, so a restart starts them at zero. Jim posts no system not
 
 Agents need no event stream of their own for this. Claude Code rings or notifies through
 its `preferredNotifChannel`, and Codex through its `notification_method = "bel"` setting;
-`~/.claude/settings.json` also rings from a `Stop` hook. Unlike original Jim, nothing here
-reads Claude's hook events from `~/.claude/bus.sock`. Those events reach Jim only as the
-bell they ring, so a Claude configured with `notifications_disabled` and no `Stop` hook
+`~/.claude/settings.json` also rings from a `Stop` hook. Nothing here reads Claude's
+hook events, which reach Jim only as the bell they ring, so a Claude configured with `notifications_disabled` and no `Stop` hook
 stays silent.
 
 ## Previewing terminal images
@@ -165,31 +166,6 @@ The lookups are additions to the Ghostty patch. Placements come from the rendere
 list under its draw mutex, so a hit is exactly what was drawn. A private `RenderState`
 would consume the terminal's dirty flags from under the renderer.
 
-## Adopting original Jim's daemons
-
-`jim-session --adopt UPSTREAM SOCKET CWD RESOURCES` serves the JIM1 protocol as usual,
-with a connection to an original Jim daemon where the PTY would be, so nothing above
-the service changes. It speaks that daemon's length-prefixed bincode protocol and owns
-the terminal core that answers queries, since the daemon has none. It connects before
-detaching, so the launcher's exit status can report a daemon that is gone.
-
-A daemon serves only its newest client and original Jim reconnects when dropped, so
-sharing one would have the two apps replaying history at each other forever. The app
-therefore refuses to adopt while `~/.jim/socket` answers, and a service that loses its
-connection stops and never reconnects. Connecting to a daemon drops its client, so
-nothing connects to one while original Jim is open.
-
-Clients are held off until the daemon's replay is journaled, so all of it reaches
-them as replay and its bells, notifications and clipboard writes stay suppressed.
-Queries in that history go unanswered. The shell's pid comes from the socket's peer
-and `proc_listchildpids`; its controlling terminal gives the current size, so attaching
-causes no SIGWINCH and history replays at its width, and its foreground group drives
-cwd reporting. The attach placeholder size is not applied to an adopted terminal.
-
-An adopted pane stores the daemon's number as `original` beside its session UUID, to
-adopt again if the service stops. Explicit close sends the daemon Kill, directly if
-the service has stopped, unless original Jim is open and so owns the terminal again.
-
 Coil exports AppKit and Ghostty callbacks with `export-c`; `fnptr-of` selects the
 generated C ABI entry point and marshals by-value native structures without a
 handwritten adapter. Direct Coil calls retain Coil's internal struct-reference
@@ -208,16 +184,16 @@ cannot load another copy of Ghostty into the process.
 
 Terminal history never touches the disk, so a full disk can't pause or end a terminal.
 Failures that cost only a resize or some input are logged and survived. What still ends a
-service: poll failing, an adopted daemon's connection failing, and being told to.
+service: poll failing, and being told to.
 
 `~/.jim-coil/sessions/events.log` records each lifecycle event with its time and reason.
 A service writes it from the binary it started with, so a running one logs nothing new.
 
 ## The diff wall
 
-`widgets/diffwall.coil` lays a diff across a project's canvas, a port of original Jim's
-`jimctl git diff-wall`, whose patch files never changed once written. Here the index pane
-is the only thing that talks to git and `jimctl review`, however many tiles there are. It
+`widgets/diffwall.coil` lays a diff across a project's canvas and keeps it current. The
+index pane is the only thing that talks to git and `jimc review`, however many tiles there
+are. It
 runs one diff, divides it on a worker task (`src/widget_kit/wall.coil`) and writes each
 tile's patch and the threads under `$TMPDIR/jim-diff-wall/ID`, only where the bytes differ.
 It then emits one `diffwall.changed` naming the tiles that changed, so unchanged tiles read
@@ -302,7 +278,7 @@ in Jim's log, where the report names the file and line.
 ## The editor
 
 `widgets/editor.coil` edits text in the widget's native text area (an `NSTextView`).
-As in original Jim, a pane's text is part of its saved state, so a pane needs no file.
+A pane's text is part of its saved state, so a pane needs no file.
 **Editor: New note** opens a note whose text comes back after reloads and restarts.
 ⌘S on a note shows the Save sheet and attaches the pane to the file chosen. ⌘O opens a
 file in a new pane, so a note's text is never replaced.
@@ -327,9 +303,8 @@ count: the next frame's value is what the view already holds.
 prints the reply. It knows nothing else, and links no frameworks. What a request means is
 in `src/main.coil`, under the `jimc` heading, since commands need the shell's state.
 
-`src/remote.coil` serves the socket on the main thread. Original Jim reads requests on
-worker threads and queues them, because a client that never finished could otherwise wedge
-it. Here nothing can block: every socket is non-blocking and a client that goes quiet is
+`src/remote.coil` serves the socket on the main thread. A client that never finished
+could wedge a server that waits on it, but here nothing can block: every socket is non-blocking and a client that goes quiet is
 dropped after five seconds. A command therefore runs between events, in the same place as
 a palette action, and can touch AppKit without a queue or a lock. A `CFFileDescriptor` per
 socket tells the run loop when one is ready, only so it can post the event that ends the
@@ -345,7 +320,7 @@ alone; a socket file nothing answers on was left by a crash, and is replaced.
 it. Return also stops it, and reaches the target once the last words have landed, except
 in the palette, where it would run whichever action they left selected. AudioQueue delivers
 16 kHz floats to a worker thread (`src/dictation.coil`), which cuts them into phrases and
-decodes them on the Phonon server shared with original Jim (`src/dictation_core.coil`).
+decodes them on a Phonon server that outlives the app (`src/dictation_core.coil`).
 Each buffer also sets the pill's level meter.
 
 A terminal gets a revision as DEL × n then a paste of what changed, sent only while
@@ -358,11 +333,12 @@ which for a field is the one field editor they share. A write replaces the text 
 wrote, through `insertText:replacementRange:` so listeners hear it. It stops writing if that
 text has changed, so an edit is never overwritten, or if the target has lost the keyboard.
 
-If Phonon isn't installed, the first ⌘⇧T runs original Jim's installer, compiled in, on a
-background thread and doesn't open the microphone. The pill says when it's ready. It needs
-the person's own `uv`, found on PATH or, for an app started from the Dock, through their
-login shell, and says so if there is none. Unlike the original it never installs a pinned
-uv of its own, which would fail on uv settings newer than itself. It uses
-original Jim's files and lock in `~/.jim/phonon`, and the lock is inherited by the script,
-so an app that quits mid-install leaves it running and the next one waits for it. Any
-finished install counts, whichever pin, so the two apps can't reinstall over each other.
+If Phonon isn't installed, the first ⌘⇧T runs the installer, compiled in, on a background
+thread and doesn't open the microphone. The pill says when it's ready. It needs the
+person's own `uv`, found on PATH or, for an app started from the Dock, through their login
+shell, and says so if there is none. It never installs a pinned uv of its own, which would
+fail on uv settings newer than itself. Phonon lives in `~/.jim-coil/phonon` and its server
+is recorded in `~/.jim-coil/phonon-server`. The install lock is inherited by the script, so
+an app that quits mid-install leaves it running and the next one waits for it. Any finished
+install counts, whichever pin, so a development build and a release can't reinstall over
+each other.

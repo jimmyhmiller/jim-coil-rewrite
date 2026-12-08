@@ -441,18 +441,19 @@
   (if (= (.kind job) JOB-COMPILE)
       (run-compile job)
       (let [c (.code job)]
-        (cond (= (.kind job) JOB-RESET)
-                (when (.started c)
-                  (release-lease! c)
-                  (jit/jit-reset! (field c session))
-                  0)
-              (= (.kind job) JOB-FREE-CODE)
-                (when (.started c)
-                  (release-lease! c)
-                  (jit/jit-session-free! (field c session))
-                  (set! (.started c) false)
-                  0)
-              :else 0)
+        (cond
+          (= (.kind job) JOB-RESET)
+          (when (.started c)
+            (release-lease! c)
+            (jit/jit-reset! (field c session))
+            0)
+          (= (.kind job) JOB-FREE-CODE)
+          (when (.started c)
+            (release-lease! c)
+            (jit/jit-session-free! (field c session))
+            (set! (.started c) false)
+            0)
+          :else 0)
         (Done
           :kind (.kind job)
           :code c
@@ -616,21 +617,22 @@
         crash (api/find saved "jim.crashed")]
     (set! (.restored r) saved)
     (replace-last-saved! r saved)
-    (cond (!= crash api/NONE)
-            (do
-              ; Stopped last run, and stays stopped until restarted or edited.
-              (set! (.crashed r) true)
-              (set! (.crash-stamp r) (api/get-i64 saved "jim.crash-stamp" -1))
-              (say! r (api/get-text saved "jim.crashed" ""))
-              0)
-          (held? (slice (.name r)))
-            (do
-              (set! (.crashed r) true)
-              (set! (.crash-stamp r) (source-stamp (.source r)))
-              (say! r
-                    "Jim quit unexpectedly while this widget was running, so it hasn't been started again. Restart runs it from its last saved state; saving its file runs the new code.")
-              0)
-          :else 0))
+    (cond
+      (!= crash api/NONE)
+      (do
+        ; Stopped last run, and stays stopped until restarted or edited.
+        (set! (.crashed r) true)
+        (set! (.crash-stamp r) (api/get-i64 saved "jim.crash-stamp" -1))
+        (say! r (api/get-text saved "jim.crashed" ""))
+        0)
+      (held? (slice (.name r)))
+      (do
+        (set! (.crashed r) true)
+        (set! (.crash-stamp r) (source-stamp (.source r)))
+        (say! r
+              "Jim quit unexpectedly while this widget was running, so it hasn't been started again. Restart runs it from its last saved state; saving its file runs the new code.")
+        0)
+      :else 0))
   (do))
 
 (defn source-path [(src (ptr Source))] (-> (slice u8))
@@ -1026,17 +1028,18 @@
 ;;; arrives through service-poll! and take-update!.
 (defn reload! [(r (ptr Runtime))] (-> void)
   (let [src (.source r)]
-    (cond (.closing r) (do)
-          (not (valid-name? (slice (.name r))))
-            (say! r "Widget names may use only a-z, 0-9, - and _.")
-          (and (not (live? r))
-               (not (.compiling src))
-               (!= (p/cast i64 (.current src)) 0)
-               (= (source-stamp src) (.stamp src)))
-            (do
-              (set! (.update r) (if (boot! r (.current src)) 1 -1))
-              (do))
-          :else (compile! src))))
+    (cond
+      (.closing r) (do)
+      (not (valid-name? (slice (.name r))))
+      (say! r "Widget names may use only a-z, 0-9, - and _.")
+      (and (not (live? r))
+           (not (.compiling src))
+           (!= (p/cast i64 (.current src)) 0)
+           (= (source-stamp src) (.stamp src)))
+      (do
+        (set! (.update r) (if (boot! r (.current src)) 1 -1))
+        (do))
+      :else (compile! src))))
 
 (defn copy-entries! [(from (ptr api/Snapshot)) (to (ptr api/Snapshot))]
   (-> void)
@@ -1062,13 +1065,14 @@
         fresh (services/services-new (slice (.name r)))
         (mut saving) (call-of CALL-SAVE (.widget r))
         saved-sig
-          (cond (live? r)
-                  (do (set! (.snapshot saving) saved) (guarded r (mut saving)))
-                (!= (p/cast i64 (.restored r)) 0)
-                  (do (copy-entries! (.restored r) saved) 0)
-                (!= (p/cast i64 (.last-saved r)) 0)
-                  (do (copy-entries! (.last-saved r) saved) 0)
-                :else 0)]
+          (cond
+            (live? r)
+            (do (set! (.snapshot saving) saved) (guarded r (mut saving)))
+            (!= (p/cast i64 (.restored r)) 0)
+            (do (copy-entries! (.restored r) saved) 0)
+            (!= (p/cast i64 (.last-saved r)) 0)
+            (do (copy-entries! (.last-saved r) saved) 0)
+            :else 0)]
     (when (!= saved-sig 0) (crashed! r saved-sig "saving its state") 0)
     (set! (.host saved) (services/host fresh))
     ; Later entries win, so Jim's context overrides anything saved under it.
@@ -1116,24 +1120,25 @@
               0)
             0)
           (do
-            (cond (!= boot-sig 0)
-                    (do
-                      (say-crash! r boot-sig "starting")
-                      ; With nothing else running, the pane is stopped until
-                      ; restarted or edited; a live old version keeps running.
-                      (when (not (live? r))
-                        (set! (.crashed r) true)
-                        (set! (.crash-stamp r) (.stamp c))
-                        0)
-                      0)
-                  (!= saved-sig 0) 0
-                  :else
-                    (do
-                      (say! r
-                            (if refused
-                                (api/problem saved)
-                                "boot did not store a widget"))
-                      0))
+            (cond
+              (!= boot-sig 0)
+              (do
+                (say-crash! r boot-sig "starting")
+                ; With nothing else running, the pane is stopped until
+                ; restarted or edited; a live old version keeps running.
+                (when (not (live? r))
+                  (set! (.crashed r) true)
+                  (set! (.crash-stamp r) (.stamp c))
+                  0)
+                0)
+              (!= saved-sig 0) 0
+              :else
+              (do
+                (say! r
+                      (if refused
+                          (api/problem saved)
+                          "boot did not store a widget"))
+                0))
             ; Boot may have started tasks; the code is released once they end.
             (retire! r (zeroed (dyn api/Widget)) false c fresh)
             0))
@@ -1171,21 +1176,21 @@
   (let [c (.code d)
         src (.source c)]
     (set! (.compiling src) false)
-    (cond (not (.ok d))
-            (do (say-all! src (slice (.message d))) (code-idle! c) (do))
-          (.detached src)
-            (do (submit! JOB-RESET c (p/cast (ptr Runtime) 0) "") (do))
-          :else
-            (let [old (.current src)]
-              (set! (.shim c) (.shim d))
-              (set! (.users c) 1)
-              (set! (.current src) c)
-              (for [i 0 (len (.runtimes src))]
-                (let [r (get (.runtimes src) i)]
-                  (set! (.update r) (if (boot! r c) 1 -1))
-                  (do)))
-              (when (!= (p/cast i64 old) 0) (code-release! old) 0)
-              (do)))
+    (cond
+      (not (.ok d)) (do (say-all! src (slice (.message d))) (code-idle! c) (do))
+      (.detached src)
+      (do (submit! JOB-RESET c (p/cast (ptr Runtime) 0) "") (do))
+      :else
+      (let [old (.current src)]
+        (set! (.shim c) (.shim d))
+        (set! (.users c) 1)
+        (set! (.current src) c)
+        (for [i 0 (len (.runtimes src))]
+          (let [r (get (.runtimes src) i)]
+            (set! (.update r) (if (boot! r c) 1 -1))
+            (do)))
+        (when (!= (p/cast i64 old) 0) (code-release! old) 0)
+        (do)))
     (when (and (.again src) (not (.detached src)))
       (set! (.again src) false)
       (compile! src)
@@ -1198,11 +1203,12 @@
     (when (!= (p/cast i64 src) 0)
       (set! (.pending src) (- (.pending src) 1))
       0)
-    (cond (= (.kind d) JOB-RELEASE) (final-free! (.runtime d))
-          (= (.kind d) JOB-RESET) (code-idle! c)
-          (= (.kind d) JOB-FREE-CODE)
-            (do (alloc/destroy [Generation] (alloc/malloc-allocator) c) (do))
-          :else (compile-finished! d))
+    (cond
+      (= (.kind d) JOB-RELEASE) (final-free! (.runtime d))
+      (= (.kind d) JOB-RESET) (code-idle! c)
+      (= (.kind d) JOB-FREE-CODE)
+      (do (alloc/destroy [Generation] (alloc/malloc-allocator) c) (do))
+      :else (compile-finished! d))
     (ArrayList::free! (mut (.message d)))
     (when (!= (p/cast i64 src) 0) (source-settle! src) 0)
     (do)))
@@ -1299,19 +1305,20 @@
 (defn run-call [(arg (ptr i8))] (-> void)
   (let [c (p/cast (ptr Call) arg)
         k (.kind c)]
-    (cond (= k CALL-RENDER) (do (api/render (.widget c) (.ui c)) 0)
-          (= k CALL-EVENT) (do (api/event (.widget c) (.event c)) 0)
-          (= k CALL-SAVE) (do (api/save (.widget c) (.snapshot c)) 0)
-          (= k CALL-ANIMATING)
-            (do (set! (.answer c) (api/animating? (.widget c))) 0)
-          (= k CALL-DESTROY) (do (api/destroy! (.widget c)) 0)
-          (= k CALL-BOOT)
-            (do
-              (call-ptr (p/cast (fnptr (cc/C) [i64 i64] void) (.shim c))
-                        (p/cast i64 (.snapshot c))
-                        (.out c))
-              0)
-          :else 0)
+    (cond
+      (= k CALL-RENDER) (do (api/render (.widget c) (.ui c)) 0)
+      (= k CALL-EVENT) (do (api/event (.widget c) (.event c)) 0)
+      (= k CALL-SAVE) (do (api/save (.widget c) (.snapshot c)) 0)
+      (= k CALL-ANIMATING)
+      (do (set! (.answer c) (api/animating? (.widget c))) 0)
+      (= k CALL-DESTROY) (do (api/destroy! (.widget c)) 0)
+      (= k CALL-BOOT)
+      (do
+        (call-ptr (p/cast (fnptr (cc/C) [i64 i64] void) (.shim c))
+                  (p/cast i64 (.snapshot c))
+                  (.out c))
+        0)
+      :else 0)
     (do)))
 
 (export-c [run-call :as "jim_widget_run_call"])
@@ -1420,19 +1427,19 @@
 
 ;;; ---- rendering and events --------------------------------------------------
 (defn fault-text [(code i64)] (-> (slice u8))
-  (cond (= code api/FAULT-END-WITHOUT-CONTAINER)
-          "end! without an open vstack!/hstack!"
-        (= code api/FAULT-APPEND-WITHOUT-TEXT) "append! must follow text!"
-        (= code api/FAULT-UNCLOSED-CONTAINER)
-          "render returned with an unclosed vstack!/hstack!"
-        (= code api/FAULT-SECOND-ROOT)
-          "render produced more than one root element"
-        (= code api/FAULT-STYLE-WITHOUT-ELEMENT)
-          "a style setter ran before any element existed"
-        (= code api/FAULT-CHILD-OF-LEAF)
-          "an element was added outside every container; open vstack! first"
-        (= code api/FAULT-BAD-KEY) "key! takes one lowercase letter or digit"
-        :else "unknown widget API fault"))
+  (cond
+    (= code api/FAULT-END-WITHOUT-CONTAINER)
+    "end! without an open vstack!/hstack!"
+    (= code api/FAULT-APPEND-WITHOUT-TEXT) "append! must follow text!"
+    (= code api/FAULT-UNCLOSED-CONTAINER)
+    "render returned with an unclosed vstack!/hstack!"
+    (= code api/FAULT-SECOND-ROOT) "render produced more than one root element"
+    (= code api/FAULT-STYLE-WITHOUT-ELEMENT)
+    "a style setter ran before any element existed"
+    (= code api/FAULT-CHILD-OF-LEAF)
+    "an element was added outside every container; open vstack! first"
+    (= code api/FAULT-BAD-KEY) "key! takes one lowercase letter or digit"
+    :else "unknown widget API fault"))
 
 ;;; Render the live widget into the runtime's Ui. False when there is nothing
 ;;; to show or the widget misused the API (the diagnostic says how).
@@ -1566,21 +1573,22 @@
                 (set! (.snapshot call) out)
                 (guarded r (mut call)))
               0)]
-    (cond (and (live? r) (= sig 0))
-            (if (= (len (api/problem out)) 0)
-                (do (replace-last-saved! r out) true)
-                (do (say! r (api/problem out)) false))
-          (!= sig 0)
-            (do
-              (crashed! r sig "saving its state")
-              (clear! (mut (.bytes out)))
-              (clear! (mut (.entries out)))
-              (clear! (mut (.problem out)))
-              (save-stopped! r out))
-          (.crashed r) (save-stopped! r out)
-          (!= (p/cast i64 (.restored r)) 0)
-            (do (copy-entries! (.restored r) out) true)
-          :else false)))
+    (cond
+      (and (live? r) (= sig 0))
+      (if (= (len (api/problem out)) 0)
+          (do (replace-last-saved! r out) true)
+          (do (say! r (api/problem out)) false))
+      (!= sig 0)
+      (do
+        (crashed! r sig "saving its state")
+        (clear! (mut (.bytes out)))
+        (clear! (mut (.entries out)))
+        (clear! (mut (.problem out)))
+        (save-stopped! r out))
+      (.crashed r) (save-stopped! r out)
+      (!= (p/cast i64 (.restored r)) 0)
+      (do (copy-entries! (.restored r) out) true)
+      :else false)))
 
 (defn save-stopped! [(r (ptr Runtime)) (out (ptr api/Snapshot))] (-> bool)
   (when (!= (p/cast i64 (.last-saved r)) 0)

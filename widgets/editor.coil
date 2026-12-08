@@ -12,7 +12,7 @@
 (import "jim.widget-kit.text" :as text)
 (import "jim.widget-kit.git-view" :as gv)
 
-;;; A plain text editor, like original Jim's editor pane.
+;;; A plain text editor.
 ;;;
 ;;; A pane is a note until it is attached to a file: "editor" (or the palette's
 ;;; Editor: New note) opens an empty one. Its text is part of the pane's saved
@@ -332,8 +332,7 @@
     (when (> (len path) 0) (attach! s path) (load-file! s) 0)
     s))
 
-;;; A pane as it was: its text comes from the saved state, as in original Jim,
-;;; and a file it is attached to is checked for changes made meanwhile.
+;;; A pane as it was: its text comes from the saved state, and a file it is attached to is checked for changes made meanwhile.
 (defn restored [(saved (ptr Snapshot)) (state State)] (-> (ptr Editor))
   (let [s (new-editor saved state)]
     (when (> (len (.path (.state s))) 0)

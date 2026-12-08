@@ -7,9 +7,8 @@
 (import "jim.widget-kit.highlight" :as hl)
 (import "jim.widget-kit.diff" :as diff)
 
-;;; Colors and diff row primitives shared by the git widgets (the Coil
-;;; counterpart of original Jim's git.ft), so diff and stage render lines the
-;;; same way.
+;;; Colors and diff row primitives shared by the git widgets, so diff and stage
+;;; render lines the same way.
 (const INK 0xe6e9f0)
 
 (const MUTED 0x9098a4)

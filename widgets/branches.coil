@@ -13,10 +13,9 @@
 (import "jim.widget-kit.git-view" :as gv)
 (import "jim.widget-kit.live" :as live)
 
-;;; Branches and worktrees with safe git actions, ported from Jim's
-;;; branches.ft. Tabs: Branches (checkout, diff against the default branch,
+;;; Branches and worktrees with safe git actions. Tabs: Branches (checkout, diff against the default branch,
 ;;; new branch) and Worktrees (terminal, diff, new worktree, remove). Every
-;;; mutation goes through `jimctl git …`, whose one-line JSON replies make
+;;; mutation goes through `jimc git …`, whose one-line JSON replies make
 ;;; failures visible. Risky actions ask first: checkout with a dirty tree and
 ;;; worktree removal.
 (const BRANCHES 0)
@@ -55,8 +54,6 @@
    (path-len i64)
    (branch-at i64)
    (branch-len i64)
-   (agent-at i64)
-   (agent-len i64)
    (main bool)
    (locked bool)])
 
@@ -103,19 +100,19 @@
   (live/started! (field s outside))
   (when (not (proc/running? (job s JOB-BRANCHES)))
     (proc/start! (job s JOB-BRANCHES)
-                 ["jimctl" "git" "branches" "--repo" (repo s)]
+                 ["jimc" "git" "branches" "--repo" (repo s)]
                  (repo s)
                  0)
     0)
   (when (not (proc/running? (job s JOB-WORKTREES)))
     (proc/start! (job s JOB-WORKTREES)
-                 ["jimctl" "git" "worktrees" "--repo" (repo s)]
+                 ["jimc" "git" "worktrees" "--repo" (repo s)]
                  (repo s)
                  0)
     0)
   (when (not (proc/running? (job s JOB-STATUS)))
     (proc/start! (job s JOB-STATUS)
-                 ["jimctl" "git" "status" "--repo" (repo s)]
+                 ["jimc" "git" "status" "--repo" (repo s)]
                  (repo s)
                  0)
     0)
@@ -130,7 +127,7 @@
 (defn kept [(s (ptr Branches)) (at i64)] (-> i64)
   (- (len (.strings s)) at))
 
-;;; The list jimctl replied with, or -1 after reporting its error.
+;;; The list jimc replied with, or -1 after reporting its error.
 (defn reply-list [(s (ptr Branches)) (r (ptr json/Reply)) (key (slice u8))]
   (-> i64)
   (if (json/ok? r)
@@ -181,17 +178,13 @@
               path-at (keep! s (mut r) w "path")
               path-len (kept s path-at)
               branch-at (keep! s (mut r) w "branch")
-              branch-len (kept s branch-at)
-              agent-at (keep! s (mut r) w "agent_id")
-              agent-len (kept s agent-at)]
+              branch-len (kept s branch-at)]
           (push! (mut (.worktrees s))
                  (Worktree
                    :path-at path-at
                    :path-len path-len
                    :branch-at branch-at
                    :branch-len branch-len
-                   :agent-at agent-at
-                   :agent-len agent-len
                    :main (json/field-bool (mut r) w "is_main" false)
                    :locked (json/field-bool (mut r) w "locked" false)))))
       0)
@@ -264,7 +257,7 @@
     (text/push-str! (mut message) name)
     (text/push-str! (mut message) "…")
     (mutate! s
-             ["jimctl" "git" "checkout" "--repo" (repo s) "--ref" name]
+             ["jimc" "git" "checkout" "--repo" (repo s) "--ref" name]
              (slice message))
     (free! (mut message))
     (do)))
@@ -339,7 +332,7 @@
     (cond (= (.ask s) ASK-CHECKOUT) (checkout! s arg)
           (= (.ask s) ASK-REMOVE)
             (mutate! s
-                     ["jimctl"
+                     ["jimc"
                       "git"
                       "worktree-rm"
                       "--repo"
@@ -353,7 +346,7 @@
   (let [name (text/trim (slice (.new-name (.state s))))]
     (when (> (len name) 0)
       (mutate! s
-               ["jimctl"
+               ["jimc"
                 "git"
                 "checkout"
                 "--repo"
@@ -373,7 +366,7 @@
         (say! s "worktree needs a path and a branch name")
         (do
           (mutate! s
-                   ["jimctl"
+                   ["jimc"
                     "git"
                     "worktree-add"
                     "--repo"
@@ -464,7 +457,6 @@
   (let [w (elem (field s worktrees) i)
         path (string-at s (.path-at w) (.path-len w))
         branch (string-at s (.branch-at w) (.branch-len w))
-        agent (string-at s (.agent-at w) (.agent-len w))
         (mut id) (ArrayList::new [u8] (alloc/malloc-allocator))
         (mut label) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (row-card! ui)
@@ -478,7 +470,6 @@
     (mono! ui)
     (when (.main w) (badge! ui "main" 0x243a5e) 0)
     (when (.locked w) (badge! ui "locked" 0x4a3a1f) 0)
-    (when (> (len agent) 0) (badge! ui "⚡ " 0x4a3a1f) (append! ui agent) 0)
     (end! ui)
     (button! ui (indexed "wterm:" i (mut id)) "Terminal")
     (button! ui (indexed "wdiff:" i (mut id)) "Diff")

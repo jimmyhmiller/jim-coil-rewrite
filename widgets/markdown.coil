@@ -10,7 +10,7 @@
 (import "jim.widget-kit.text" :as text)
 (import "jim.widget-kit.git-view" :as gv)
 
-;;; Renders a Markdown document, ported from Jim's markdown.ft. Open with
+;;; Renders a Markdown document. Open with
 ;;; "markdown PATH" (relative to the project) or type a path and press Return;
 ;;; without one it shows a built-in document that uses every supported block.
 ;;;

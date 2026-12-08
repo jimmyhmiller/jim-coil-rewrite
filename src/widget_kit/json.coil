@@ -6,7 +6,7 @@
 (import "coil.json" :as json)
 (import "jim.widget-kit.text" :as text)
 
-;;; Reading JSON replies (jimctl prints one JSON line). Values are addressed by
+;;; Reading JSON replies (jimc prints one JSON line). Values are addressed by
 ;;; token index into the parsed Doc; -1 means absent. The Doc borrows the
 ;;; source text, so keep that alive while reading.
 (defstruct Reply [(doc json/Doc) (ok bool)])
@@ -167,7 +167,7 @@
   (-> bool)
   (bool-of r (get r i key) default))
 
-;;; jimctl's contract: `ok` is true, else `error` says why.
+;;; jimc's contract: `ok` is true, else `error` says why.
 (defn ok? [(r (ptr Reply))] (-> bool)
   (and (.ok r) (field-bool r (root r) "ok" false)))
 

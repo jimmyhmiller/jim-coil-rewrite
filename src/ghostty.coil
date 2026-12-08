@@ -173,6 +173,18 @@
 
 (extern ghostty_surface_key :cc (cc/C) [(ptr i8) Key] (-> bool))
 
+(extern ghostty_surface_key_translation_mods
+        :cc
+        (cc/C)
+        [(ptr i8) i32]
+        (-> i32))
+
+(extern ghostty_surface_key_is_binding
+        :cc
+        (cc/C)
+        [(ptr i8) Key (ptr i32)]
+        (-> bool))
+
 (extern ghostty_surface_text :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> void))
 
 (extern ghostty_surface_revisable :cc (cc/C) [(ptr i8)] (-> bool))

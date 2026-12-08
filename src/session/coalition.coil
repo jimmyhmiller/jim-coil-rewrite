@@ -1,0 +1,39 @@
+(module jim.session.coalition)
+(import "coil.cc" :as cc)
+(import "coil.os" :as os)
+(import "coil.primitive" :as p)
+
+;;; Holds a terminal service's coalition, so that a force quit of a program run in the
+;;; terminal ends that program and not the terminal: see "holding a service's coalition"
+;;; in transport.coil. A service starts this before its shell. It checks in with
+;;; LaunchServices, which makes it the app the coalition is filed under, reports the
+;;; check-in's status as four bytes on standard output, and then holds the coalition until
+;;; standard input, which the service never writes, ends with the service.
+
+(defstruct ProcessSerialNumber [(high u32) (low u32)])
+
+;;; Registers this process with LaunchServices to give it a process serial number. Being
+;;; outside any bundle's Contents/MacOS, it registers as a background-only app of its own.
+(extern GetCurrentProcess :cc (cc/C) [(ptr ProcessSerialNumber)] (-> i32))
+
+(extern read :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
+
+(extern write :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
+
+(extern close :cc (cc/C) [i32] (-> i32))
+
+(const EINTR 4)
+
+(defn main [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
+  (let [(mut process) (zeroed ProcessSerialNumber)
+        (mut status) (GetCurrentProcess (mut process))
+        (mut byte) (: 0 i8)
+        (mut holding) true]
+    (write (: 1 i32) (p/cast (ptr i8) (mut status)) (: 4 isize))
+    (close (: 1 i32))
+    (while (load holding)
+      (let [got (read (: 0 i32) (p/cast (ptr i8) (mut byte)) (: 1 isize))]
+        (when (or (= got (: 0 isize))
+                  (and (< got (: 0 isize)) (!= (os/errno) EINTR)))
+          (set! holding false))))
+    (if (= (load status) (: 0 i32)) 0 1)))

@@ -1,0 +1,651 @@
+(module jim.jimc.review)
+(import "coil.alloc" :as alloc)
+(import "coil.arraylist" :use *)
+(import "coil.fs" :as fs)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+(import "jim.jimc.line" :use *)
+(import "jim.jimc.repo" :use *)
+(import "jim.remote-wire" :as wire)
+(import "jim.widget-kit.json" :as kit-json)
+
+;;; `jimc review`: review threads on a repository's code, kept here rather than on any
+;;; forge, between the person and the agents working with them. Each repository's
+;;; threads are one file, ~/.jim-coil/reviews/<key>.json, where the key is a hash of
+;;; its canonical root. A thread anchors to a file and line, and keeps the lines around
+;;; it so that `reanchor` can find it again after edits. One it can't find is marked
+;;; stale, never dropped. Files are replaced whole, by renaming a finished copy, so a
+;;; widget watching the directory never reads half of one.
+
+(const USAGE
+       "usage: jimc review <command> [flags]    (every reply is one line of JSON)
+
+  list     [--repo P] [--status open|resolved|all] [--file F] [--all-repos]
+           (--all-repos, or running outside any repository, lists every repository's)
+  show     --id N [--repo P]
+  add      --file F --line N --body TEXT [--base-ref REF] [--author user|agent:NAME]
+           [--repo P]
+  reply    --id N --body TEXT [--author user|agent:NAME] [--repo P]
+  resolve  --id N [--reopen] [--repo P]
+  reanchor [--repo P]                      find each thread's line again after edits
+
+The author is user unless --author says otherwise. P defaults to the repository
+holding this directory. F is relative to the repository's root.
+")
+
+;;; How many lines of context an anchor keeps on each side.
+(const ANCHOR-CONTEXT 2)
+
+;;; How far from its old line reanchor looks for an anchor's line.
+(const SEARCH-RADIUS 50)
+
+(defstruct Reply-Entry
+  [(id i64)
+   (author (slice u8))
+   (body (slice u8))
+   (ts i64)])
+
+;;; AUTHOR is "user" or "agent:NAME", as the command line spells it.
+(defstruct Thread
+  [(id i64)
+   (repo (slice u8))
+   (base-ref (slice u8))
+   (file (slice u8))
+   (line i64)
+   (before (ArrayList (slice u8)))
+   (context-line (slice u8))
+   (after (ArrayList (slice u8)))
+   (open bool)
+   (stale bool)
+   (author (slice u8))
+   (body (slice u8))
+   (replies (ArrayList Reply-Entry))
+   (created i64)
+   (updated i64)])
+
+(defstruct Store [(next-id i64) (threads (ArrayList Thread))])
+
+(defn store-new [] (-> Store)
+  (Store :next-id 1 :threads (ArrayList::new [Thread] (heap))))
+
+;;; ---- where stores live ----------------------------------------------------------
+
+(defn reviews-dir [] (-> (slice u8))
+  (join3 (home) "/.jim-coil/reviews" ""))
+
+;;; Make the reviews directory and its parent. False if it isn't there afterwards.
+(defn ensure-dir! [] (-> bool)
+  (let [parent (join3 (home) "/.jim-coil" "")
+        dir (reviews-dir)]
+    (when (not (exists? parent)) (fs/create-dir (heap) parent 448) 0)
+    (when (not (exists? dir)) (fs/create-dir (heap) dir 448) 0)
+    (exists? dir)))
+
+(defn store-path [(root (slice u8))] (-> (slice u8))
+  (join3 (reviews-dir) "/" (join3 (repo-key root) ".json" "")))
+
+;;; ---- reading a store ------------------------------------------------------------
+
+(defn text-of [(r (ptr kit-json/Reply)) (i i64) (key (slice u8))]
+  (-> (slice u8))
+  (let [(mut out) (ArrayList::new [u8] (heap))]
+    (kit-json/field-into! r i key (mut out) "")
+    (into-slice (mut out))))
+
+(defn texts-of [(r (ptr kit-json/Reply)) (i i64) (key (slice u8))]
+  (-> (ArrayList (slice u8)))
+  (let [list (kit-json/get r i key)
+        (mut out) (ArrayList::new [(slice u8)] (heap))]
+    (for [n 0 (kit-json/count r list)]
+      (let [(mut text) (ArrayList::new [u8] (heap))]
+        (kit-json/string-into! r (kit-json/nth r list n) (mut text))
+        (push! (mut out) (into-slice (mut text)))))
+    out))
+
+;;; {"kind":"user"} or {"kind":"agent","name":N} as "user" or "agent:N".
+(defn author-of [(r (ptr kit-json/Reply)) (i i64)] (-> (slice u8))
+  (let [a (kit-json/get r i "author")]
+    (if (= (text-of r a "kind") "agent")
+        (join3 "agent:" (text-of r a "name") "")
+        "user")))
+
+(defn thread-of [(r (ptr kit-json/Reply)) (i i64)] (-> Thread)
+  (let [anchor (kit-json/get r i "anchor")
+        list (kit-json/get r i "replies")
+        (mut replies) (ArrayList::new [Reply-Entry] (heap))]
+    (for [n 0 (kit-json/count r list)]
+      (let [e (kit-json/nth r list n)]
+        (push! (mut replies)
+               (Reply-Entry
+                 :id (kit-json/field-i64 r e "id" 0)
+                 :author (author-of r e)
+                 :body (text-of r e "body")
+                 :ts (kit-json/field-i64 r e "ts_ms" 0)))))
+    (Thread
+      :id (kit-json/field-i64 r i "id" 0)
+      :repo (text-of r i "repo")
+      :base-ref (text-of r i "base_ref")
+      :file (text-of r anchor "file")
+      :line (kit-json/field-i64 r anchor "line" 1)
+      :before (texts-of r anchor "context_before")
+      :context-line (text-of r anchor "context_line")
+      :after (texts-of r anchor "context_after")
+      :open (!= (text-of r i "status") "resolved")
+      :stale (kit-json/field-bool r i "stale" false)
+      :author (author-of r i)
+      :body (text-of r i "body")
+      :replies replies
+      :created (kit-json/field-i64 r i "created_ms" 0)
+      :updated (kit-json/field-i64 r i "updated_ms" 0))))
+
+(defstruct Loaded [(ok bool) (store Store)])
+
+;;; The store in TEXT. Not ok if TEXT isn't one, such as an old flat file of comments.
+(defn parse-store [(text (slice u8))] (-> Loaded)
+  (let [(mut r) (kit-json/parse text)
+        reply (p/cast (ptr kit-json/Reply) (mut r))
+        root (kit-json/root reply)
+        list (kit-json/get reply root "threads")
+        (mut store) (store-new)
+        ok
+          (and (>= root 0)
+               (>= list 0)
+               (>= (kit-json/get reply root "next_id") 0))]
+    (when ok
+      (set! (.next-id store) (kit-json/field-i64 reply root "next_id" 1))
+      (for [n 0 (kit-json/count reply list)]
+        (push! (mut (.threads store))
+               (thread-of reply (kit-json/nth reply list n))))
+      0)
+    (kit-json/free! reply)
+    (Loaded :ok ok :store store)))
+
+;;; ROOT's store, empty if it has none yet. Not ok, with the reply's error set, if
+;;; the file is there but unreadable, so that saving never writes over it.
+(defn load-store [(root (slice u8)) (r (ptr Reply))] (-> Loaded)
+  (let [path (store-path root)]
+    (if (not (exists? path))
+        (Loaded :ok true :store (store-new))
+        (try (let [text
+                     (try-or! (fs/read-file (heap) path)
+                              (do
+                                (fail! r (join3 "could not read " path ""))
+                                (Loaded :ok false :store (store-new))))]
+               (let [loaded (parse-store text)]
+                 (when (not (.ok loaded))
+                   (fail! r (join3 path " is not a review store" ""))
+                   0)
+                 loaded))))))
+
+;;; ---- writing a store ------------------------------------------------------------
+
+(defn author-json! [(out (ptr (ArrayList u8))) (author (slice u8))] (-> void)
+  (wire/open-object! out "author")
+  (if (starts-with? author "agent:")
+      (do
+        (wire/field-string! out "kind" "agent")
+        (wire/field-string! out "name" (subslice author 6 (len author))))
+      (wire/field-string! out "kind" "user"))
+  (wire/close-object! out))
+
+(defn texts-json! [(out (ptr (ArrayList u8)))
+                   (name (slice u8))
+                   (list (ptr (ArrayList (slice u8))))] (-> void)
+  (wire/open-array! out name)
+  (for [i 0 (len list)]
+    (wire/element-string! out (get list i)))
+  (wire/close-array! out))
+
+(defn store-json [(store (ptr Store))] (-> (slice u8))
+  (let [(mut out) (ArrayList::new [u8] (heap))
+        o (p/cast (ptr (ArrayList u8)) (mut out))]
+    (wire/open-object! o "")
+    (wire/field-i64! o "next_id" (.next-id store))
+    (wire/open-array! o "threads")
+    (for [i 0 (len (.threads store))]
+      (let [t (elem (field store threads) i)]
+        (wire/open-object! o "")
+        (wire/field-i64! o "id" (.id t))
+        (wire/field-string! o "repo" (.repo t))
+        (wire/field-string! o "base_ref" (.base-ref t))
+        (wire/open-object! o "anchor")
+        (wire/field-string! o "file" (.file t))
+        (wire/field-i64! o "line" (.line t))
+        (texts-json! o "context_before" (field t before))
+        (wire/field-string! o "context_line" (.context-line t))
+        (texts-json! o "context_after" (field t after))
+        (wire/close-object! o)
+        (wire/field-string! o "status" (if (.open t) "open" "resolved"))
+        (wire/field-bool! o "stale" (.stale t))
+        (author-json! o (.author t))
+        (wire/field-string! o "body" (.body t))
+        (wire/open-array! o "replies")
+        (for [j 0 (len (.replies t))]
+          (let [e (get (.replies t) j)]
+            (wire/open-object! o "")
+            (wire/field-i64! o "id" (.id e))
+            (author-json! o (.author e))
+            (wire/field-string! o "body" (.body e))
+            (wire/field-i64! o "ts_ms" (.ts e))
+            (wire/close-object! o)))
+        (wire/close-array! o)
+        (wire/field-i64! o "created_ms" (.created t))
+        (wire/field-i64! o "updated_ms" (.updated t))
+        (wire/close-object! o)))
+    (wire/close-array! o)
+    (wire/close-object! o)
+    (wire/push-byte! o (: 10 u8))
+    (into-slice (mut out))))
+
+;;; Replace ROOT's store with STORE: written beside it, then renamed over it.
+(defn save! [(root (slice u8)) (store (ptr Store)) (r (ptr Reply))] (-> bool)
+  (if (not (ensure-dir!))
+      (do (fail! r (join3 "could not make " (reviews-dir) "")) false)
+      (let [path (store-path root)
+            partial (join3 path ".tmp" "")]
+        (match (fs/write-file (heap) partial (store-json store))
+          (Err [_] (do (fail! r (join3 "could not write " partial "")) false))
+          (Ok [_]
+              (match (fs/rename-file (heap) partial path)
+                (Err [_]
+                     (do (fail! r (join3 "could not replace " path "")) false))
+                (Ok [_] true)))))))
+
+;;; ---- anchors --------------------------------------------------------------------
+
+;;; TEXT's lines, without their endings.
+(defn text-lines [(text (slice u8))] (-> (ArrayList (slice u8)))
+  (let [(mut out) (ArrayList::new [(slice u8)] (heap))
+        (mut start) 0]
+    (for [i 0 (len text)]
+      (when (= (get text i) (: 10 u8))
+        (push! (mut out) (without-return (subslice text (load start) i)))
+        (set! start (+ i 1))))
+    (when (< (load start) (len text))
+      (push! (mut out) (without-return (subslice text (load start) (len text)))))
+    out))
+
+(defn without-return [(line (slice u8))] (-> (slice u8))
+  (if (and (> (len line) 0) (= (get line (- (len line) 1)) (: 13 u8)))
+      (subslice line 0 (- (len line) 1))
+      line))
+
+(defn line-at [(lines (ptr (ArrayList (slice u8)))) (i i64)] (-> (slice u8))
+  (if (and (>= i 0) (< i (len lines))) (get lines i) ""))
+
+;;; ---- the reply ------------------------------------------------------------------
+
+(defn thread-json! [(out (ptr (ArrayList u8))) (t (ptr Thread))] (-> void)
+  (wire/field-i64! out "id" (.id t))
+  (wire/field-string! out "repo" (.repo t))
+  (wire/field-string! out "base_ref" (.base-ref t))
+  (wire/field-string! out "file" (.file t))
+  (wire/field-i64! out "line" (.line t))
+  (wire/field-string! out "context_line" (.context-line t))
+  (wire/field-string! out "status" (if (.open t) "open" "resolved"))
+  (wire/field-bool! out "stale" (.stale t))
+  (wire/field-string! out "author" (.author t))
+  (wire/field-string! out "body" (.body t))
+  (wire/open-array! out "replies")
+  (for [j 0 (len (.replies t))]
+    (let [e (get (.replies t) j)]
+      (wire/open-object! out "")
+      (wire/field-i64! out "id" (.id e))
+      (wire/field-string! out "author" (.author e))
+      (wire/field-string! out "body" (.body e))
+      (wire/field-i64! out "ts_ms" (.ts e))
+      (wire/close-object! out)))
+  (wire/close-array! out)
+  (wire/field-i64! out "created_ms" (.created t))
+  (wire/field-i64! out "updated_ms" (.updated t)))
+
+(defn wanted? [(t (ptr Thread)) (status (slice u8)) (file (slice u8))] (-> bool)
+  (and (cond (= status "all") true
+             (= status "resolved") (not (.open t))
+             :else (.open t))
+       (or (= (len file) 0) (= (.file t) file))))
+
+;;; ---- commands -------------------------------------------------------------------
+
+;;; The author --author names, or "" after failing the reply.
+(defn author [(line (ptr Parsed)) (r (ptr Reply))] (-> (slice u8))
+  (let [given (if (flag? line "--author") (flag-value line "--author") "user")]
+    (cond (= given "user") given
+          (and (starts-with? given "agent:") (> (len given) 6)) given
+          (= given "agent:")
+            (do (fail! r "agent author needs a name: agent:<name>") "")
+          :else
+            (do
+              (fail! r
+                     (join3 "bad author '"
+                            given
+                            "': expected 'user' or 'agent:<name>'"))
+              ""))))
+
+;;; --id as a number, or -1 after failing the reply.
+(defn thread-id [(line (ptr Parsed)) (r (ptr Reply))] (-> i64)
+  (cond (not (flag? line "--id")) (do (fail! r "--id is required") -1)
+        (not (integer? (flag-value line "--id"))) (do (fail! r "bad --id") -1)
+        :else (integer-of (flag-value line "--id"))))
+
+;;; The index of thread ID in STORE, or -1 after failing the reply.
+(defn thread-index [(store (ptr Store)) (id i64) (r (ptr Reply))] (-> i64)
+  (let [(mut found) -1]
+    (for [i 0 (len (.threads store))]
+      (when (= (.id (get (.threads store) i)) id) (set! found i)))
+    (when (< (load found) 0)
+      (fail! r (join3 "no thread " (decimal id) " for this repo"))
+      0)
+    (load found)))
+
+(defn list! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [status (if (flag? line "--status") (flag-value line "--status") "open")
+        file (if (flag? line "--file") (flag-value line "--file") "")
+        in-repo
+          (if (flag? line "--repo")
+              true
+              (> (len (root-of (working-directory))) 0))
+        out (field r out)]
+    (if (or (flag? line "--all-repos") (not in-repo))
+        (do
+          ;; Every repository's threads, for an inbox of reviews.
+          (wire/open-array! out "threads")
+          (when (exists? (reviews-dir))
+            (let [names (store-names)]
+              (for [i 0 (len names)]
+                (try (let [text
+                             (try-or! (fs/read-file (heap)
+                                                    (join3 (reviews-dir)
+                                                           "/"
+                                                           (get names i)))
+                                      (do))]
+                       (let [loaded (parse-store text)
+                             (mut store) (.store loaded)]
+                         (when (.ok loaded)
+                           (for [j 0 (len (.threads store))]
+                             (let [t (elem (field store threads) j)]
+                               (when (wanted? t status file)
+                                 (wire/open-object! out "")
+                                 (thread-json! out t)
+                                 (wire/close-object! out))))
+                           0)
+                         (do)))))
+              0))
+          (wire/close-array! out))
+        (let [root (resolve-repo line r)]
+          (when (not (failed? r))
+            (let [loaded (load-store root r)
+                  (mut store) (.store loaded)]
+              (when (.ok loaded)
+                (wire/open-array! out "threads")
+                (for [j 0 (len (.threads store))]
+                  (let [t (elem (field store threads) j)]
+                    (when (wanted? t status file)
+                      (wire/open-object! out "")
+                      (thread-json! out t)
+                      (wire/close-object! out))))
+                (wire/close-array! out)
+                0)
+              0))
+          (do)))))
+
+;;; The names of the store files in the reviews directory.
+(defn store-names [] (-> (ArrayList (slice u8)))
+  (let [(mut out) (ArrayList::new [(slice u8)] (heap))
+        listing (directory-names (reviews-dir))]
+    (for [i 0 (len listing)]
+      (let [name (get listing i)]
+        (when (and (> (len name) 5)
+                   (= (subslice name (- (len name) 5) (len name)) ".json"))
+          (push! (mut out) name))))
+    out))
+
+(defn directory-names [(dir (slice u8))] (-> (ArrayList (slice u8)))
+  (try (let [names
+               (try-or! (fs/Directory::list (heap) dir)
+                        (ArrayList::new [(slice u8)] (heap)))]
+         names)))
+
+(defn show! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        id (thread-id line r)]
+    (when (not (failed? r))
+      (let [loaded (load-store root r)
+            (mut store) (.store loaded)]
+        (when (.ok loaded)
+          (let [at (thread-index (mut store) id r)]
+            (when (>= at 0)
+              (wire/open-object! (field r out) "thread")
+              (thread-json! (field r out) (elem (mut (.threads store)) at))
+              (wire/close-object! (field r out))
+              0)
+            0))
+        0))
+    (do)))
+
+(defn add! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        file
+          (if (flag? line "--file")
+              (flag-value line "--file")
+              (do (fail! r "--file is required (repo-relative)") ""))
+        number
+          (cond (not (flag? line "--line"))
+                  (do (fail! r "--line is required") 0)
+                (not (integer? (flag-value line "--line")))
+                  (do (fail! r "bad --line") 0)
+                :else (integer-of (flag-value line "--line")))
+        body
+          (if (flag? line "--body")
+              (flag-value line "--body")
+              (do (fail! r "--body is required") ""))
+        who (author line r)]
+    (when (not (failed? r))
+      (let [loaded (load-store root r)
+            (mut store) (.store loaded)]
+        (when (.ok loaded)
+          ;; The file as it is now gives the anchor its context. A file that isn't
+          ;; there gives none.
+          (let [(mut lines) (text-lines (read-or-empty (join3 root "/" file)))
+                at (if (> number 0) (- number 1) 0)
+                (mut before) (ArrayList::new [(slice u8)] (heap))
+                (mut after) (ArrayList::new [(slice u8)] (heap))
+                id (if (> (.next-id store) 1) (.next-id store) 1)
+                now (now-ms)]
+            (for [i
+                  (if (> at ANCHOR-CONTEXT) (- at ANCHOR-CONTEXT) 0)
+                  (if (< at (len lines)) at (len lines))]
+              (push! (mut before) (get lines i)))
+            (for [i (+ at 1) (+ at 1 ANCHOR-CONTEXT)]
+              (when (< i (len lines)) (push! (mut after) (get lines i))))
+            (set! (.next-id store) (+ id 1))
+            (push! (mut (.threads store))
+                   (Thread
+                     :id id
+                     :repo (canonical root)
+                     :base-ref
+                       (if (flag? line "--base-ref")
+                           (flag-value line "--base-ref")
+                           "working")
+                     :file file
+                     :line number
+                     :before before
+                     :context-line (line-at (mut lines) at)
+                     :after after
+                     :open true
+                     :stale false
+                     :author who
+                     :body body
+                     :replies (ArrayList::new [Reply-Entry] (heap))
+                     :created now
+                     :updated now))
+            (when (save! root (mut store) r)
+              (wire/field-i64! (field r out) "id" id)
+              0)
+            0))
+        0))
+    (do)))
+
+(defn reply! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        id (thread-id line r)
+        body
+          (if (flag? line "--body")
+              (flag-value line "--body")
+              (do (fail! r "--body is required") ""))
+        who (author line r)]
+    (when (not (failed? r))
+      (let [loaded (load-store root r)
+            (mut store) (.store loaded)]
+        (when (.ok loaded)
+          (let [at (thread-index (mut store) id r)]
+            (when (>= at 0)
+              (let [t (elem (field store threads) at)
+                    (mut next) 0
+                    now (now-ms)]
+                (for [j 0 (len (.replies t))]
+                  (when (> (.id (get (.replies t) j)) (load next))
+                    (set! next (.id (get (.replies t) j)))))
+                (push! (mut (.replies t))
+                       (Reply-Entry
+                         :id (+ (load next) 1)
+                         :author who
+                         :body body
+                         :ts now))
+                (set! (.updated t) now)
+                (when (save! root (mut store) r)
+                  (wire/field-i64! (field r out) "id" id)
+                  0)
+                0))
+            0))
+        0))
+    (do)))
+
+(defn resolve! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)
+        id (thread-id line r)
+        reopen (flag? line "--reopen")]
+    (when (not (failed? r))
+      (let [loaded (load-store root r)
+            (mut store) (.store loaded)]
+        (when (.ok loaded)
+          (let [at (thread-index (mut store) id r)]
+            (when (>= at 0)
+              (let [t (elem (field store threads) at)]
+                (set! (.open t) reopen)
+                (set! (.updated t) (now-ms))
+                (when (save! root (mut store) r)
+                  (wire/field-i64! (field r out) "id" id)
+                  (wire/field-string! (field r out)
+                                      "status"
+                                      (if reopen "open" "resolved"))
+                  0)
+                0))
+            0))
+        0))
+    (do)))
+
+;;; How many of T's context lines around line I of LINES are still there.
+(defn score [(t (ptr Thread)) (lines (ptr (ArrayList (slice u8)))) (i i64)]
+  (-> i64)
+  (let [(mut s) 0
+        before (len (.before t))]
+    (for [k 0 before]
+      (when (= (line-at lines (- i (- before k))) (get (.before t) k))
+        (set! s (+ (load s) 1))))
+    (for [k 0 (len (.after t))]
+      (when (= (line-at lines (+ i k 1)) (get (.after t) k))
+        (set! s (+ (load s) 1))))
+    (load s)))
+
+(defn matches? [(t (ptr Thread)) (lines (ptr (ArrayList (slice u8)))) (i i64)]
+  (-> bool)
+  (and (>= i 0) (< i (len lines)) (= (get lines i) (.context-line t))))
+
+;;; Find T's line in LINES again: where it was if it is still there, else the nearest
+;;; place within SEARCH-RADIUS lines whose line matches, ties going to the one whose
+;;; context matches best. Stale if there is none.
+(defn reanchor-thread! [(t (ptr Thread)) (lines (ptr (ArrayList (slice u8))))]
+  (-> void)
+  (when (> (len (.context-line t)) 0)
+    (let [old (if (> (.line t) 0) (- (.line t) 1) 0)]
+      (if (matches? t lines old)
+          (set! (.stale t) false)
+          (let [(mut best) -1
+                (mut best-score) -1]
+            (block :found
+              (for [d 1 (+ SEARCH-RADIUS 1)]
+                (for [side 0 2]
+                  (let [i (if (= side 0) (- old d) (+ old d))]
+                    (when (matches? t lines i)
+                      (let [s (score t lines i)]
+                        (when (> s (load best-score))
+                          (set! best i)
+                          (set! best-score s))))))
+                ; The nearest match wins once a ring further has had its chance.
+                (when (and (>= (load best) 0)
+                           (< (absolute (- (load best) old)) d))
+                  (return-from :found 0)))
+              0)
+            (if (>= (load best) 0)
+                (do (set! (.line t) (+ (load best) 1)) (set! (.stale t) false))
+                (set! (.stale t) true)))))
+    0)
+  (do))
+
+(defn absolute [(n i64)] (-> i64)
+  (if (< n 0) (- 0 n) n))
+
+(defn reanchor! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
+  (let [root (resolve-repo line r)]
+    (when (not (failed? r))
+      (let [loaded (load-store root r)
+            (mut store) (.store loaded)]
+        (when (.ok loaded)
+          (let [(mut stale) 0]
+            (for [i 0 (len (.threads store))]
+              (let [t (elem (field store threads) i)
+                    (mut lines)
+                      (text-lines (read-or-empty (join3 root "/" (.file t))))]
+                (reanchor-thread! t (mut lines))
+                (when (.stale t) (set! stale (+ (load stale) 1)))))
+            (when (save! root (mut store) r)
+              (wire/field-i64! (field r out) "threads" (len (.threads store)))
+              (wire/field-i64! (field r out) "stale" (load stale))
+              0)
+            0))
+        0))
+    (do)))
+
+(defn usage! [] (-> i64)
+  (print! (: 2 i32) USAGE)
+  2)
+
+(defn run! [(verb (slice u8))] (-> i64)
+  (if (or (= verb "") (= verb "help") (= verb "--help") (= verb "-h"))
+      (if (= verb "") (usage!) (do (print! (: 1 i32) USAGE) 0))
+      (let [(mut line)
+              (parse-from 3
+                          "--repo --status --file --id --line --body --base-ref --author"
+                          "--all-repos --reopen")
+            l (p/cast (ptr Parsed) (mut line))
+            (mut r) (reply-new)
+            reply (p/cast (ptr Reply) (mut r))]
+        (cond (> (len (.problem line)) 0) (fail! reply (.problem line))
+              (> (word-count l) 0)
+                (fail! reply
+                       (join3 "review "
+                              verb
+                              " takes no words, only flags: see jimc review help"))
+              (= verb "list") (list! l reply)
+              (= verb "show") (show! l reply)
+              (= verb "add") (add! l reply)
+              (= verb "reply") (reply! l reply)
+              (= verb "resolve") (resolve! l reply)
+              (= verb "reanchor") (reanchor! l reply)
+              :else
+                (fail! reply
+                       (join3 "unknown subcommand '"
+                              verb
+                              "' (see jimc review help)")))
+        (finish! reply))))

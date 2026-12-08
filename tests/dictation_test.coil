@@ -276,7 +276,7 @@
         (core/session-free! state)
         (do))))
 
-(deftest the-level-reads-as-original-jims-meter-does
+(deftest the-level-runs-from-minus-sixty-db-to-full-scale
   (let [(mut samples) (zeroed (array f32 4))
         data (p/cast (ptr f32) (mut samples))]
     (assert (= (core/level-of data 0) (: 0.0 f32)))

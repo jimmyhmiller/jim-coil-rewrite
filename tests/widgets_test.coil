@@ -5,6 +5,8 @@
 (import "coil.slice" :use *)
 (import "coil.fs" :as fs)
 (import "coil.str" :use [StrBuf])
+(import "coil.str" :as cs)
+(import "coil.primitive" :as p)
 (import "jim.widget-api" :as api)
 (import "jim.widgets" :as widgets)
 (import "coil.time" :as time)
@@ -77,6 +79,7 @@
   (assert (boots? "branches"))
   (assert (boots? "diff"))
   (assert (boots? "diffwall"))
+  (assert (boots? "run"))
   (widgets/set-cache! true))
 
 (defn probe-source [(label (slice u8)) (extra bool)] (-> (slice u8))
@@ -1121,4 +1124,141 @@
     (assert (widgets/render! r 400.0 300.0 0.0))
     (assert (not (has-text? r "Reading…")))
     (assert (= (len (widgets/diagnostic r)) 0))
+    (widgets/free! r)))
+
+;;; ---- the run widget ---------------------------------------------------------------
+
+(extern setenv :cc (cc/C) [(ptr i8) (ptr i8) i32] (-> i32))
+
+(extern getcwd :cc (cc/C) [(ptr i8) u64] (-> (ptr i8)))
+
+(extern chmod :cc (cc/C) [(ptr i8) u16] (-> i32))
+
+;;; A stand-in for the person's shell, so these tests don't depend on their startup
+;;; files: it writes how it was started to ARGS, then runs the command it was given.
+;;; The command runs in /tmp, so both paths are absolute.
+(defn fake-shell-dir [] (-> (slice u8))
+  (let [(mut b) (StrBuf::new (alloc/malloc-allocator))
+        (mut here) (zeroed (array i8 1024))]
+    (getcwd (p/cast (ptr i8) (mut here)) (: 1024 u64))
+    (push-str! (mut b) (cs/from-cstr (p/cast (ptr i8) (mut here))))
+    (push-str! (mut b) "/build/widget-tests")
+    (str b)))
+
+(defn fake-shell-args [] (-> (slice u8))
+  (let [(mut b) (StrBuf::new (alloc/malloc-allocator))]
+    (push-str! (mut b) (fake-shell-dir))
+    (push-str! (mut b) "/fake-shell-args")
+    (str b)))
+
+(defn use-fake-shell! [] (-> void)
+  (let [(mut shell) (StrBuf::new (alloc/malloc-allocator))
+        (mut script) (StrBuf::new (alloc/malloc-allocator))]
+    (push-str! (mut shell) (fake-shell-dir))
+    (push-str! (mut shell) "/fake-shell")
+    (push-str! (mut script) "#!/bin/sh\nprintf '%s ' \"$@\" > '")
+    (push-str! (mut script) (fake-shell-args))
+    (push-str! (mut script) "'\nshift 3\nexec /bin/sh -c \"$1\"\n")
+    (assert (try (let [_
+                         (try-or! (fs/write-file (alloc/malloc-allocator)
+                                                 (str shell)
+                                                 (str script))
+                                  false)]
+                   true)))
+    (let [path (cs/to-cstr (alloc/malloc-allocator) (str shell))]
+      (chmod path (: 493 u16))
+      (setenv c"SHELL" path 1))
+    (do)))
+
+(defn run-in [(args (slice u8))] (-> (ptr widgets/Runtime))
+  (use-fake-shell!)
+  (let [r (widgets/create "run" "/tmp" args)]
+    (widgets/reload! r)
+    (assert (widgets/settle! r))
+    (assert (widgets/render! r 600.0 500.0 0.0))
+    r))
+
+(defn run-title [(r (ptr widgets/Runtime))] (-> (slice u8))
+  (api/title (field r ui)))
+
+;;; The run widget's log, a read-only text area, so it can be selected and copied.
+(defn run-log [(r (ptr widgets/Runtime))] (-> (slice u8))
+  (let [ui (field r ui)
+        at (find-id r "log")]
+    (assert (>= at 0))
+    (let [n (api/node ui at)]
+      (assert (= (.kind n) api/TEXTAREA))
+      (assert (.readonly n))
+      (api/node-text ui n))))
+
+;;; Tick R until its title starts with PREFIX, for at most ten seconds.
+(defn run-until! [(r (ptr widgets/Runtime)) (prefix (slice u8))] (-> bool)
+  (let [(mut waited) 0]
+    (while (and (< (load waited) 1000)
+                (not (and (>= (len (run-title r)) (len prefix))
+                          (= (subslice (run-title r) 0 (len prefix)) prefix))))
+      (widgets/tick! r 0.01)
+      (assert (widgets/render! r 600.0 500.0 0.0))
+      (usleep (: 10000 u32))
+      (set! waited (+ (load waited) 1)))
+    (< (load waited) 1000)))
+
+;;; The log shows what a terminal would: colors gone, a carriage return rewriting its
+;;; line.
+(deftest the-run-widget-runs-its-command-and-shows-the-output
+  (let [r
+          (run-in "name=t start=yes printf 'a\\033[31mred\\033[0m\\nprogress 1\\rprogress 2\\nlast'")]
+    (assert (run-until! r "t · succeeded"))
+    (assert (= (run-log r) "ared\nprogress 2\nlast"))
+    ; No clock in it: the status says how the run went, not how long it took.
+    (assert (= (run-title r) "t · succeeded"))
+    (widgets/free! r)))
+
+(deftest the-run-widget-says-how-a-command-failed
+  (let [r (run-in "exit 3")]
+    (assert (= (run-title r) "exit 3"))
+    (click! r "run")
+    (assert (run-until! r "exit 3 · failed with exit code 3"))
+    (widgets/free! r)))
+
+;;; Stop reaches what the command started: the sleep would otherwise keep the output
+;;; open, and the run going, for half a minute.
+(deftest stop-ends-the-command-and-what-it-started
+  (let [r (run-in "name=s start=yes echo up; sleep 30 & wait")]
+    (assert (run-until! r "s · running"))
+    (click! r "stop")
+    (assert (run-until! r "s · stopped"))
+    (widgets/free! r)))
+
+(deftest the-run-widget-takes-orders-on-its-topic
+  (let [r (run-in "name=build echo hi")]
+    (widgets/message! r "run.build" "command echo bye")
+    (widgets/message! r "run.other" "run")
+    (assert (widgets/render! r 600.0 500.0 0.0))
+    (assert (= (run-title r) "build"))
+    (widgets/message! r "run.build" "run")
+    (assert (run-until! r "build · succeeded"))
+    (assert (= (run-log r) "bye\n"))
+    (widgets/free! r)))
+
+(deftest the-run-widget-keeps-its-command-across-a-relaunch
+  (let [r (run-in "name=keep dir=sub echo kept")
+        (mut saved) (api/snapshot-new (alloc/malloc-allocator))]
+    (assert (widgets/save-state! r (mut saved)))
+    (widgets/free! r)
+    (let [again (widgets/create "run" "/tmp" "something else")]
+      (widgets/restore-state! again (load saved))
+      (widgets/reload! again)
+      (assert (widgets/settle! again))
+      (assert (widgets/render! again 600.0 500.0 0.0))
+      (assert (= (run-title again) "keep"))
+      (assert (= (element-text again "command") "echo kept"))
+      (widgets/free! again))))
+
+;;; The command runs in the person's own shell, started as their terminals start it,
+;;; so their PATH and shell setup apply.
+(deftest the-run-widget-uses-the-persons-shell
+  (let [r (run-in "name=sh start=yes true")]
+    (assert (run-until! r "sh · succeeded"))
+    (assert (= (read-text (fake-shell-args)) "-l -i -c true "))
     (widgets/free! r)))

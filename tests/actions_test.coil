@@ -5,7 +5,7 @@
 
 (deftest command-t-opens-terminal-but-plain-t-does-not
   (assert (= (actions/key-action (: 17 u16) (: 1048576 u64)) 0))
-  (assert (= (actions/key-action (: 17 u16) (: 1179648 u64)) 31))
+  (assert (= (actions/key-action (: 17 u16) (: 1179648 u64)) 30))
   (assert (= (actions/key-action (: 17 u16) (: 0 u64)) -1))
   (assert (= (actions/key-action (: 45 u16) (: 1048576 u64)) 0)))
 
@@ -24,15 +24,16 @@
   (assert (>= (actions/score (ns c"É") (ns c"éclair")) 0)))
 
 (deftest the-diff-wall-is-found-by-what-it-is-for
-  (assert (>= (actions/match-score (ns c"diff wall") 32) 0))
-  (assert (>= (actions/match-score (ns c"review") 32) 0))
-  (assert (>= (actions/match-score (ns c"pull request") 32) 0)))
+  (assert (>= (actions/match-score (ns c"diff wall") 31) 0))
+  (assert (>= (actions/match-score (ns c"review") 31) 0))
+  (assert (>= (actions/match-score (ns c"pull request") 31) 0)))
 
-(deftest original-zoom-shortcuts-stay-distinct
+(deftest the-zoom-shortcuts-stay-distinct
   (assert (= (actions/key-action (: 29 u16) (: 1048576 u64)) 3))
   (assert (= (actions/key-action (: 29 u16) (: 1179648 u64)) 2))
   (assert (= (actions/key-action (: 6 u16) (: 1048576 u64)) -1))
-  (assert (= (actions/key-action (: 6 u16) (: 1179648 u64)) 7)))
+  ; ⇧⌘Z is Redo, which text fields take from the Edit menu.
+  (assert (= (actions/key-action (: 6 u16) (: 1179648 u64)) -1)))
 
 (deftest exact-fps-keyword-outranks-scattered-letters
   (assert (> (actions/match-score (ns c"fps") 10)
@@ -62,19 +63,18 @@
   (assert (= (palette/selection-in-view 20 3) 12))
   (assert (= (palette/selection-in-view 7 3) 7)))
 
-(deftest a-pick-is-consumed-exactly-once
-  (let [state (palette/state)]
-    (set! (.picked state) 2)
-    (assert (= (palette/take-pick!) 2))
-    (assert (= (palette/take-pick!) -1))))
-
 (deftest the-editor-is-found-without-opening-a-widget
-  (assert (>= (actions/match-score (ns c"editor") 33) 0))
-  (assert (>= (actions/match-score (ns c"edit") 34) 0))
-  (assert (>= (actions/match-score (ns c"note") 34) 0))
-  (assert (>= (actions/match-score (ns c"open file") 33) 0))
+  (assert (>= (actions/match-score (ns c"editor") 32) 0))
+  (assert (>= (actions/match-score (ns c"edit") 33) 0))
+  (assert (>= (actions/match-score (ns c"note") 33) 0))
+  (assert (>= (actions/match-score (ns c"open file") 32) 0))
   ; Typing "editor" ranks both above opening a widget by name.
-  (assert (> (actions/match-score (ns c"editor") 33)
+  (assert (> (actions/match-score (ns c"editor") 32)
              (actions/match-score (ns c"editor") 28)))
-  (assert (> (actions/match-score (ns c"editor") 34)
+  (assert (> (actions/match-score (ns c"editor") 33)
              (actions/match-score (ns c"editor") 28))))
+
+(deftest a-command-runner-is-found-by-what-it-does
+  (assert (>= (actions/match-score (ns c"run") 34) 0))
+  (assert (>= (actions/match-score (ns c"test") 34) 0))
+  (assert (>= (actions/match-score (ns c"build") 34) 0)))

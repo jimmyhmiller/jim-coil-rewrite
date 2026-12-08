@@ -7,9 +7,14 @@ with neither (see src/runtime.coil):
 
   Contents/MacOS/jim-coil      the app; built with `jit = "native"`, so its widget
                                JIT links no LLVM
+  Contents/MacOS/jim-session   the terminal service
+  Contents/Helpers/jim-coalition
+                               holds each service's coalition; kept out of
+                               Contents/MacOS, where LaunchServices would take it
+                               for the app
   Contents/Frameworks/         any libraries the app links that macOS lacks
                                (none today, so it is left out)
-  Contents/Resources/root/     Coil.toml, src/, widgets/, config/, build/jimc,
+  Contents/Resources/root/     Coil.toml, src/, widgets/, config/, build/bin/jimc,
                                build/widget-cache (widgets built ahead of time)
                                and Ghostty's resources: copied to Application
                                Support on first launch, where Jim works
@@ -152,6 +157,9 @@ def main():
     shutil.copy2(ROOT / 'build/JimCoil.app/Contents/MacOS/jim-coil', app_binary)
     service_binary = contents / 'MacOS/jim-session'
     shutil.copy2(ROOT / 'build/jim-session', service_binary)
+    (contents / 'Helpers').mkdir()
+    holder_binary = contents / 'Helpers/jim-coalition'
+    shutil.copy2(ROOT / 'build/jim-coalition', holder_binary)
 
     root = contents / 'Resources/root'
     root.mkdir(parents=True)
@@ -160,7 +168,8 @@ def main():
     for name in ['src', 'widgets', 'config']:
         shutil.copytree(ROOT / name, root / name)
     (root / 'build/ghostty').mkdir(parents=True)
-    shutil.copy2(ROOT / 'build/jimc', root / 'build/jimc')
+    (root / 'build/bin').mkdir(parents=True)
+    shutil.copy2(ROOT / 'build/bin/jimc', root / 'build/bin/jimc')
     # Widgets built ahead of time, which Jim loads instead of compiling them.
     widget_cache = root / 'build/widget-cache'
     widget_cache.mkdir(parents=True)
@@ -186,7 +195,7 @@ def main():
     if libraries:
         add_rpath(app_binary, '@executable_path/../Frameworks')
 
-    # Original Jim's icon (assets/PROVENANCE).
+    # Jim's icon (assets/PROVENANCE).
     shutil.copy2(ROOT / 'assets/icon.icns', contents / 'Resources/icon.icns')
 
     with (contents / 'Info.plist').open('wb') as f:
@@ -202,7 +211,7 @@ def main():
 
     # The app, the service, their libraries and the code in Resources may reach only
     # into the bundle and macOS.
-    for path in [app_binary, service_binary] + libraries:
+    for path in [app_binary, service_binary, holder_binary] + libraries:
         stray = dependencies(path)
         if stray:
             raise SystemExit(str(path) + ' still links ' + ', '.join(stray))
@@ -220,6 +229,8 @@ def main():
         run('codesign', '--force', '--sign', identity, '--timestamp=none', str(path))
     run('codesign', '--force', '--sign', identity, '--timestamp=none',
         '--identifier', 'dev.jim.coil.release', str(service_binary))
+    run('codesign', '--force', '--sign', identity, '--timestamp=none',
+        '--identifier', 'dev.jim.coil.release.coalition', str(holder_binary))
     run('codesign', '--force', '--sign', identity, '--timestamp=none',
         '--identifier', 'dev.jim.coil.release', str(APP))
     run('codesign', '--verify', '--strict', '--deep', str(APP))

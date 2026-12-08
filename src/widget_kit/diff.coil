@@ -215,7 +215,7 @@
           :else 0)
     (do)))
 
-;;; Record counts reported by the source (e.g. jimctl) instead of counting.
+;;; Record counts reported by the source (e.g. jimc) instead of counting.
 (defn set-counts! [(m (ptr Model)) (adds i64) (dels i64)] (-> void)
   (let [f (current m)]
     (set! (.adds f) adds)

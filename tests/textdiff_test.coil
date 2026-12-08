@@ -1,0 +1,85 @@
+(module jim.textdiff-test)
+(import "coil.alloc" :as alloc)
+(import "coil.arraylist" :use *)
+(import "jim.jimc.textdiff" :as td)
+
+;;; N lines "line 1" … "line N", each ending in a newline. N is below 100.
+(defn numbered [(n i64)] (-> (slice u8))
+  (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
+    (for [i 1 (+ n 1)]
+      (extend! (mut out) (data "line ") 5)
+      (when (>= i 10) (push! (mut out) (cast u8 (+ 48 (/ i 10)))))
+      (push! (mut out) (cast u8 (+ 48 (% i 10))))
+      (push! (mut out) (: 10 u8)))
+    (into-slice (mut out))))
+
+(defn kinds [(d (ptr td/Diff)) (h td/Hunk)] (-> (slice u8))
+  (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
+    (for [i 0 (.count h)]
+      (let [k (.kind (td/hunk-line d h i))]
+        (push! (mut out)
+               (cond
+                 (= k td/ADDED) (: 43 u8)
+                 (= k td/REMOVED) (: 45 u8)
+                 :else (: 32 u8)))))
+    (into-slice (mut out))))
+
+(deftest equal-texts-have-no-hunks
+  (let [(mut d) (td/diff (numbered 9) (numbered 9) 3)]
+    (assert (= (len (.hunks d)) 0))
+    (assert (= (.added d) 0))
+    (assert (= (.removed d) 0))))
+
+(deftest a-changed-line-has-three-lines-of-context-each-side
+  (let [(mut d) (td/diff "a\nb\nc\nd\ne\nf\ng\n" "a\nb\nc\nD\ne\nf\ng\n" 3)
+        h (get (.hunks d) 0)]
+    (assert (= (len (.hunks d)) 1))
+    (assert (= (kinds (mut d) h) "   -+   "))
+    (assert (= (.old-start h) 1))
+    (assert (= (.new-start h) 1))
+    (assert (= (.text (td/hunk-line (mut d) h 3)) "d"))
+    (assert (= (.old (td/hunk-line (mut d) h 3)) 4))
+    (assert (= (.new (td/hunk-line (mut d) h 3)) 0))
+    (assert (= (.new (td/hunk-line (mut d) h 4)) 4))
+    (assert (= (.added d) 1))
+    (assert (= (.removed d) 1))))
+
+;;; The context after the last change is three lines, however many follow it.
+(deftest the-last-hunk-ends-three-lines-past-its-change
+  (let [(mut d)
+          (td/diff (numbered 20)
+                   "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\n"
+                   3)
+        h (get (.hunks d) 0)]
+    (assert (= (len (.hunks d)) 1))
+    (assert (= (kinds (mut d) h) "   -   "))
+    (assert (= (.old-start h) 10))))
+
+(deftest changes-seven-lines-apart-are-two-hunks-and-six-apart-one
+  (let [(mut apart)
+          (td/diff "1\n2\n3\n4\n5\n6\n7\n8\n9\n"
+                   "X\n2\n3\n4\n5\n6\n7\n8\nY\n"
+                   3)
+        (mut near)
+          (td/diff "1\n2\n3\n4\n5\n6\n7\n8\n" "X\n2\n3\n4\n5\n6\n7\nY\n" 3)]
+    (assert (= (len (.hunks apart)) 2))
+    (assert (= (len (.hunks near)) 1))))
+
+(deftest a-last-line-losing-its-newline-is-a-change
+  (let [(mut d) (td/diff "a\nb\n" "a\nb" 3)
+        h (get (.hunks d) 0)]
+    (assert (= (kinds (mut d) h) " -+"))
+    (assert (= (.text (td/hunk-line (mut d) h 2)) "b"))))
+
+(deftest added-and-removed-texts-are-all-one-side
+  (let [(mut added) (td/diff "" "x\ny\n" 3)
+        (mut removed) (td/diff "x\ny\n" "" 3)]
+    (assert (= (kinds (mut added) (get (.hunks added) 0)) "++"))
+    (assert (= (.old-start (get (.hunks added) 0)) 1))
+    (assert (= (kinds (mut removed) (get (.hunks removed) 0)) "--"))))
+
+;;; Myers finds the fewest changes: moving one line is one removal and one addition.
+(deftest the-diff-is-minimal
+  (let [(mut d) (td/diff "a\nb\nc\nd\ne\n" "b\nc\nd\ne\na\n" 3)]
+    (assert (= (.added d) 1))
+    (assert (= (.removed d) 1))))

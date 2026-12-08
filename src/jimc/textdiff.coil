@@ -1,0 +1,402 @@
+(module jim.jimc.textdiff)
+(import "coil.alloc" :as alloc)
+(import "coil.arraylist" :use *)
+(import "coil.slice" :use *)
+
+;;; Line diffs of two texts: Myers' algorithm in linear space, divided at the middle
+;;; snake, then grouped into hunks with three lines of context, as `git diff` shows them.
+
+(const CONTEXT 0)
+
+(const ADDED 1)
+
+(const REMOVED 2)
+
+;;; One line of a hunk. OLD and NEW are 1-based line numbers, 0 on the side the line
+;;; isn't on. TEXT is without its line ending.
+(defstruct Line [(kind i64) (old i64) (new i64) (text (slice u8))])
+
+;;; Hunk lines are LINES[FIRST, FIRST + COUNT) of the diff. The starts are 1-based,
+;;; where the hunk begins on each side.
+(defstruct Hunk [(old-start i64) (new-start i64) (first i64) (count i64)])
+
+(defstruct Diff
+  [(lines (ArrayList Line))
+   (hunks (ArrayList Hunk))
+   (added i64)
+   (removed i64)])
+
+;;; Lines both texts share: OLD[OLD-AT, +COUNT) is NEW[NEW-AT, +COUNT).
+(defstruct Run [(old i64) (new i64) (count i64)])
+
+;;; The lines of TEXT, each with its ending, so that a last line without one differs
+;;; from the same line with one.
+(defn split-lines [(text (slice u8))] (-> (ArrayList (slice u8)))
+  (let [(mut out) (ArrayList::new [(slice u8)] (alloc/malloc-allocator))
+        (mut start) 0]
+    (for [i 0 (len text)]
+      (when (= (get text i) (: 10 u8))
+        (push! (mut out) (subslice text (load start) (+ i 1)))
+        (set! start (+ i 1))))
+    (when (< (load start) (len text))
+      (push! (mut out) (subslice text (load start) (len text))))
+    out))
+
+;;; LINE without its ending: one newline, and a carriage return before it.
+(defn without-ending [(line (slice u8))] (-> (slice u8))
+  (let [n (len line)
+        lf (and (> n 0) (= (get line (- n 1)) (: 10 u8)))
+        bare (if lf (subslice line 0 (- n 1)) line)
+        m (len bare)]
+    (if (and (> m 0) (= (get bare (- m 1)) (: 13 u8)))
+        (subslice bare 0 (- m 1))
+        bare)))
+
+;;; ---- Myers ----------------------------------------------------------------------
+
+(defstruct Work
+  [(old (slice (slice u8)))
+   (new (slice (slice u8)))
+   ;; Furthest x on each diagonal k, at index k + OFFSET, forward and backward.
+   (forward (ArrayList i64))
+   (backward (ArrayList i64))
+   (offset i64)
+   (runs (ArrayList Run))])
+
+(defn v [(list (ptr (ArrayList i64))) (offset i64) (k i64)] (-> i64)
+  (get list (+ k offset)))
+
+(defn v! [(list (ptr (ArrayList i64))) (offset i64) (k i64) (value i64)]
+  (-> void)
+  (set! list (+ k offset) value))
+
+(defn prefix-length [(w (ptr Work))
+                     (old-lo i64)
+                     (old-hi i64)
+                     (new-lo i64)
+                     (new-hi i64)] (-> i64)
+  (let [(mut n) 0]
+    (while (and (< (+ old-lo (load n)) old-hi)
+                (< (+ new-lo (load n)) new-hi)
+                (= (get (.old w) (+ old-lo (load n)))
+                   (get (.new w) (+ new-lo (load n)))))
+      (set! n (+ (load n) 1)))
+    (load n)))
+
+(defn suffix-length [(w (ptr Work))
+                     (old-lo i64)
+                     (old-hi i64)
+                     (new-lo i64)
+                     (new-hi i64)] (-> i64)
+  (let [(mut n) 0]
+    (while (and (> (- old-hi (load n)) old-lo)
+                (> (- new-hi (load n)) new-lo)
+                (= (get (.old w) (- old-hi (+ (load n) 1)))
+                   (get (.new w) (- new-hi (+ (load n) 1)))))
+      (set! n (+ (load n) 1)))
+    (load n)))
+
+(defn run! [(w (ptr Work)) (old i64) (new i64) (count i64)] (-> void)
+  (when (> count 0)
+    (push! (mut (.runs w))
+           (Run
+             :old old
+             :new new
+             :count count))
+    0)
+  (do))
+
+(defstruct Split [(found bool) (old i64) (new i64)])
+
+(defn absolute [(n i64)] (-> i64)
+  (if (< n 0) (- 0 n) n))
+
+;;; Where the middle snake of the edit graph between OLD[OLD-LO, OLD-HI) and
+;;; NEW[NEW-LO, NEW-HI) starts, found by searching from both corners at once.
+(defn middle-snake [(w (ptr Work))
+                    (old-lo i64)
+                    (old-hi i64)
+                    (new-lo i64)
+                    (new-hi i64)] (-> Split)
+  (let [n (- old-hi old-lo)
+        m (- new-hi new-lo)
+        delta (- n m)
+        odd (= (absolute (% delta 2)) 1)
+        limit (+ (/ (+ n m 1) 2) 1)
+        o (.offset w)
+        f (field w forward)
+        b (field w backward)
+        (mut result)
+          (Split
+            :found false
+            :old 0
+            :new 0)]
+    (v! f o 1 0)
+    (v! b o 1 0)
+    (block :searched
+      (for [d 0 limit]
+        (let [(mut k) d]
+          (while (>= (load k) (- 0 d))
+            (let [kk (load k)
+                  start
+                    (if (or (= kk (- 0 d))
+                            (and (!= kk d)
+                                 (< (v f o (- kk 1)) (v f o (+ kk 1)))))
+                        (v f o (+ kk 1))
+                        (+ (v f o (- kk 1)) 1))
+                  y (- start kk)
+                  advance
+                    (if (and (< start n) (< y m))
+                        (prefix-length w
+                                       (+ old-lo start)
+                                       old-hi
+                                       (+ new-lo y)
+                                       new-hi)
+                        0)]
+              (v! f o kk (+ start advance))
+              (when (and odd
+                         (<= (absolute (- kk delta)) (- d 1))
+                         (>= (+ (v f o kk) (v b o (- 0 (- kk delta)))) n))
+                (set! result
+                      (Split
+                        :found true
+                        :old (+ start old-lo)
+                        :new (+ y new-lo)))
+                (return-from :searched 0)))
+            (set! k (- (load k) 2))))
+        (let [(mut k) d]
+          (while (>= (load k) (- 0 d))
+            (let [kk (load k)
+                  start
+                    (if (or (= kk (- 0 d))
+                            (and (!= kk d)
+                                 (< (v b o (- kk 1)) (v b o (+ kk 1)))))
+                        (v b o (+ kk 1))
+                        (+ (v b o (- kk 1)) 1))
+                  y (- start kk)
+                  advance
+                    (if (and (< start n) (< y m))
+                        (suffix-length w
+                                       old-lo
+                                       (+ old-lo (- n start))
+                                       new-lo
+                                       (+ new-lo (- m y)))
+                        0)
+                  x (+ start advance)
+                  yy (+ y advance)]
+              (v! b o kk x)
+              (when (and (not odd)
+                         (<= (absolute (- kk delta)) d)
+                         (>= (+ (v b o kk) (v f o (- 0 (- kk delta)))) n))
+                (set! result
+                      (Split
+                        :found true
+                        :old (+ (- n x) old-lo)
+                        :new (+ (- m yy) new-lo)))
+                (return-from :searched 0)))
+            (set! k (- (load k) 2)))))
+      0)
+    (load result)))
+
+;;; Record the runs OLD[OLD-LO, OLD-HI) and NEW[NEW-LO, NEW-HI) share, in order.
+(defn conquer! [(w (ptr Work))
+                (old-lo i64)
+                (old-hi i64)
+                (new-lo i64)
+                (new-hi i64)] (-> void)
+  (let [prefix (prefix-length w old-lo old-hi new-lo new-hi)
+        lo-old (+ old-lo prefix)
+        lo-new (+ new-lo prefix)
+        suffix (suffix-length w lo-old old-hi lo-new new-hi)
+        hi-old (- old-hi suffix)
+        hi-new (- new-hi suffix)]
+    (run! w old-lo new-lo prefix)
+    (when (and (< lo-old hi-old) (< lo-new hi-new))
+      (let [split (middle-snake w lo-old hi-old lo-new hi-new)]
+        (when (.found split)
+          (conquer! w lo-old (.old split) lo-new (.new split))
+          (conquer! w (.old split) hi-old (.new split) hi-new)
+          0)
+        0))
+    (run! w hi-old hi-new suffix)))
+
+;;; The runs OLD and NEW share, merged where one follows on from another.
+(defn common-runs [(old (slice (slice u8))) (new (slice (slice u8)))]
+  (-> (ArrayList Run))
+  (let [a (alloc/malloc-allocator)
+        limit (+ (/ (+ (len old) (len new) 1) 2) 1)
+        size (+ (* 2 limit) 3)
+        (mut w)
+          (Work
+            :old old
+            :new new
+            :forward (ArrayList::new [i64] a)
+            :backward (ArrayList::new [i64] a)
+            :offset (+ limit 1)
+            :runs (ArrayList::new [Run] a))
+        (mut merged) (ArrayList::new [Run] a)]
+    (for [i 0 size]
+      (push! (mut (.forward w)) 0)
+      (push! (mut (.backward w)) 0))
+    (conquer! (mut w) 0 (len old) 0 (len new))
+    (for [i 0 (len (.runs w))]
+      (let [r (get (.runs w) i)
+            last (- (len merged) 1)]
+        (if (and (>= last 0)
+                 (= (+ (.old (get merged last)) (.count (get merged last)))
+                    (.old r))
+                 (= (+ (.new (get merged last)) (.count (get merged last)))
+                    (.new r)))
+            (let [joined (get merged last)]
+              (set! (mut merged)
+                    last
+                    (Run
+                      :old (.old joined)
+                      :new (.new joined)
+                      :count (+ (.count joined) (.count r)))))
+            (push! (mut merged) r))))
+    (free! (mut (.forward w)))
+    (free! (mut (.backward w)))
+    (free! (mut (.runs w)))
+    merged))
+
+;;; ---- hunks ----------------------------------------------------------------------
+
+(defn line! [(d (ptr Diff))
+             (kind i64)
+             (old i64)
+             (new i64)
+             (text (slice u8))] (-> void)
+  (push! (mut (.lines d))
+         (Line
+           :kind kind
+           :old old
+           :new new
+           :text (without-ending text))))
+
+;;; Context lines OLD[OLD-AT, +COUNT), which are NEW[NEW-AT, +COUNT).
+(defn context! [(d (ptr Diff))
+                (old (slice (slice u8)))
+                (old-at i64)
+                (new-at i64)
+                (count i64)] (-> void)
+  (for [i 0 count]
+    (line! d CONTEXT (+ old-at i 1) (+ new-at i 1) (get old (+ old-at i)))))
+
+;;; The change between two runs: OLD[OLD-AT, OLD-END) removed, NEW[NEW-AT, NEW-END)
+;;; added.
+(defn change! [(d (ptr Diff))
+               (old (slice (slice u8)))
+               (new (slice (slice u8)))
+               (old-at i64)
+               (old-end i64)
+               (new-at i64)
+               (new-end i64)] (-> void)
+  (for [i old-at old-end]
+    (line! d REMOVED (+ i 1) 0 (get old i)))
+  (for [i new-at new-end]
+    (line! d ADDED 0 (+ i 1) (get new i)))
+  (set! (.removed d) (+ (.removed d) (- old-end old-at)))
+  (set! (.added d) (+ (.added d) (- new-end new-at))))
+
+(defn open-hunk! [(d (ptr Diff)) (old-at i64) (new-at i64)] (-> void)
+  (push! (mut (.hunks d))
+         (Hunk
+           :old-start (+ old-at 1)
+           :new-start (+ new-at 1)
+           :first (len (.lines d))
+           :count 0)))
+
+(defn close-hunk! [(d (ptr Diff))] (-> void)
+  (let [at (- (len (.hunks d)) 1)
+        h (get (.hunks d) at)]
+    (set! (mut (.hunks d))
+          at
+          (Hunk
+            :old-start (.old-start h)
+            :new-start (.new-start h)
+            :first (.first h)
+            :count (- (len (.lines d)) (.first h))))))
+
+;;; OLD-TEXT against NEW-TEXT, with CONTEXT-LINES of context around each change.
+;;; Hunks whose context would touch are one hunk. Line texts point into the texts.
+(defn diff [(old-text (slice u8)) (new-text (slice u8)) (context-lines i64)]
+  (-> Diff)
+  (let [a (alloc/malloc-allocator)
+        (mut old-lines) (split-lines old-text)
+        (mut new-lines) (split-lines new-text)
+        old (slice old-lines)
+        new (slice new-lines)
+        (mut runs) (common-runs old new)
+        (mut d)
+          (Diff
+            :lines (ArrayList::new [Line] a)
+            :hunks (ArrayList::new [Hunk] a)
+            :added 0
+            :removed 0)
+        (mut old-at) 0
+        (mut new-at) 0
+        (mut open) false]
+    ;; A last run ending both texts, so the change before it is handled like any other.
+    (push! (mut runs)
+           (Run
+             :old (len old)
+             :new (len new)
+             :count 0))
+    (for [i 0 (len runs)]
+      (let [r (get runs i)
+            changed (or (< (load old-at) (.old r)) (< (load new-at) (.new r)))]
+        (when changed
+          (when (not (load open))
+            ;; Context before the change: the end of the run before it.
+            (let [lead (min-of context-lines (load old-at))
+                  lead-new (min-of lead (load new-at))]
+              (open-hunk! (mut d)
+                          (- (load old-at) lead-new)
+                          (- (load new-at) lead-new))
+              (context! (mut d)
+                        old
+                        (- (load old-at) lead-new)
+                        (- (load new-at) lead-new)
+                        lead-new)
+              (set! open true)))
+          (change! (mut d)
+                   old
+                   new
+                   (load old-at)
+                   (.old r)
+                   (load new-at)
+                   (.new r)))
+        (let [count (.count r)
+              ;; Nothing changes after a run that reaches the end of both texts.
+              ends
+                (and (= (+ (.old r) count) (len old))
+                     (= (+ (.new r) count) (len new)))]
+          (when (load open)
+            (if (or ends (> count (* 2 context-lines)))
+                (do
+                  (context! (mut d)
+                            old
+                            (.old r)
+                            (.new r)
+                            (min-of context-lines count))
+                  (close-hunk! (mut d))
+                  (set! open false))
+                (context! (mut d) old (.old r) (.new r) count)))
+          (set! old-at (+ (.old r) count))
+          (set! new-at (+ (.new r) count)))))
+    (free! (mut runs))
+    ;; The lines' text lives in the texts themselves, so the line lists can go.
+    (free! (mut old-lines))
+    (free! (mut new-lines))
+    d))
+
+(defn min-of [(a i64) (b i64)] (-> i64)
+  (if (< a b) a b))
+
+(defn free-diff! [(d (ptr Diff))] (-> void)
+  (free! (mut (.lines d)))
+  (free! (mut (.hunks d))))
+
+(defn hunk-line [(d (ptr Diff)) (h Hunk) (i i64)] (-> Line)
+  (get (.lines d) (+ (.first h) i)))

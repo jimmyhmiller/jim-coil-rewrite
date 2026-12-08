@@ -210,9 +210,10 @@
   (if (not (.active spring))
       (.value spring)
       (let [(mut remaining)
-              (cond (< delta-seconds 0.0) 0.0
-                    (> delta-seconds 0.1) 0.1
-                    :else delta-seconds)
+              (cond
+                (< delta-seconds 0.0) 0.0
+                (> delta-seconds 0.1) 0.1
+                :else delta-seconds)
             config (.config spring)]
         (do
           (while (> (load remaining) 0.0000001)

@@ -1,0 +1,255 @@
+(module jim.terminal-typing-test)
+(import "jim.terminal" :as terminal)
+(import "jim.ghostty" :as g)
+(import "jim.native" :use *)
+(import "coil.primitive" :as p)
+(import "coil.alloc" :as alloc)
+(import "coil.cc" :as cc)
+(import "jim.session.transport" :as transport)
+
+;;; Keys typed into a real Ghostty surface, through the view as AppKit hands them over,
+;;; reach the session as the bytes a program in the terminal should read. The surface
+;;; talks to the session over one end of a socket pair; the test reads the other.
+
+(const KEY-A (: 0 u16))
+
+(const KEY-1 (: 18 u16))
+
+(const KEY-RETURN (: 36 u16))
+
+(const KEY-LEFT-SHIFT (: 56 u16))
+
+;;; Wait while the main thread does Ghostty's work, which it is asked for there.
+(defn pump! [(seconds f64)] (-> void)
+  (g/ghostty_app_tick (load (terminal/app-cell)))
+  (msg i64
+       (msg (ptr i8) (class c"NSRunLoop") (sel c"currentRunLoop") [])
+       (sel c"runUntilDate:")
+       [(ptr i8)]
+       (msg (ptr i8)
+            (class c"NSDate")
+            (sel c"dateWithTimeIntervalSinceNow:")
+            [f64]
+            seconds))
+  (do))
+
+(defstruct Rig [(window (ptr i8)) (view (ptr i8)) (peer i32) (have i64)])
+
+(extern socketpair :cc (cc/C) [i32 i32 i32 (ptr i32)] (-> i32))
+
+(extern read :cc (cc/C) [i32 (ptr i8) u64] (-> i64))
+
+(extern write :cc (cc/C) [i32 (ptr i8) u64] (-> i64))
+
+(extern fcntl :cc (cc/C) [i32 i32 ...] (-> i32))
+
+(const F-SETFL 4)
+
+(const O-NONBLOCK 4)
+
+(const INPUT-FRAME (: 2 u32))
+
+;;; Answer as the session service does once a client has attached: the replay is over,
+;;; and the client may send input.
+(defn send-ready! [(fd i32)] (-> void)
+  (let [(mut frame) (zeroed (array u8 13))
+        bytes (p/cast (ptr u8) (mut frame))
+        magic (p/cast u32 transport/MAGIC)]
+    (for [i 0 4]
+      (set! (index bytes i) (p/cast u8 (>> magic (p/cast u32 (* 8 (- 3 i)))))))
+    (set! (index bytes 7) (p/cast u8 transport/JIM-READY))
+    (set! (index bytes 11) (: 1 u8))
+    (write fd (p/cast (ptr i8) bytes) 13)
+    (do)))
+
+(defn u32-at [(bytes (ptr u8)) (at i64)] (-> u32)
+  (| (<< (p/cast u32 (load (index bytes at))) 24)
+     (<< (p/cast u32 (load (index bytes (+ at 1)))) 16)
+     (<< (p/cast u32 (load (index bytes (+ at 2)))) 8)
+     (p/cast u32 (load (index bytes (+ at 3))))))
+
+;;; The input frames' bytes the surface has sent the session so far, once there are
+;;; WANT of them or two seconds pass.
+(defn received [(r (ptr Rig)) (want i64)] (-> (ptr i8))
+  (let [(mut tries) 0
+        (mut buffer) (zeroed (array u8 4096))
+        bytes (p/cast (ptr u8) (mut buffer))
+        out (new c"NSMutableData")]
+    (loop (let [n
+                  (read (.peer r)
+                        (p/cast (ptr i8) (index bytes (.have r)))
+                        (p/cast u64 (- 4096 (.have r))))]
+            (when (> n 0) (set! (.have r) (+ (.have r) n)) 0)
+            (if (or (>= (load tries) 200)
+                    (>= (input-length bytes (.have r)) want))
+                (break)
+                (do (pump! 0.01) (set! tries (+ (load tries) 1))))))
+    (let [(mut at) 0]
+      (loop (if (> (+ (load at) 12) (.have r))
+                (break)
+                (let [kind (u32-at bytes (+ (load at) 4))
+                      length (p/cast i64 (u32-at bytes (+ (load at) 8)))]
+                  (when (= kind INPUT-FRAME)
+                    (msg i64
+                         out
+                         (sel c"appendBytes:length:")
+                         [(ptr i8) u64]
+                         (p/cast (ptr i8) (index bytes (+ (load at) 12)))
+                         (p/cast u64 length))
+                    0)
+                  (set! at (+ (load at) 12 length))))))
+    (msg (ptr i8)
+         (msg (ptr i8)
+              (msg (ptr i8) (class c"NSString") (sel c"alloc") [])
+              (sel c"initWithData:encoding:")
+              [(ptr i8) u64]
+              out
+              (: 4 u64))
+         (sel c"autorelease")
+         [])))
+
+(defn input-length [(bytes (ptr u8)) (have i64)] (-> i64)
+  (let [(mut at) 0
+        (mut total) 0]
+    (loop (if (> (+ (load at) 12) have)
+              (break)
+              (let [length (p/cast i64 (u32-at bytes (+ (load at) 8)))]
+                (when (= (u32-at bytes (+ (load at) 4)) INPUT-FRAME)
+                  (set! total (+ (load total) length))
+                  0)
+                (set! at (+ (load at) 12 length)))))
+    (load total)))
+
+(defn rig [] (-> Rig)
+  (let [app
+          (msg (ptr i8) (class c"NSApplication") (sel c"sharedApplication") [])
+        bounds
+          (Rect
+            :x 0.0
+            :y 0.0
+            :w 400.0
+            :h 200.0)
+        window
+          (msg (ptr i8)
+               (msg (ptr i8) (class c"NSWindow") (sel c"alloc") [])
+               (sel c"initWithContentRect:styleMask:backing:defer:")
+               [Rect u64 u64 i8]
+               bounds
+               (: 1 u64)
+               (: 2 u64)
+               (: 0 i8))
+        (mut fds) (zeroed (array i32 2))]
+    (msg i64 app (sel c"setActivationPolicy:") [i64] 2)
+    (when (= (p/cast i64 (terminal/start!)) 0)
+      (panic "Ghostty did not start"))
+    (when (!= (socketpair 1 1 0 (p/cast (ptr i32) (mut fds))) 0)
+      (panic "no socket pair"))
+    (fcntl (get fds 1) F-SETFL O-NONBLOCK)
+    (let [view
+            (msg (ptr i8)
+                 (msg (ptr i8) (terminal/view-class) (sel c"alloc") [])
+                 (sel c"initWithFrame:")
+                 [Rect]
+                 bounds)
+          t
+            (alloc/box! (alloc/malloc-allocator)
+                        terminal/Terminal
+                        (zeroed terminal/Terminal))
+          (mut config) (g/ghostty_surface_config_new)]
+      (set! (.view t) view)
+      (set! (.marked t) (new c"NSMutableString"))
+      (set! (.accum t) (new c"NSMutableArray"))
+      (objc_setAssociatedObject view
+                                (terminal/association-key)
+                                (p/cast (ptr i8) t)
+                                0)
+      (msg i64
+           (msg (ptr i8) window (sel c"contentView") [])
+           (sel c"addSubview:")
+           [(ptr i8)]
+           view)
+      (set! (.platform-tag config) 1)
+      (set! (.view config) view)
+      (set! (.userdata config) (p/cast (ptr i8) t))
+      (set! (.scale config) 1.0)
+      (set! (.surface t)
+            (g/ghostty_surface_new_session (load (terminal/app-cell))
+                                           (mut config)
+                                           (get fds 0)
+                                           400
+                                           200))
+      (when (= (p/cast i64 (.surface t)) 0)
+        (panic "no surface"))
+      (g/ghostty_surface_set_size (.surface t) 400 200)
+      (msg i8 window (sel c"makeFirstResponder:") [(ptr i8)] view)
+      (send-ready! (get fds 1))
+      (pump! 0.2)
+      (Rig
+        :window window
+        :view view
+        :peer (get fds 1)
+        :have 0))))
+
+(defn key [(r Rig) (type u64) (flags u64) (chars (ptr i8)) (code u16)]
+  (-> (ptr i8))
+  (msg (ptr i8)
+       (class c"NSEvent")
+       (sel c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+       [u64 Point u64 f64 i64 (ptr i8) (ptr i8) (ptr i8) i8 u16]
+       type
+       (Point :x 0.0 :y 0.0)
+       flags
+       1.0
+       (msg i64 (.window r) (sel c"windowNumber") [])
+       (nil)
+       chars
+       chars
+       (: 0 i8)
+       code))
+
+;;; One key pressed and let go, as the application hands it over: a key down goes to
+;;; the key window's views as a possible key equivalent first, and only then, when no
+;;; view takes it, to the view with the keyboard.
+(defn type! [(r Rig) (flags u64) (chars (ptr i8)) (code u16)] (-> void)
+  (let [down (key r terminal/KEY-DOWN-EVENT flags chars code)]
+    ; The window is not key in a test, so the view is asked as it would be if it were.
+    (when (= (terminal/key-equivalent! (.view r) (nil) down) (: 0 i8))
+      (msg i64 (.window r) (sel c"sendEvent:") [(ptr i8)] down)
+      0)
+    (msg i64
+         (.window r)
+         (sel c"sendEvent:")
+         [(ptr i8)]
+         (key r terminal/KEY-UP-EVENT flags chars code))
+    (do)))
+
+(defn same? [(a (ptr i8)) (b (ptr i8))] (-> bool)
+  (!= (msg i8 a (sel c"isEqualToString:") [(ptr i8)] (ns b)) (: 0 i8)))
+
+(defn shift-key! [(r Rig) (down bool)] (-> void)
+  (msg i64
+       (.window r)
+       (sel c"sendEvent:")
+       [(ptr i8)]
+       (key r
+            terminal/FLAGS-CHANGED-EVENT
+            (if down
+                (| terminal/SHIFT-FLAG terminal/LEFT-SHIFT-FLAG)
+                (: 0 u64))
+            (ns c"")
+            KEY-LEFT-SHIFT))
+  (do))
+
+;;; As a person types them: Shift goes down on its own before the key it changes.
+(deftest keys-reach-the-program-as-they-were-typed
+  (let [(mut r) (rig)
+        shift (| terminal/SHIFT-FLAG terminal/LEFT-SHIFT-FLAG)]
+    (type! r (: 0 u64) (ns c"a") KEY-A)
+    (shift-key! r true)
+    (type! r shift (ns c"A") KEY-A)
+    (type! r shift (ns c"!") KEY-1)
+    (shift-key! r false)
+    (type! r (: 0 u64) (ns c"1") KEY-1)
+    (type! r (: 0 u64) (ns c"\r") KEY-RETURN)
+    (let [got (received (mut r) 5)]
+      (assert (same? got c"aA!1\r")))))

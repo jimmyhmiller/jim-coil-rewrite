@@ -422,10 +422,6 @@
 
 (defstruct Timespec [(seconds i64) (nanoseconds i64)])
 
-;;; The launcher's exit status when the original Jim daemon it was asked to adopt
-;;; is gone. Reported as ENOENT, distinct from a service that failed to start.
-(const EXIT-UPSTREAM-GONE 3)
-
 ;;; ---- starting a service through launchd ------------------------------------------
 ;;; Force quitting an app, from the Dock, Cmd-Opt-Esc or the low-memory dialog, sends
 ;;; SIGTERM to every process in its coalition. A child stays in its parent's coalition
@@ -441,6 +437,10 @@
 (extern read :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
 
 (extern unlink :cc (cc/C) [(ptr i8)] (-> i32))
+
+(extern access :cc (cc/C) [(ptr i8) i32] (-> i32))
+
+(const X-OK 1)
 
 (const O-RDONLY-CLOEXEC 16777216)
 
@@ -523,11 +523,12 @@
         length (p/cast i64 (strlen s))]
     (while (and (load ok) (< (load i) length))
       (let [c (byte-at s (load i))]
-        (cond (< c (: 32 u8)) (set! ok false)
-              (= c (: 38 u8)) (set! ok (write-all! fd c"&amp;" 5))
-              (= c (: 60 u8)) (set! ok (write-all! fd c"&lt;" 4))
-              (= c (: 62 u8)) (set! ok (write-all! fd c"&gt;" 4))
-              :else (set! ok (write-all! fd (index s (load i)) 1))))
+        (cond
+          (< c (: 32 u8)) (set! ok false)
+          (= c (: 38 u8)) (set! ok (write-all! fd c"&amp;" 5))
+          (= c (: 60 u8)) (set! ok (write-all! fd c"&lt;" 4))
+          (= c (: 62 u8)) (set! ok (write-all! fd c"&gt;" 4))
+          :else (set! ok (write-all! fd (index s (load i)) 1))))
       (set! i (+ (load i) 1)))
     (load ok)))
 
@@ -628,146 +629,304 @@
 (defn launch! [(executable (ptr i8))
                (path (ptr i8))
                (cwd (ptr i8))
-               (resources (ptr i8))
-               (upstream (ptr i8))] (-> i32)
-  (if (>= (p/cast i64 (strlen path)) 1000)
-      (do (set-errno! ENAMETOOLONG) (: -1 i32))
-      (let [(mut request-bytes) (zeroed (array i8 1200))
-            (mut plist-bytes) (zeroed (array i8 1200))
-            (mut status-bytes) (zeroed (array i8 1200))
-            (mut label-bytes) (zeroed (array i8 1200))
-            (mut domain-bytes) (zeroed (array i8 64))
-            (mut service-bytes) (zeroed (array i8 1400))
-            request (p/cast (ptr i8) (mut request-bytes))
-            plist (p/cast (ptr i8) (mut plist-bytes))
-            status-path (p/cast (ptr i8) (mut status-bytes))
-            label (p/cast (ptr i8) (mut label-bytes))
-            domain (p/cast (ptr i8) (mut domain-bytes))
-            service (p/cast (ptr i8) (mut service-bytes))
-            slash (strrchr path (: 47 i32))
-            name (if (= (p/cast i64 slash) 0) path (index slash 1))
-            argv (p/alloc-stack (array (ptr i8) 7))
-            adopting (!= (p/cast i64 upstream) 0)
-            first (if adopting 3 1)]
-        (snprintf request (: 1200 u64) c"%s.launch" path)
-        (snprintf plist (: 1200 u64) c"%s.plist" path)
-        (snprintf status-path (: 1200 u64) c"%s.launch.status" path)
-        (snprintf label (: 1200 u64) c"dev.jim.coil.session.%s" name)
-        (snprintf domain (: 64 u64) c"gui/%u" (getuid))
-        (snprintf service (: 1400 u64) c"%s/%s" domain label)
-        (set! (index argv 0) executable)
-        (when adopting
-          (set! (index argv 1) c"--adopt")
-          (set! (index argv 2) upstream))
-        (set! (index argv first) path)
-        (set! (index argv (+ first 1)) cwd)
-        (set! (index argv (+ first 2)) resources)
-        (set! (index argv (+ first 3)) (p/cast (ptr i8) 0))
-        (unlink status-path)
-        (let [result
-                (if (not (and (write-request! request
-                                              (p/cast (ptr (ptr i8)) argv))
-                              (write-plist! plist label executable request)))
-                    (do
-                      (log! c"launch-failed step=write errno=%lld"
-                            (p/cast i64 (os/errno))
-                            0
-                            0
-                            0)
-                      (set-errno! EIO)
-                      (: -1 i32))
-                    (let [(mut loaded) (launchctl! c"bootstrap" domain plist)]
-                      ; A job an interrupted launch left behind holds the label.
-                      (when (!= (load loaded) (: 0 i32))
-                        (launchctl! c"bootout" service (p/cast (ptr i8) 0))
-                        (set! loaded (launchctl! c"bootstrap" domain plist)))
-                      (if (!= (load loaded) (: 0 i32))
-                          (do
-                            (log! c"launch-failed step=bootstrap status=%lld errno=%lld"
-                                  (p/cast i64 (load loaded))
-                                  (p/cast i64 (os/errno))
+               (resources (ptr i8))] (-> i32)
+  ;; No executable: the build that held it was deleted while Jim ran.
+  (cond
+    (= (p/cast i64 executable) 0)
+    (do
+      (log! c"launch-failed step=executable missing" 0 0 0 0)
+      (set-errno! ENOENT)
+      (: -1 i32))
+    (< (access executable X-OK) (: 0 i32))
+    (let [saved (os/errno)]
+      (log! c"launch-failed step=executable path=%s errno=%lld"
+            (p/cast i64 executable)
+            (p/cast i64 saved)
+            0
+            0)
+      (set-errno! (p/cast i32 saved))
+      (: -1 i32))
+    (>= (p/cast i64 (strlen path)) 1000)
+    (do (set-errno! ENAMETOOLONG) (: -1 i32))
+    :else
+    (let [(mut request-bytes) (zeroed (array i8 1200))
+          (mut plist-bytes) (zeroed (array i8 1200))
+          (mut status-bytes) (zeroed (array i8 1200))
+          (mut label-bytes) (zeroed (array i8 1200))
+          (mut domain-bytes) (zeroed (array i8 64))
+          (mut service-bytes) (zeroed (array i8 1400))
+          request (p/cast (ptr i8) (mut request-bytes))
+          plist (p/cast (ptr i8) (mut plist-bytes))
+          status-path (p/cast (ptr i8) (mut status-bytes))
+          label (p/cast (ptr i8) (mut label-bytes))
+          domain (p/cast (ptr i8) (mut domain-bytes))
+          service (p/cast (ptr i8) (mut service-bytes))
+          slash (strrchr path (: 47 i32))
+          name (if (= (p/cast i64 slash) 0) path (index slash 1))
+          argv (p/alloc-stack (array (ptr i8) 5))]
+      (snprintf request (: 1200 u64) c"%s.launch" path)
+      (snprintf plist (: 1200 u64) c"%s.plist" path)
+      (snprintf status-path (: 1200 u64) c"%s.launch.status" path)
+      (snprintf label (: 1200 u64) c"dev.jim.coil.session.%s" name)
+      (snprintf domain (: 64 u64) c"gui/%u" (getuid))
+      (snprintf service (: 1400 u64) c"%s/%s" domain label)
+      (set! (index argv 0) executable)
+      (set! (index argv 1) path)
+      (set! (index argv 2) cwd)
+      (set! (index argv 3) resources)
+      (set! (index argv 4) (p/cast (ptr i8) 0))
+      (unlink status-path)
+      (let [result
+              (if (not (and (write-request! request
+                                            (p/cast (ptr (ptr i8)) argv))
+                            (write-plist! plist label executable request)))
+                  (do
+                    (log! c"launch-failed step=write errno=%lld"
+                          (p/cast i64 (os/errno))
+                          0
+                          0
+                          0)
+                    (set-errno! EIO)
+                    (: -1 i32))
+                  (let [(mut loaded) (launchctl! c"bootstrap" domain plist)]
+                    ; A job an interrupted launch left behind holds the label.
+                    (when (!= (load loaded) (: 0 i32))
+                      (launchctl! c"bootout" service (p/cast (ptr i8) 0))
+                      (set! loaded (launchctl! c"bootstrap" domain plist)))
+                    (if (!= (load loaded) (: 0 i32))
+                        (do
+                          (log! c"launch-failed step=bootstrap status=%lld errno=%lld"
+                                (p/cast i64 (load loaded))
+                                (p/cast i64 (os/errno))
+                                0
+                                0)
+                          (set-errno! EIO)
+                          (: -1 i32))
+                        (let [(mut attempts) 0
+                              (mut status) (launcher-status status-path)
+                              (mut delay)
+                                (: (Timespec :seconds 0 :nanoseconds 10000000)
+                                   Timespec)]
+                          (while (and (< (load status) (: 0 i32))
+                                      (< (load attempts) LAUNCH-ATTEMPTS))
+                            (nanosleep (p/cast (ptr i8) (mut delay))
+                                       (p/cast (ptr i8) 0))
+                            (set! status (launcher-status status-path))
+                            (set! attempts (+ (load attempts) 1)))
+                          (launchctl! c"bootout" service (p/cast (ptr i8) 0))
+                          (when (< (load status) (: 0 i32))
+                            (log! c"launch-failed step=wait attempts=%lld"
+                                  (load attempts)
+                                  0
                                   0
                                   0)
-                            (set-errno! EIO)
-                            (: -1 i32))
-                          (let [(mut attempts) 0
-                                (mut status) (launcher-status status-path)
-                                (mut delay)
-                                  (: (Timespec :seconds 0 :nanoseconds 10000000)
-                                     Timespec)]
-                            (while (and (< (load status) (: 0 i32))
-                                        (< (load attempts) LAUNCH-ATTEMPTS))
-                              (nanosleep (p/cast (ptr i8) (mut delay))
-                                         (p/cast (ptr i8) 0))
-                              (set! status (launcher-status status-path))
-                              (set! attempts (+ (load attempts) 1)))
-                            (launchctl! c"bootout" service (p/cast (ptr i8) 0))
-                            (when (< (load status) (: 0 i32))
-                              (log! c"launch-failed step=wait attempts=%lld"
-                                    (load attempts)
-                                    0
-                                    0
-                                    0)
-                              (set-errno! EIO))
-                            (load status)))))
-              saved (os/errno)]
-          (unlink plist)
-          (unlink request)
-          (unlink status-path)
-          (set-errno! (p/cast i32 saved))
-          result))))
+                            (set-errno! EIO))
+                          (load status)))))
+            saved (os/errno)]
+        (unlink plist)
+        (unlink request)
+        (unlink status-path)
+        (set-errno! (p/cast i32 saved))
+        result))))
+
+;;; ---- holding a service's coalition ------------------------------------------------
+;;; Its own coalition is not enough. A force quit ends every process in the coalition
+;;; LaunchServices files as the app's own, and the Dock force quits an app even when Quit
+;;; was chosen. LaunchServices gives a coalition to the first app that checks in from it.
+;;; Nothing else in a service's coalition is an app, so the first program run in the
+;;; terminal that opened a window took the coalition, and quitting that program ended the
+;;; service, the shell and everything else the terminal ran.
+;;;
+;;; So before its shell starts, a service starts jim-coalition, which checks in as an app
+;;; with no window or Dock icon and so holds the coalition. A program run in the terminal
+;;; is then only a member, as one run in Terminal.app is, and a force quit ends that program
+;;; alone. The holder is separate because LaunchServices files a program run from a
+;;; bundle's Contents/MacOS as that bundle's app: the service checking in would make Jim
+;;; seem to be running once per terminal. The service keeps its place there, which gives its
+;;; shells the app's privacy permissions.
+
+(extern _NSGetExecutablePath :cc (cc/C) [(ptr i8) (ptr u32)] (-> i32))
+
+(extern realpath :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+
+(extern strcmp :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+
+(extern pipe :cc (cc/C) [(ptr i32)] (-> i32))
+
+(const EXECUTABLE-CAPACITY 1024)
+
+;;; Where jim-coalition is: beside this program, or in Contents/Helpers when this program
+;;; runs from a bundle's Contents/MacOS. False if this program cannot find itself.
+(defn holder-path! [(out (ptr i8)) (capacity u64)] (-> bool)
+  (let [(mut raw) (zeroed (array i8 1024))
+        (mut real) (zeroed (array i8 1024))
+        (mut size) (: EXECUTABLE-CAPACITY u32)
+        raw-bytes (p/cast (ptr i8) (mut raw))
+        directory (p/cast (ptr i8) (mut real))
+        suffix c"/Contents/MacOS"
+        suffix-length (p/cast i64 (strlen suffix))]
+    (and (= (_NSGetExecutablePath raw-bytes (mut size)) (: 0 i32))
+         (!= (p/cast i64 (realpath raw-bytes directory)) 0)
+         (let [slash (strrchr directory (: 47 i32))]
+           (and (!= (p/cast i64 slash) 0)
+                (do
+                  (set! (index slash 0) (: 0 i8))
+                  (let [length (p/cast i64 (strlen directory))
+                        bundled
+                          (and (>= length suffix-length)
+                               (= (strcmp (index directory
+                                                 (- length suffix-length))
+                                          suffix)
+                                  (: 0 i32)))]
+                    ; From Contents/MacOS to Contents.
+                    (when bundled
+                      (set! (index directory (- length (: 6 i64))) (: 0 i8)))
+                    (let [wrote
+                            (snprintf out
+                                      capacity
+                                      (if bundled
+                                          c"%s/Helpers/jim-coalition"
+                                          c"%s/jim-coalition")
+                                      directory)]
+                      (and (>= wrote (: 0 i32))
+                           (< (p/cast u64 wrote) capacity))))))))))
+
+(defn close-ends! [(ends (ptr i32))] (-> i64)
+  (for [i 0 2]
+    (when (>= (load (index ends i)) (: 0 i32))
+      (close (load (index ends i)))
+      (set! (index ends i) (: -1 i32))))
+  0)
+
+(defn cloexec-pipe! [(ends (ptr i32))] (-> bool)
+  (and (= (pipe ends) (: 0 i32))
+       (>= (fcntl (load (index ends 0)) F-SETFD FD-CLOEXEC) (: 0 i32))
+       (>= (fcntl (load (index ends 1)) F-SETFD FD-CLOEXEC) (: 0 i32))))
+
+;;; Start jim-coalition and wait for its report. Its standard input is a pipe this process
+;;; never writes or closes, so it holds the coalition until this process exits. A terminal
+;;; still works without it, so a failure is recorded rather than fatal: the record names
+;;; what is then at risk. Returns the holder's LaunchServices status, or -1.
+(defn hold-coalition! [] (-> i32)
+  (let [(mut path) (zeroed (array i8 1200))
+        (mut lifeline) (: [(: -1 i32) (: -1 i32)] (array i32 2))
+        (mut report) (: [(: -1 i32) (: -1 i32)] (array i32 2))
+        (mut attributes) (: (p/cast (ptr i8) 0) (ptr i8))
+        (mut actions) (: (p/cast (ptr i8) 0) (ptr i8))
+        (mut pid) (zeroed i32)
+        (mut status) (: -1 i32)
+        argv (p/alloc-stack (array (ptr i8) 2))
+        holder (p/cast (ptr i8) (mut path))
+        lifeline-ends (p/cast (ptr i32) (mut lifeline))
+        report-ends (p/cast (ptr i32) (mut report))
+        step
+          (cond
+            (not (holder-path! holder (: 1200 u64))) c"find"
+            (not (cloexec-pipe! lifeline-ends)) c"pipe"
+            (not (cloexec-pipe! report-ends)) c"pipe"
+            (or (!= (posix_spawnattr_init (mut attributes)) (: 0 i32))
+                (!= (posix_spawn_file_actions_init (mut actions))
+                    (: 0 i32)))
+            c"spawn-setup"
+            :else
+            (do
+              (posix_spawnattr_setflags (mut attributes)
+                                        (p/cast i16
+                                                POSIX-SPAWN-CLOEXEC-DEFAULT))
+              (posix_spawn_file_actions_adddup2 (mut actions)
+                                                (load (index lifeline-ends
+                                                             0))
+                                                (: 0 i32))
+              (posix_spawn_file_actions_adddup2 (mut actions)
+                                                (load (index report-ends
+                                                             1))
+                                                (: 1 i32))
+              (posix_spawn_file_actions_addopen (mut actions)
+                                                (: 2 i32)
+                                                c"/dev/null"
+                                                O-WRONLY-NOCTTY
+                                                (: 0 u16))
+              (set! (index argv 0) holder)
+              (set! (index argv 1) (p/cast (ptr i8) 0))
+              (let [spawn-error
+                      (posix_spawn (mut pid)
+                                   holder
+                                   (p/cast (ptr i8) (mut actions))
+                                   (p/cast (ptr i8) (mut attributes))
+                                   (p/cast (ptr (ptr i8)) argv)
+                                   (load (_NSGetEnviron)))]
+                (posix_spawn_file_actions_destroy (mut actions))
+                (posix_spawnattr_destroy (mut attributes))
+                (close (load (index lifeline-ends 0)))
+                (set! (index lifeline-ends 0) (: -1 i32))
+                (close (load (index report-ends 1)))
+                (set! (index report-ends 1) (: -1 i32))
+                (if (!= spawn-error (: 0 i32))
+                    (do (set-errno! spawn-error) c"spawn")
+                    (let [(mut got) (: -1 isize)]
+                      (set! got
+                            (read (load (index report-ends 0))
+                                  (p/cast (ptr i8) (mut status))
+                                  (: 4 isize)))
+                      (while (and (< (load got) (: 0 isize))
+                                  (= (os/errno) EINTR))
+                        (set! got
+                              (read (load (index report-ends 0))
+                                    (p/cast (ptr i8) (mut status))
+                                    (: 4 isize))))
+                      (cond
+                        (!= (load got) (: 4 isize))
+                        (do (set! status (: -1 i32)) c"report")
+                        (!= (load status) (: 0 i32)) c"check-in"
+                        :else (p/cast (ptr i8) 0)))))))]
+    (let [saved (os/errno)]
+      (close-ends! report-ends)
+      ; Without a holder there is nothing for the lifeline to keep alive.
+      (when (!= (p/cast i64 step) 0) (close-ends! lifeline-ends))
+      (set-errno! (p/cast i32 saved)))
+    (if (= (p/cast i64 step) 0)
+        (log! c"coalition-held holder_pid=%lld coalition=%lld"
+              (p/cast i64 (load pid))
+              (own-coalition)
+              0
+              0)
+        (log! c"coalition-not-held step=%s status=%lld errno=%lld at-risk=a-force-quit-of-a-program-run-here-ends-this-terminal"
+              (p/cast i64 step)
+              (p/cast i64 (load status))
+              (p/cast i64 (os/errno))
+              0))
+    (load status)))
 
 (defn session-open [(executable (ptr i8))
                     (path (ptr i8))
                     (cwd (ptr i8))
                     (resources (ptr i8))] (-> i32)
-  (start-session executable path cwd resources (p/cast (ptr i8) 0)))
-
-;;; Like session-open, but the service fronts the original Jim daemon listening
-;;; at UPSTREAM instead of starting a shell.
-(defn session-adopt [(executable (ptr i8))
-                     (path (ptr i8))
-                     (cwd (ptr i8))
-                     (resources (ptr i8))
-                     (upstream (ptr i8))] (-> i32)
-  (start-session executable path cwd resources upstream))
-
-(defn start-session [(executable (ptr i8))
-                     (path (ptr i8))
-                     (cwd (ptr i8))
-                     (resources (ptr i8))
-                     (upstream (ptr i8))] (-> i32)
   (let [existing (session-connect path)]
     (if (>= existing 0)
         (attach existing)
         (if (and (!= (os/errno) ENOENT) (!= (os/errno) ECONNREFUSED))
             (: -1 i32)
-            (let [adopting (!= (p/cast i64 upstream) 0)
-                  status (launch! executable path cwd resources upstream)]
-              (cond (< status (: 0 i32)) (: -1 i32)
-                    (and adopting
-                         (= status (p/cast i32 (<< EXIT-UPSTREAM-GONE 8))))
-                      (do (set-errno! ENOENT) (: -1 i32))
-                    :else
-                      (let [(mut attempts) 0
-                            (mut delay)
-                              (: (Timespec :seconds 0 :nanoseconds 10000000)
-                                 Timespec)]
-                        (block :connected
-                          (loop (if (>= (load attempts) 200)
-                                    (break (: 0 i32))
-                                    (let [fd (session-connect path)]
-                                      (if (>= fd 0)
-                                          (return-from :connected (attach fd))
-                                          (do
-                                            (nanosleep (p/cast (ptr i8)
-                                                               (mut delay))
-                                                       (p/cast (ptr i8) 0))
-                                            (set! attempts
-                                                  (+ (load attempts) 1)))))))
-                          ; Not ENOENT, which means the daemon is gone.
-                          (set-errno! EIO)
-                          (: -1 i32)))))))))
+            (let [status (launch! executable path cwd resources)]
+              (if (< status (: 0 i32))
+                  (: -1 i32)
+                  (let [(mut attempts) 0
+                        (mut delay)
+                          (: (Timespec :seconds 0 :nanoseconds 10000000)
+                             Timespec)]
+                    (block :connected
+                      (loop (if (>= (load attempts) 200)
+                                (break (: 0 i32))
+                                (let [fd (session-connect path)]
+                                  (if (>= fd 0)
+                                      (return-from :connected (attach fd))
+                                      (do
+                                        (nanosleep (p/cast (ptr i8)
+                                                           (mut delay))
+                                                   (p/cast (ptr i8) 0))
+                                        (set! attempts
+                                              (+ (load attempts) 1)))))))
+                      (set-errno! EIO)
+                      (: -1 i32)))))))))
 
 (defn session-kill [(path (ptr i8))] (-> i32)
   (let [fd (session-connect path)]
@@ -781,31 +940,10 @@
           (close fd)
           result))))
 
-;;; Whether anything answers at PATH. Only for services that tolerate a connection
-;;; that sends nothing: an original Jim daemon would drop its attached client.
+;;; Whether anything answers at PATH.
 (defn session-running? [(path (ptr i8))] (-> bool)
   (let [fd (session-connect path)]
     (if (>= fd 0) (do (close fd) true) false)))
-
-;;; Attach to the service at PATH if one is running, without starting one.
-(defn session-attach [(path (ptr i8))] (-> i32)
-  (let [fd (session-connect path)]
-    (if (>= fd 0) (attach fd) fd)))
-
-;;; The original daemon's Kill message: a big-endian length and bincode variant 4.
-(defn original-kill [(path (ptr i8))] (-> i32)
-  (let [fd (session-connect path)]
-    (if (< fd 0)
-        (if (or (= (os/errno) ENOENT) (= (os/errno) ECONNREFUSED))
-            (: 0 i32)
-            (: -1 i32))
-        (let [(mut frame) (: (zeroed (array i8 5)) (array i8 5))
-              bytes (p/cast (ptr i8) (mut frame))]
-          (put-byte! bytes 3 (: 1 u8))
-          (put-byte! bytes 4 (: 4 u8))
-          (let [result (transfer fd bytes 5 true)]
-            (close fd)
-            result)))))
 
 (defn session-shutdown [(fd i32)] (-> void)
   (shutdown fd SHUT-RDWR))

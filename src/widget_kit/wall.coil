@@ -9,8 +9,7 @@
 (import "jim.widget-kit.json" :as json)
 
 ;;; The diff wall's logic, apart from any window: what to diff, which files to
-;;; keep, how a diff divides into tiles, and where the tiles go. Port of original
-;;; Jim's `jimctl git diff-wall`.
+;;; keep, how a diff divides into tiles, and where the tiles go.
 (const WORKING 0)
 
 (const STAGED 1)
@@ -272,7 +271,7 @@
   (and (or (= (len (.include s)) 0) (any-match? (mut (.include s)) path))
        (not (any-match? (mut (.exclude s)) path))))
 
-;;; What a review comment on this wall is against, as `jimctl review` records it.
+;;; What a review comment on this wall is against, as `jimc review` records it.
 (defn push-base-ref! [(s (ptr Spec)) (out (ptr (ArrayList u8)))] (-> void)
   (cond (= (.source s) RANGE)
           (do
@@ -319,7 +318,7 @@
   (!= (.source s) PR))
 
 ;;; The command that prints this wall's diff, in the repository's top directory.
-;;; Whitespace-only changes are left out, as original Jim's review panes do.
+;;; Whitespace-only changes are left out, since there is nothing in them to review.
 (defn diff-argv! [(s (ptr Spec)) (out (ptr (ArrayList (slice u8))))] (-> void)
   (clear! (mut out))
   (if (= (.source s) PR)
@@ -767,7 +766,7 @@
 
 ;;; ---- review comments -----------------------------------------------------------
 
-;;; The open threads of a `jimctl review list` reply as text to paste to whoever
+;;; The open threads of a `jimc review list` reply as text to paste to whoever
 ;;; will act on them. Empty when there are none. COUNT gets the number of threads.
 (defn push-comments! [(reply (slice u8))
                       (repo (slice u8))

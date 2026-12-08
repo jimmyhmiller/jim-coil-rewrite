@@ -13,13 +13,13 @@
 (import "jim.widget-kit.git-view" :as gv)
 (import "jim.widget-kit.live" :as live)
 
-;;; Interactive staging — `git add -p` as a pane, ported from Jim's stage.ft.
+;;; Interactive staging — `git add -p` as a pane.
 ;;;
 ;;; Two structured diffs per file, index→worktree (unstaged) and HEAD→index
-;;; (staged), from `jimctl git diff --mode …`, shown as hunk stacks with
+;;; (staged), from `jimc git diff --mode …`, shown as hunk stacks with
 ;;; [Stage ↓] / [↑ Unstage] per hunk, whole-file buttons for what hunks cannot
 ;;; express (untracked, renamed, binary), and a commit bar. Hunks are addressed
-;;; by header; jimctl recomputes the diff and answers "stale" when the file
+;;; by header; jimc recomputes the diff and answers "stale" when the file
 ;;; changed underneath, and then we simply refresh.
 
 ;;; One sidebar entry: a path with its unstaged and staged file indices (NONE
@@ -96,19 +96,19 @@
   (set! (.fetched s) true)
   (when (not (proc/running? (field s unstaged-job)))
     (proc/start! (field s unstaged-job)
-                 ["jimctl" "git" "diff" "--repo" (repo s) "--mode" "unstaged"]
+                 ["jimc" "git" "diff" "--repo" (repo s) "--mode" "unstaged"]
                  (repo s)
                  0)
     0)
   (when (not (proc/running? (field s staged-job)))
     (proc/start! (field s staged-job)
-                 ["jimctl" "git" "diff" "--repo" (repo s) "--mode" "staged"]
+                 ["jimc" "git" "diff" "--repo" (repo s) "--mode" "staged"]
                  (repo s)
                  0)
     0)
   (say! s "loading…"))
 
-;;; jimctl's structured diff (files → hunks → lines) into model M, or the
+;;; jimc's structured diff (files → hunks → lines) into model M, or the
 ;;; reason it could not be read into ERROR. Pure, so it can run on a task.
 (defn read-diff! [(raw (slice u8))
                   (m (ptr d/Model))
@@ -332,7 +332,7 @@
           path (entry-path s en)]
       (cond (clicked? e "stgf")
               (mutate! s
-                       ["jimctl"
+                       ["jimc"
                         "git"
                         "stage-file"
                         "--repo"
@@ -342,7 +342,7 @@
                        "staging file…")
             (clicked? e "ustf")
               (mutate! s
-                       ["jimctl"
+                       ["jimc"
                         "git"
                         "unstage-file"
                         "--repo"
@@ -356,7 +356,7 @@
                     j (id-number e "stg:")]
                 (when (and (>= j 0) (< j (.hunks-len f)))
                   (mutate! s
-                           ["jimctl"
+                           ["jimc"
                             "git"
                             "stage-hunk"
                             "--repo"
@@ -374,7 +374,7 @@
                     j (id-number e "ust:")]
                 (when (and (>= j 0) (< j (.hunks-len f)))
                   (mutate! s
-                           ["jimctl"
+                           ["jimc"
                             "git"
                             "unstage-hunk"
                             "--repo"

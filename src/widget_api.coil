@@ -118,6 +118,8 @@
    (wrap bool)
    (clip bool)
    (checked bool)
+   ;; A text field or area that shows its text to read, select and copy.
+   (readonly bool)
    (variant i64)
    (columns i64)
    (rows i64)
@@ -246,6 +248,7 @@
     :wrap false
     :clip false
     :checked false
+    :readonly false
     :variant NORMAL
     :columns 0
     :rows 0
@@ -566,6 +569,14 @@
 ;;; Wrap text to the width it is given instead of one long line.
 (defn wrap! [(ui (ptr Ui))] (-> void)
   (set! (.wrap (styled ui)) true)
+  (do))
+
+;;; Make the input! or textarea! just added read-only: its text can be selected,
+;;; copied and scrolled but not edited, and VALUE always replaces it. A read-only text
+;;; area that is scrolled to its end stays at the end as its text grows, and text added
+;;; to the end keeps the selection.
+(defn readonly! [(ui (ptr Ui))] (-> void)
+  (set! (.readonly (styled ui)) true)
   (do))
 
 ;;; Cut children off at this container's edges.
@@ -890,8 +901,11 @@
 ;;; queries never rewrite the index. `poll` appends any output that is ready to
 ;;; OUT and returns PROCESS-RUNNING, or the exit code once the process has
 ;;; exited and all output has been delivered (-1 when it could not start, minus
-;;; the signal when killed). `release` forgets the handle, stopping the process
-;;; if it still runs; every handle must be released.
+;;; the signal when killed). Each process leads a process group of its own.
+;;; `signal` sends a signal to that group, such as 15 (SIGTERM) or 9 (SIGKILL),
+;;; and keeps the handle, so output up to the exit still arrives. `release`
+;;; forgets the handle, stopping the group if it still runs; every handle must
+;;; be released.
 ;;;
 ;;; Tasks: `start-task` runs TASK's `run` on a Jim worker thread and returns a
 ;;; handle at once; `task-done?` turns true after `run` returned; then call
@@ -906,6 +920,7 @@
     (-> i64))
   (poll [(self (ptr Self)) (process i64) (out (ptr (ArrayList u8)))] (-> i64))
   (release [(self (ptr Self)) (process i64)] (-> void))
+  (signal [(self (ptr Self)) (process i64) (number i64)] (-> void))
   (start-task [(self (ptr Self)) (task (dyn Task))] (-> i64))
   (task-done? [(self (ptr Self)) (task i64)] (-> bool))
   (release-task [(self (ptr Self)) (task i64)] (-> void)))

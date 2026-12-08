@@ -1,0 +1,253 @@
+(module jim.jimc.repo)
+(import "coil.alloc" :as alloc)
+(import "coil.arraylist" :use *)
+(import "coil.cancellation" :as cancellation)
+(import "coil.cc" :as cc)
+(import "coil.fs" :as fs)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+(import "coil.str" :as str)
+(import "coil.subprocess" :as sub)
+(import "coil.time" :as time)
+(import "jim.jimc.line" :use *)
+(import "jim.remote-wire" :as wire)
+
+;;; What `jimc git` and `jimc review` share: running git, finding the repository a
+;;; command is about, and the one line of JSON each prints. They run without the app,
+;;; so widgets can use them for their repository work.
+
+(extern getcwd :cc (cc/C) [(ptr i8) u64] (-> (ptr i8)))
+
+(extern realpath :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+
+(extern free :cc (cc/C) [(ptr i8)] (-> void))
+
+(extern getenv :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+
+;;; Everything git may print is kept: a diff is cut short by nothing.
+(const OUTPUT-LIMIT 1073741824)
+
+(defn heap [] (-> (dyn alloc/Allocator))
+  (alloc/malloc-allocator))
+
+;;; ---- the reply ------------------------------------------------------------------
+
+;;; A command adds its members to OUT, after "ok", or sets ERROR, and with it DETAIL
+;;; if there is more to say.
+(defstruct Reply
+  [(out (ArrayList u8))
+   (error (slice u8))
+   (detail (slice u8))])
+
+(defn reply-new [] (-> Reply)
+  (let [(mut out) (ArrayList::new [u8] (heap))]
+    (wire/push-byte! (mut out) (: 123 u8))
+    (wire/field-bool! (mut out) "ok" true)
+    (Reply
+      :out out
+      :error ""
+      :detail "")))
+
+(defn failed? [(r (ptr Reply))] (-> bool)
+  (> (len (.error r)) 0))
+
+(defn fail! [(r (ptr Reply)) (problem (slice u8))] (-> void)
+  (when (not (failed? r)) (set! (.error r) problem) 0)
+  (do))
+
+;;; Print the reply: its members, or the error. Returns the exit status.
+(defn finish! [(r (ptr Reply))] (-> i64)
+  (let [(mut line) (ArrayList::new [u8] (heap))]
+    (if (failed? r)
+        (do
+          (wire/push-byte! (mut line) (: 123 u8))
+          (wire/field-bool! (mut line) "ok" false)
+          (wire/field-string! (mut line) "error" (.error r))
+          (when (> (len (.detail r)) 0)
+            (wire/field-string! (mut line) "detail" (.detail r)))
+          (wire/close-object! (mut line)))
+        (do
+          (wire/push-str! (mut line) (slice (.out r)))
+          (wire/close-object! (mut line))))
+    (wire/push-byte! (mut line) (: 10 u8))
+    (print! (: 1 i32) (slice line))
+    (free! (mut line))
+    (if (failed? r) 1 0)))
+
+;;; ---- text -----------------------------------------------------------------------
+
+;;; The pieces of A and B, which last as long as the process does.
+(defn join3 [(a (slice u8)) (b (slice u8)) (c (slice u8))] (-> (slice u8))
+  (let [(mut out) (ArrayList::new [u8] (heap))]
+    (wire/push-str! (mut out) a)
+    (wire/push-str! (mut out) b)
+    (wire/push-str! (mut out) c)
+    (into-slice (mut out))))
+
+(defn decimal [(value i64)] (-> (slice u8))
+  (let [(mut out) (ArrayList::new [u8] (heap))]
+    (wire/push-i64! (mut out) value)
+    (into-slice (mut out))))
+
+(defn trim-end [(s (slice u8))] (-> (slice u8))
+  (let [(mut n) (len s)]
+    (while (and (> (load n) 0)
+                (let [b (get s (- (load n) 1))]
+                  (or (= b (: 10 u8))
+                      (= b (: 13 u8))
+                      (= b (: 32 u8))
+                      (= b (: 9 u8)))))
+      (set! n (- (load n) 1)))
+    (subslice s 0 (load n))))
+
+(defn starts-with? [(s (slice u8)) (prefix (slice u8))] (-> bool)
+  (and (>= (len s) (len prefix)) (= (subslice s 0 (len prefix)) prefix)))
+
+;;; S split at each SEPARATOR byte. Pieces point into S.
+(defn split-on [(s (slice u8)) (separator u8)] (-> (ArrayList (slice u8)))
+  (let [(mut out) (ArrayList::new [(slice u8)] (heap))
+        (mut start) 0]
+    (for [i 0 (len s)]
+      (when (= (get s i) separator)
+        (push! (mut out) (subslice s (load start) i))
+        (set! start (+ i 1))))
+    (push! (mut out) (subslice s (load start) (len s)))
+    out))
+
+;;; The non-empty pieces of S split at each SEPARATOR byte.
+(defn fields [(s (slice u8)) (separator u8)] (-> (ArrayList (slice u8)))
+  (let [all (split-on s separator)
+        (mut out) (ArrayList::new [(slice u8)] (heap))]
+    (for [i 0 (len all)]
+      (when (> (len (get all i)) 0) (push! (mut out) (get all i))))
+    out))
+
+;;; A decimal at the start of S, or 0 if there is none.
+(defn leading-integer [(s (slice u8))] (-> i64)
+  (let [(mut value) 0
+        (mut i) 0]
+    (while (and (< (load i) (len s))
+                (>= (get s (load i)) (: 48 u8))
+                (<= (get s (load i)) (: 57 u8)))
+      (set! value
+            (+ (* (load value) 10) (p/cast i64 (- (get s (load i)) (: 48 u8)))))
+      (set! i (+ (load i) 1)))
+    (load value)))
+
+(defn now-ms [] (-> i64)
+  (try (let [ms (try-or! (time/wall-now-ms) 0)] ms)))
+
+;;; ---- files ----------------------------------------------------------------------
+
+;;; The file at PATH, or "" if it can't be read.
+(defn read-or-empty [(path (slice u8))] (-> (slice u8))
+  (try (let [bytes (try-or! (fs/read-file (heap) path) "")] bytes)))
+
+(defn exists? [(path (slice u8))] (-> bool)
+  (try (let [found (try-or! (fs/exists? (heap) path) false)] found)))
+
+;;; PATH with symbolic links and dots resolved, or PATH itself if it can't be.
+(defn canonical [(path (slice u8))] (-> (slice u8))
+  (let [c (str/to-cstr (heap) path)
+        resolved (realpath c (p/cast (ptr i8) 0))]
+    (if (= (p/cast i64 resolved) 0)
+        path
+        (let [copy (join3 (str/from-cstr resolved) "" "")]
+          (free resolved)
+          copy))))
+
+(defn working-directory [] (-> (slice u8))
+  (let [(mut buffer) (zeroed (array i8 4096))
+        here (getcwd (p/cast (ptr i8) (mut buffer)) (: 4096 u64))]
+    (if (= (p/cast i64 here) 0) "." (join3 (str/from-cstr here) "" ""))))
+
+(defn home [] (-> (slice u8))
+  (let [value (getenv c"HOME")]
+    (if (= (p/cast i64 value) 0) "" (str/from-cstr value))))
+
+;;; ---- git ------------------------------------------------------------------------
+
+;;; What a git run printed, and whether it exited 0. ERR is trimmed.
+(defstruct Ran [(ok bool) (out (slice u8)) (err (slice u8))])
+
+;;; Run git in REPO with ARGS. READ-ONLY runs pass --no-optional-locks, so that
+;;; reading never takes index.lock to write back a refreshed index, which would race
+;;; the person's own commits.
+(defn git [(repo (slice u8)) (read-only bool) (args (slice (slice u8)))]
+  (-> Ran)
+  (let [(mut argv) (ArrayList::new [(slice u8)] (heap))]
+    (when read-only (push! (mut argv) "--no-optional-locks") 0)
+    (push! (mut argv) "-C")
+    (push! (mut argv) repo)
+    (for [i 0 (len args)]
+      (push! (mut argv) (get args i)))
+    (let [(mut result) (zeroed sub/RunResult)
+          options
+            (sub/RunOptions::new "git"
+                                 (slice argv)
+                                 ""
+                                 OUTPUT-LIMIT
+                                 OUTPUT-LIMIT
+                                 (None)
+                                 (p/cast (ptr cancellation/Cancellation) 0)
+                                 (time/Duration :sec 1 :nsec 0))
+          ran
+            (try (let [done
+                         (try-or! (sub/run (heap) (mut result) options)
+                                  (Ran
+                                    :ok false
+                                    :out ""
+                                    :err "failed to spawn git"))]
+                   (Ran
+                     :ok
+                       (match (.status done)
+                         (Exited [code] (= code 0))
+                         (Signaled [_] false))
+                     :out (.stdout done)
+                     :err (trim-end (.stderr done)))))]
+      (free! (mut argv))
+      ran)))
+
+;;; The trimmed output of a read-only git run, or "" if it failed or printed nothing.
+(defn git-optional [(repo (slice u8)) (args (slice (slice u8)))] (-> (slice u8))
+  (let [ran (git repo true args)]
+    (if (.ok ran) (trim-end (.out ran)) "")))
+
+;;; The root of the working tree holding START, or "" if START isn't in one.
+(defn root-of [(start (slice u8))] (-> (slice u8))
+  (git-optional start ["rev-parse" "--show-toplevel"]))
+
+;;; The repository the command names with --repo, or the one holding this directory.
+;;; "" after setting the reply's error.
+(defn resolve-repo [(line (ptr Parsed)) (r (ptr Reply))] (-> (slice u8))
+  (let [start
+          (if (flag? line "--repo")
+              (flag-value line "--repo")
+              (working-directory))
+        root (root-of start)]
+    (when (= (len root) 0)
+      (fail! r (join3 "not inside a git repository: " start ""))
+      0)
+    root))
+
+;;; FNV-1a, 64 bits: a repository's stable key, from its canonical root.
+(defn fnv1a [(s (slice u8))] (-> i64)
+  (let [(mut h) (p/cast i64 (: 14695981039346656037 u64))]
+    (for [i 0 (len s)]
+      (set! h (^ (load h) (p/cast i64 (get s i))))
+      (set! h (p/imul (load h) 1099511628211)))
+    (load h)))
+
+;;; VALUE as sixteen lowercase hex digits.
+(defn hex16 [(value i64)] (-> (slice u8))
+  (let [(mut out) (ArrayList::new [u8] (heap))
+        bits (p/cast u64 value)]
+    (for [i 0 16]
+      (let [nibble
+              (p/cast i64
+                      (& (>> bits (p/cast u64 (* 4 (- 15 i)))) (: 15 u64)))]
+        (wire/push-byte! (mut out) (wire/hex-digit nibble))))
+    (into-slice (mut out))))
+
+(defn repo-key [(root (slice u8))] (-> (slice u8))
+  (hex16 (fnv1a (canonical root))))

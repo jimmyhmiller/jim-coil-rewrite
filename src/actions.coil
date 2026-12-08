@@ -15,87 +15,87 @@
   (+ FIRST-PROJECT (storage/count (projects/list (load (model))))))
 
 (defn title [(id i64)] (-> (ptr i8))
-  (cond (= id 0) c"Terminal: New terminal"
-        (= id 1) c"Terminal: Close focused terminal"
-        (= id 2) c"Canvas: Reset pan and zoom"
-        (= id 3) c"Canvas: Reset zoom"
-        (= id 4) c"Canvas: Fit all panes"
-        (= id 5) c"Canvas: Zoom in"
-        (= id 6) c"Canvas: Zoom out"
-        (= id 7) c"Canvas: Toggle zoom"
-        (= id 8) c"Workspace: Show or hide cube"
-        (= id 9) c"Theme: Reload config/theme"
-        (= id 10) c"Developer: Toggle frame timings"
-        (= id 11) c"Project: First visible project"
-        (= id 12) c"Project: Second visible project"
-        (= id 13) c"Project: Third visible project"
-        (= id 14) c"Project: Fourth visible project"
-        (= id 15) c"Project: New project"
-        (= id 16) c"Project: Rename current project"
-        (= id 17) c"Project: Hide current project"
-        (= id 18) c"Project: Set directory"
-        (= id 19) c"Project: Set directory from focused terminal"
-        (= id 20) c"Profile: New profile"
-        (= id 21) c"Profile: Rename current profile"
-        (= id 22) c"Profile: Delete current profile"
-        (= id 23) c"Project: Show or hide hidden projects"
-        (= id 24) c"Profile: Previous profile"
-        (= id 25) c"Profile: Next profile"
-        (= id 26) c"Project: Delete current project"
-        (= id 27) c"Terminal: Reconnect focused terminal"
-        (= id 28) c"Widget: Open widget"
-        (= id 29) c"View: Toggle Exposé"
-        (= id 30) c"Project: Import from original Jim"
-        (= id 31) c"Dictation: Start or stop hands-free"
-        (= id 32) c"Diff: Open diff wall"
-        (= id 33) c"Editor: Open file…"
-        (= id 34) c"Editor: New note"
-        :else
-          (utf8 (msg (ptr i8)
-                     (ns c"Project: ")
-                     (sel c"stringByAppendingString:")
-                     [(ptr i8)]
-                     (storage/get (storage/at (projects/list (load (model)))
-                                              (- id FIRST-PROJECT))
-                                  c"name")))))
+  (cond
+    (= id 0) c"Terminal: New terminal"
+    (= id 1) c"Terminal: Close focused terminal"
+    (= id 2) c"Canvas: Reset pan and zoom"
+    (= id 3) c"Canvas: Reset zoom"
+    (= id 4) c"Canvas: Fit all panes"
+    (= id 5) c"Canvas: Zoom in"
+    (= id 6) c"Canvas: Zoom out"
+    (= id 7) c"Canvas: Toggle zoom"
+    (= id 8) c"Workspace: Show or hide cube"
+    (= id 9) c"Theme: Reload config/theme"
+    (= id 10) c"Developer: Toggle frame timings"
+    (= id 11) c"Project: First visible project"
+    (= id 12) c"Project: Second visible project"
+    (= id 13) c"Project: Third visible project"
+    (= id 14) c"Project: Fourth visible project"
+    (= id 15) c"Project: New project"
+    (= id 16) c"Project: Rename current project"
+    (= id 17) c"Project: Hide current project"
+    (= id 18) c"Project: Set directory"
+    (= id 19) c"Project: Set directory from focused terminal"
+    (= id 20) c"Profile: New profile"
+    (= id 21) c"Profile: Rename current profile"
+    (= id 22) c"Profile: Delete current profile"
+    (= id 23) c"Project: Show or hide hidden projects"
+    (= id 24) c"Profile: Previous profile"
+    (= id 25) c"Profile: Next profile"
+    (= id 26) c"Project: Delete current project"
+    (= id 27) c"Terminal: Reconnect focused terminal"
+    (= id 28) c"Widget: Open widget"
+    (= id 29) c"View: Toggle Exposé"
+    (= id 30) c"Dictation: Start or stop hands-free"
+    (= id 31) c"Diff: Open diff wall"
+    (= id 32) c"Editor: Open file…"
+    (= id 33) c"Editor: New note"
+    (= id 34) c"Run: New command runner"
+    :else
+    (utf8 (msg (ptr i8)
+               (ns c"Project: ")
+               (sel c"stringByAppendingString:")
+               [(ptr i8)]
+               (storage/get (storage/at (projects/list (load (model)))
+                                        (- id FIRST-PROJECT))
+                            c"name")))))
 
 (defn shortcut [(id i64)] (-> (ptr i8))
-  (cond (= id 0) c"⌘T"
-        (= id 1) c"⌘W"
-        (= id 2) c"⌘⇧0"
-        (= id 3) c"⌘0"
-        (= id 5) c"⌘="
-        (= id 6) c"⌘−"
-        (= id 7) c"⌘⇧Z"
-        (= id 8) c"⌘⇧\\"
-        (= id 9) c"⌘R"
-        (= id 11) c"⌘1"
-        (= id 12) c"⌘2"
-        (= id 13) c"⌘3"
-        (= id 14) c"⌘4"
-        (= id 29) c"⌘⇧E"
-        (= id 31) c"⌘⇧T"
-        :else c""))
+  (cond
+    (= id 0) c"⌘T"
+    (= id 1) c"⌘W"
+    (= id 2) c"⌘⇧0"
+    (= id 3) c"⌘0"
+    (= id 5) c"⌘="
+    (= id 6) c"⌘−"
+    (= id 8) c"⌘⇧\\"
+    (= id 9) c"⌘R"
+    (= id 11) c"⌘1"
+    (= id 12) c"⌘2"
+    (= id 13) c"⌘3"
+    (= id 14) c"⌘4"
+    (= id 29) c"⌘⇧E"
+    (= id 30) c"⌘⇧T"
+    :else c""))
 
 (defn keywords [(id i64)] (-> (ptr i8))
-  (cond (= id 0) c" shell ghostty pane"
-        (= id 2) c" home origin"
-        (= id 8) c" compiz overview workspaces"
-        (= id 10) c" fps performance profiler latency frame time"
-        (= id 19) c" cwd pwd working current default new terminal"
-        (= id 28) c" coil hot reload funct pane new"
-        (= id 29)
-          c" expose overview windows spread grid mission control tile arrange"
-        (= id 30) c" adopt migrate old daemon sessions running shells terminals"
-        (= id 31)
-          c" transcribe transcript live speech voice microphone phonon talk"
-        (= id 32)
-          c" review git changes code canvas tile tiles pull request range"
-        (= id 33) c" edit text note notes file open"
-        (= id 34) c" edit text notes scratch write new editor pane"
-        :else c""))
+  (cond
+    (= id 0) c" shell ghostty pane"
+    (= id 2) c" home origin"
+    (= id 8) c" compiz overview workspaces"
+    (= id 10) c" fps performance profiler latency frame time"
+    (= id 19) c" cwd pwd working current default new terminal"
+    (= id 28) c" coil hot reload funct pane new"
+    (= id 29)
+    c" expose overview windows spread grid mission control tile arrange"
+    (= id 30) c" transcribe transcript live speech voice microphone phonon talk"
+    (= id 31) c" review git changes code canvas tile tiles pull request range"
+    (= id 32) c" edit text note notes file open"
+    (= id 33) c" edit text notes scratch write new editor pane"
+    (= id 34) c" run runner command task script test build start stop log shell"
+    :else c""))
 
-;;; Original Jim's subsequence score: consecutive and word-start bonuses.
+;;; A subsequence score: consecutive and word-start bonuses.
 ;;; NSString lowercasing keeps native search input, including Unicode, intact.
 (defn score [(query (ptr i8)) (text (ptr i8))] (-> i64)
   (let [q (msg (ptr i8) query (sel c"lowercaseString") [])
@@ -168,17 +168,17 @@
   (let [command (!= (& flags 1048576) (: 0 u64))
         shift (!= (& flags 131072) (: 0 u64))]
     (if command
-        (cond (and shift (= key (: 17 u16))) 31
-              (or (= key (: 17 u16)) (= key (: 45 u16))) 0
-              (= key (: 13 u16)) 1
-              (= key (: 29 u16)) (if shift 2 3)
-              (= key (: 24 u16)) 5
-              (= key (: 27 u16)) 6
-              (and shift (= key (: 6 u16))) 7
-              (and shift (= key (: 42 u16))) 8
-              (and shift (= key (: 14 u16))) 29
-              (= key (: 15 u16)) 9
-              (and (>= key (: 18 u16)) (<= key (: 21 u16)))
-                (+ 11 (- (p/cast i64 key) 18))
-              :else -1)
+        (cond
+          (and shift (= key (: 17 u16))) 30
+          (or (= key (: 17 u16)) (= key (: 45 u16))) 0
+          (= key (: 13 u16)) 1
+          (= key (: 29 u16)) (if shift 2 3)
+          (= key (: 24 u16)) 5
+          (= key (: 27 u16)) 6
+          (and shift (= key (: 42 u16))) 8
+          (and shift (= key (: 14 u16))) 29
+          (= key (: 15 u16)) 9
+          (and (>= key (: 18 u16)) (<= key (: 21 u16)))
+          (+ 11 (- (p/cast i64 key) 18))
+          :else -1)
         -1)))

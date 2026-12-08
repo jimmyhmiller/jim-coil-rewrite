@@ -27,6 +27,8 @@
    (faded bool)
    (model (ptr i8))
    (rows (ptr i8))
+   ;; The ids of the projects with a terminal open, as NSNumbers.
+   (occupied (ptr i8))
    (show-hidden bool)
    (hovered i64)
    (renaming i64)
@@ -107,6 +109,42 @@
 
 (defn tag-part [(tag i64)] (-> i64)
   (% (- tag 100) ROW-PARTS))
+
+(defn project-number [(id i64)] (-> (ptr i8))
+  (msg (ptr i8) (class c"NSNumber") (sel c"numberWithLongLong:") [i64] id))
+
+(defn occupied? [(id i64)] (-> bool)
+  (!= (msg i8
+           (.occupied (state))
+           (sel c"containsObject:")
+           [(ptr i8)]
+           (project-number id))
+      (: 0 i8)))
+
+;;; Record whether project ID has a terminal open, deepening or lifting its row when
+;;; that changes. Rows are rebuilt by refresh!, which reads the same record.
+(defn occupied! [(id i64) (present bool)] (-> void)
+  (when (!= (occupied? id) present)
+    (let [st (state)]
+      (if present
+          (msg i64
+               (.occupied st)
+               (sel c"addObject:")
+               [(ptr i8)]
+               (project-number id))
+          (msg i64
+               (.occupied st)
+               (sel c"removeObject:")
+               [(ptr i8)]
+               (project-number id)))
+      (let [row
+              (msg (ptr i8)
+                   (.document st)
+                   (sel c"viewWithTag:")
+                   [i64]
+                   (row-tag id PART-ROW))]
+        (when (!= (p/cast i64 row) 0)
+          (controls/occupy! row present))))))
 
 (defn request-delete! [(id i64)] (-> void)
   (do (set! (.delete-project (state)) id) (set! (.pending (state)) 26) (do)))
@@ -315,6 +353,7 @@
                        [i64]
                        (row-tag (projects/id record) PART-NAME))
                   0)
+                (controls/occupy! b (occupied? (projects/id record)))
                 (controls/select! b active)
                 (if (= (.renaming st) (projects/id record))
                     (let [field
@@ -521,57 +560,60 @@
   (let [st (state)
         tag (msg i64 sender (sel c"tag") [])]
     (do
-      (cond (>= tag 100)
-              (let [id (tag-id tag)]
-                (do
-                  (cond (= (tag-part tag) PART-ROW)
-                          (projects/select! (.model st) id)
-                        (= (tag-part tag) PART-EYE)
-                          (projects/hide! (.model st)
-                                          id
-                                          (not (projects/hidden? (projects/profile (.model st))
-                                                                 id)))
-                        :else (request-delete! id))
-                  (if (!= (tag-part tag) PART-DELETE) (set! (.pending st) -2) 0)
-                  (do)))
-            (= tag 23)
-              (do (set! (.show-hidden st) (not (.show-hidden st))) (refresh!))
-            :else (do (set! (.pending st) tag) (do)))
+      (cond
+        (>= tag 100)
+        (let [id (tag-id tag)]
+          (do
+            (cond
+              (= (tag-part tag) PART-ROW) (projects/select! (.model st) id)
+              (= (tag-part tag) PART-EYE)
+              (projects/hide! (.model st)
+                              id
+                              (not (projects/hidden? (projects/profile (.model st))
+                                                     id)))
+              :else (request-delete! id))
+            (if (!= (tag-part tag) PART-DELETE) (set! (.pending st) -2) 0)
+            (do)))
+        (= tag 23)
+        (do (set! (.show-hidden st) (not (.show-hidden st))) (refresh!))
+        :else (do (set! (.pending st) tag) (do)))
       (do))))
 
 (defn hovered [(self (ptr i8)) (cmd (ptr i8)) (sender (ptr i8))] (-> void)
   (let [tag (msg i64 sender (sel c"tag") [])]
-    (cond (>= tag 100)
-            (let [id (tag-id tag)]
-              (do
-                (if (and (> (.hovered (state)) 0) (!= (.hovered (state)) id))
-                    (do (reveal-eye! (.hovered (state)) false) (do))
-                    (do))
-                (set! (.hovered (state)) id)
-                (reveal-eye! id true)))
-          (= tag 23)
-            (do
-              (msg i64
-                   (layer (.footer-icon (state)))
-                   (sel c"setBorderColor:")
-                   [(ptr i8)]
-                   (msg (ptr i8) (color 0.88 0.68 0.31 1.0) (sel c"CGColor") []))
-              (background! (.footer-pupil (state)) 0.88 0.68 0.31))
-          :else (do))))
+    (cond
+      (>= tag 100)
+      (let [id (tag-id tag)]
+        (do
+          (if (and (> (.hovered (state)) 0) (!= (.hovered (state)) id))
+              (do (reveal-eye! (.hovered (state)) false) (do))
+              (do))
+          (set! (.hovered (state)) id)
+          (reveal-eye! id true)))
+      (= tag 23)
+      (do
+        (msg i64
+             (layer (.footer-icon (state)))
+             (sel c"setBorderColor:")
+             [(ptr i8)]
+             (msg (ptr i8) (color 0.88 0.68 0.31 1.0) (sel c"CGColor") []))
+        (background! (.footer-pupil (state)) 0.88 0.68 0.31))
+      :else (do))))
 
 (defn unhovered [(self (ptr i8)) (cmd (ptr i8)) (sender (ptr i8))] (-> void)
   (let [tag (msg i64 sender (sel c"tag") [])]
-    (cond (and (>= tag 100) (= (tag-part tag) PART-ROW))
-            (do (reveal-eye! (tag-id tag) false) (set! (.hovered (state)) 0))
-          (= tag 23)
-            (do
-              (msg i64
-                   (layer (.footer-icon (state)))
-                   (sel c"setBorderColor:")
-                   [(ptr i8)]
-                   (msg (ptr i8) (color 0.38 0.42 0.48 1.0) (sel c"CGColor") []))
-              (background! (.footer-pupil (state)) 0.38 0.42 0.48))
-          :else (do))))
+    (cond
+      (and (>= tag 100) (= (tag-part tag) PART-ROW))
+      (do (reveal-eye! (tag-id tag) false) (set! (.hovered (state)) 0))
+      (= tag 23)
+      (do
+        (msg i64
+             (layer (.footer-icon (state)))
+             (sel c"setBorderColor:")
+             [(ptr i8)]
+             (msg (ptr i8) (color 0.38 0.42 0.48 1.0) (sel c"CGColor") []))
+        (background! (.footer-pupil (state)) 0.38 0.42 0.48))
+      :else (do))))
 
 (defn rename-committed [(self (ptr i8)) (cmd (ptr i8)) (sender (ptr i8))]
   (-> void)
@@ -586,14 +628,15 @@
                       (control (ptr i8))
                       (editor (ptr i8))
                       (command (ptr i8))] (-> i8)
-  (cond (= command (sel c"cancelOperation:"))
-          (do
-            (set! (.renaming (state)) 0)
-            (set! (.rename-field (state)) (nil))
-            (set! (.pending (state)) -2)
-            (: 1 i8))
-        (= command (sel c"insertNewline:")) (do (finish-rename!) (: 1 i8))
-        :else (: 0 i8)))
+  (cond
+    (= command (sel c"cancelOperation:"))
+    (do
+      (set! (.renaming (state)) 0)
+      (set! (.rename-field (state)) (nil))
+      (set! (.pending (state)) -2)
+      (: 1 i8))
+    (= command (sel c"insertNewline:")) (do (finish-rename!) (: 1 i8))
+    :else (: 0 i8)))
 
 (defn profile-selected [(self (ptr i8)) (cmd (ptr i8)) (sender (ptr i8))]
   (-> void)
@@ -617,6 +660,7 @@
       (set! (.width st)
             (if (and (>= saved 160.0) (<= saved 480.0)) saved 220.0))
       (set! (.pending st) -1)
+      (set! (.occupied st) (new c"NSMutableSet"))
       (set! (.view st) (view parent (rect 0.0 0.0 (.width st) 860.0)))
       (background! (.view st) 0.075 0.09 0.12)
       (let [cls
@@ -750,179 +794,183 @@
           (and in-band (>= from-top new-top) (< from-top (+ new-top 28.0)))]
     ; Faded under the cube, it starts nothing: a click or a scroll there is
     ; the cube's. A press begun before the fade still ends here.
-    (cond (and (.faded st) (or (= kind 1) (= kind 22))) false
-          (and (= kind 22) (>= (.x pt) 0.0) (< (.x pt) (.width st)))
-            (let [phase (msg u64 event (sel c"phase") [])
-                  dx (msg f64 event (sel c"scrollingDeltaX") [])
-                  dy (msg f64 event (sel c"scrollingDeltaY") [])
-                  now
-                    (msg f64
-                         (class c"NSDate")
-                         (sel c"timeIntervalSinceReferenceDate")
-                         [])
-                  quiet
-                    (or (= (.swipe-time st) 0.0)
-                        (> (- now (.swipe-time st)) 0.18))
-                  reversed
-                    (and (not (= dx 0.0))
-                         (not (= (.swipe st) 0.0))
-                         (< (* dx (.swipe st)) 0.0))]
+    (cond
+      (and (.faded st) (or (= kind 1) (= kind 22))) false
+      (and (= kind 22) (>= (.x pt) 0.0) (< (.x pt) (.width st)))
+      (let [phase (msg u64 event (sel c"phase") [])
+            dx (msg f64 event (sel c"scrollingDeltaX") [])
+            dy (msg f64 event (sel c"scrollingDeltaY") [])
+            now
+              (msg f64
+                   (class c"NSDate")
+                   (sel c"timeIntervalSinceReferenceDate")
+                   [])
+            quiet
+              (or (= (.swipe-time st) 0.0)
+                  (> (- now (.swipe-time st)) 0.18))
+            reversed
+              (and (not (= dx 0.0))
+                   (not (= (.swipe st) 0.0))
+                   (< (* dx (.swipe st)) 0.0))]
+        (do
+          (if (or (= phase (: 1 u64)) quiet reversed)
               (do
-                (if (or (= phase (: 1 u64)) quiet reversed)
-                    (do
-                      (set! (.swipe st) 0.0)
-                      (set! (.swipe-y st) 0.0)
-                      (set! (.swipe-axis st) 0)
-                      (set! (.switched st) false))
-                    0)
-                (set! (.swipe-time st) now)
-                (set! (.swipe st) (+ (.swipe st) dx))
-                (set! (.swipe-y st) (+ (.swipe-y st) dy))
-                (if (= (.swipe-axis st) 0)
-                    (cond (and (or (> (.swipe st) 6.0) (< (.swipe st) -6.0))
-                               (> (* (.swipe st) (.swipe st))
-                                  (* 1.44 (* (.swipe-y st) (.swipe-y st)))))
-                            (set! (.swipe-axis st) 1)
-                          (and (or (> (.swipe-y st) 12.0)
-                                   (< (.swipe-y st) -12.0))
-                               (> (* (.swipe-y st) (.swipe-y st))
-                                  (* 2.56 (* (.swipe st) (.swipe st)))))
-                            (set! (.swipe-axis st) 2)
-                          :else 0)
-                    0)
-                (if (and (= (.swipe-axis st) 1)
-                         (not (.switched st))
-                         (or (> (.swipe st) 20.0) (< (.swipe st) -20.0)))
-                    (do
-                      (set! (.pending st) (if (> (.swipe st) 0.0) 24 25))
-                      (set! (.switched st) true))
-                    0)
-                ;; Own the stream from its first packet. Passing an undecided
-                ;; packet to NSScrollView lets AppKit enter its private tracking
-                ;; loop and consume the remainder, so horizontal swipes only
-                ;; worked over the header. Once the gesture resolves vertical,
-                ;; forward it explicitly so ordinary list scrolling is intact.
-                (if (and (= (.swipe-axis st) 2)
-                         (>= (.y pt) 40.0)
-                         (< (.y pt) (- (.height st) 36.0)))
+                (set! (.swipe st) 0.0)
+                (set! (.swipe-y st) 0.0)
+                (set! (.swipe-axis st) 0)
+                (set! (.switched st) false))
+              0)
+          (set! (.swipe-time st) now)
+          (set! (.swipe st) (+ (.swipe st) dx))
+          (set! (.swipe-y st) (+ (.swipe-y st) dy))
+          (if (= (.swipe-axis st) 0)
+              (cond
+                (and (or (> (.swipe st) 6.0) (< (.swipe st) -6.0))
+                     (> (* (.swipe st) (.swipe st))
+                        (* 1.44 (* (.swipe-y st) (.swipe-y st)))))
+                (set! (.swipe-axis st) 1)
+                (and (or (> (.swipe-y st) 12.0)
+                         (< (.swipe-y st) -12.0))
+                     (> (* (.swipe-y st) (.swipe-y st))
+                        (* 2.56 (* (.swipe st) (.swipe st)))))
+                (set! (.swipe-axis st) 2)
+                :else 0)
+              0)
+          (if (and (= (.swipe-axis st) 1)
+                   (not (.switched st))
+                   (or (> (.swipe st) 20.0) (< (.swipe st) -20.0)))
+              (do
+                (set! (.pending st) (if (> (.swipe st) 0.0) 24 25))
+                (set! (.switched st) true))
+              0)
+          ;; Own the stream from its first packet. Passing an undecided
+          ;; packet to NSScrollView lets AppKit enter its private tracking
+          ;; loop and consume the remainder, so horizontal swipes only
+          ;; worked over the header. Once the gesture resolves vertical,
+          ;; forward it explicitly so ordinary list scrolling is intact.
+          (if (and (= (.swipe-axis st) 2)
+                   (>= (.y pt) 40.0)
+                   (< (.y pt) (- (.height st) 36.0)))
+              (msg i64
+                   (.scroll st)
+                   (sel c"scrollWheel:")
+                   [(ptr i8)]
+                   event)
+              0)
+          true))
+      (and (= kind 1)
+           (>= (.x pt) 0.0)
+           (< (.x pt) (- (.width st) 40.0))
+           (> (.y pt) (- (.height st) 36.0)))
+      (let [profiles (projects/profiles (.model st))
+            total (s/count profiles)
+            first (- (- (.width st) 42.0) (* (p/cast f64 total) 15.0))
+            index (p/cast i64 (/ (- (.x pt) first) 15.0))]
+        (if (and (>= index 0) (< index total))
+            (let [current
                     (msg i64
-                         (.scroll st)
-                         (sel c"scrollWheel:")
+                         profiles
+                         (sel c"indexOfObject:")
                          [(ptr i8)]
-                         event)
+                         (projects/profile (.model st)))]
+              (do
+                (if (!= index current)
+                    (set! (.transition st)
+                          (if (< index current)
+                              (- 0.0 (.width st))
+                              (.width st)))
                     0)
+                (projects/switch-profile! (.model st)
+                                          (projects/id (s/at profiles
+                                                             index)))
+                (set! (.pending st) -2)
                 true))
-          (and (= kind 1)
-               (>= (.x pt) 0.0)
-               (< (.x pt) (- (.width st) 40.0))
-               (> (.y pt) (- (.height st) 36.0)))
-            (let [profiles (projects/profiles (.model st))
-                  total (s/count profiles)
-                  first (- (- (.width st) 42.0) (* (p/cast f64 total) 15.0))
-                  index (p/cast i64 (/ (- (.x pt) first) 15.0))]
-              (if (and (>= index 0) (< index total))
-                  (let [current
-                          (msg i64
-                               profiles
-                               (sel c"indexOfObject:")
-                               [(ptr i8)]
-                               (projects/profile (.model st)))]
-                    (do
-                      (if (!= index current)
-                          (set! (.transition st)
-                                (if (< index current)
-                                    (- 0.0 (.width st))
-                                    (.width st)))
-                          0)
-                      (projects/switch-profile! (.model st)
-                                                (projects/id (s/at profiles
-                                                                   index)))
-                      (set! (.pending st) -2)
-                      true))
-                  false))
-          (and (= kind 1)
-               (>= (.x pt) (- (.width st) 4.0))
-               (<= (.x pt) (+ (.width st) 4.0)))
-            (do (set! (.resizing st) true) true)
-          (.resizing st)
+            false))
+      (and (= kind 1)
+           (>= (.x pt) (- (.width st) 4.0))
+           (<= (.x pt) (+ (.width st) 4.0)))
+      (do (set! (.resizing st) true) true)
+      (.resizing st)
+      (do
+        (if (= kind 6)
             (do
-              (if (= kind 6)
-                  (do
-                    (set! (.width st)
-                          (if (< (.x pt) 160.0)
-                              160.0
-                              (if (> (.x pt) 480.0) 480.0 (.x pt))))
-                    (s/put! (.model st) c"sidebar_width" (s/number (.width st)))
-                    (set! (.pending st) -2))
-                  0)
-              (if (= kind 2) (set! (.resizing st) false) 0)
-              true)
-          (and (= kind 6) (> (.pressed st) 0))
+              (set! (.width st)
+                    (if (< (.x pt) 160.0)
+                        160.0
+                        (if (> (.x pt) 480.0) 480.0 (.x pt))))
+              (s/put! (.model st) c"sidebar_width" (s/number (.width st)))
+              (set! (.pending st) -2))
+            0)
+        (if (= kind 2) (set! (.resizing st) false) 0)
+        true)
+      (and (= kind 6) (> (.pressed st) 0))
+      (do
+        (msg i8 (.document st) (sel c"autoscroll:") [(ptr i8)] event)
+        (if (or (> (- (.y pt) (.y (.start st))) 4.0)
+                (< (- (.y pt) (.y (.start st))) -4.0))
+            (set! (.dragging st) true)
+            0)
+        (if (and (.dragging st) in-row (!= (row-id row) (.pressed st)))
             (do
-              (msg i8 (.document st) (sel c"autoscroll:") [(ptr i8)] event)
-              (if (or (> (- (.y pt) (.y (.start st))) 4.0)
-                      (< (- (.y pt) (.y (.start st))) -4.0))
-                  (set! (.dragging st) true)
-                  0)
-              (if (and (.dragging st) in-row (!= (row-id row) (.pressed st)))
-                  (do
-                    (projects/reorder-at! (.model st)
-                                          (.pressed st)
-                                          (row-id row)
-                                          (< (.y pt) (.y (.start st))))
-                    (refresh!)
-                    (set! (.pending st) -2)
-                    (do))
-                  (do))
-              true)
-          (and (= kind 2) (> (.pressed st) 0))
+              (projects/reorder-at! (.model st)
+                                    (.pressed st)
+                                    (row-id row)
+                                    (< (.y pt) (.y (.start st))))
+              (refresh!)
+              (set! (.pending st) -2)
+              (do))
+            (do))
+        true)
+      (and (= kind 2) (> (.pressed st) 0))
+      (do
+        (if (not (.dragging st))
             (do
-              (if (not (.dragging st))
-                  (do
-                    (projects/select! (.model st) (.pressed st))
-                    (set! (.pending st) -2)
-                    (do))
-                  (do))
-              (set! (.pressed st) 0)
-              (set! (.dragging st) false)
-              true)
-          (and (= kind 1) (>= (.x pt) 0.0) (< (.x pt) (.width st)))
+              (projects/select! (.model st) (.pressed st))
+              (set! (.pending st) -2)
+              (do))
+            (do))
+        (set! (.pressed st) 0)
+        (set! (.dragging st) false)
+        true)
+      (and (= kind 1) (>= (.x pt) 0.0) (< (.x pt) (.width st)))
+      (do
+        (cond
+          (on-add-profile? pt (.width st) (.height st))
+          (do (set! (.pending st) 20) (do))
+          (on-footer? pt)
+          (do
+            (set! (.show-hidden st) (not (.show-hidden st)))
+            (refresh!))
+          in-new-row (do (set! (.pending st) 15) (do))
+          in-row
+          (cond
+            (> (.x pt) (- (.width st) 23.0)) (request-delete! (row-id row))
+            (> (.x pt) (- (.width st) 45.0))
             (do
-              (cond (on-add-profile? pt (.width st) (.height st))
-                      (do (set! (.pending st) 20) (do))
-                    (on-footer? pt)
-                      (do
-                        (set! (.show-hidden st) (not (.show-hidden st)))
-                        (refresh!))
-                    in-new-row (do (set! (.pending st) 15) (do))
-                    in-row
-                      (cond (> (.x pt) (- (.width st) 23.0))
-                              (request-delete! (row-id row))
-                            (> (.x pt) (- (.width st) 45.0))
-                              (do
-                                (projects/hide! (.model st)
-                                                (row-id row)
-                                                (not (projects/hidden? (projects/profile (.model st))
-                                                                       (row-id row))))
-                                (refresh!)
-                                (set! (.pending st) -2)
-                                (do))
-                            :else
-                              (if (>= (msg i64 event (sel c"clickCount") []) 2)
-                                  (do
-                                    (projects/select! (.model st) (row-id row))
-                                    (rename! (row-id row)))
-                                  (do
-                                    (set! (.pressed st) (row-id row))
-                                    (set! (.start st) pt)
-                                    (do))))
-                    :else (do))
-              true)
-          :else false)))
+              (projects/hide! (.model st)
+                              (row-id row)
+                              (not (projects/hidden? (projects/profile (.model st))
+                                                     (row-id row))))
+              (refresh!)
+              (set! (.pending st) -2)
+              (do))
+            :else
+            (if (>= (msg i64 event (sel c"clickCount") []) 2)
+                (do
+                  (projects/select! (.model st) (row-id row))
+                  (rename! (row-id row)))
+                (do
+                  (set! (.pressed st) (row-id row))
+                  (set! (.start st) pt)
+                  (do))))
+          :else (do))
+        true)
+      :else false)))
 
 (defn free! [] (-> void)
   (do
     (release (.rows (state)))
+    (release (.occupied (state)))
     (release (.scroll (state)))
     (release (.target (state)))
     (do)))

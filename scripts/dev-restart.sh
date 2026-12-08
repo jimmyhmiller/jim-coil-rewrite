@@ -28,13 +28,6 @@ gui_pids() {
     done
 }
 
-# Opening both apps at once lost terminals on 2026-11-01, cause still unknown.
-# See the jim-coil-rewrite pad. The daemons and bus of original Jim do not count.
-if ps -Ao command= | grep -Eq '/Jim\.app/Contents/MacOS/jim *$'; then
-    echo "[dev-restart] original Jim is open; refusing to launch alongside it." >&2
-    exit 1
-fi
-
 echo "[dev-restart] building..."
 python3 scripts/build.py
 

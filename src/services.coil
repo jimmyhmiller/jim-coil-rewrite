@@ -154,6 +154,9 @@
   (release [(self (ptr Services)) (process i64)]
     (-> void)
     (processes/release-process process))
+  (signal [(self (ptr Services)) (process i64) (number i64)]
+    (-> void)
+    (processes/signal-process process number))
   (start-task [(self (ptr Services)) (task (dyn api/Task))]
     (-> i64)
     (start-task self task))

@@ -126,7 +126,9 @@ The whole tree needs one root container, and every container must be closed.
 - text: `text!` (text, size, `0xRRGGBB` color, bold), `append!` and `append-i64!`;
 - buttons and toggles: `button!`, `tab!` (a segmented-control button), `toggle!`;
 - decoration: `badge!`, `divider!`, `spacer!`;
-- native text fields: `input!` (one line) and `textarea!` (several lines).
+- native text fields: `input!` (one line) and `textarea!` (several lines). Follow
+  either with `readonly!` to show text that can be selected and copied but not edited,
+  such as a log; a read-only text area scrolled to its end stays there as it grows.
 
 **Styles** change the element made most recently, so style a container right after
 opening it:
@@ -135,7 +137,7 @@ opening it:
 - layout: `align!` (`START`, `CENTER`, `END`, `STRETCH`);
 - look: `bg!`, `border!`, `radius!`, `color!`, `variant!` (`PRIMARY`, `DANGER`,
   `SELECTED`, `GHOST`);
-- text: `mono!`, `wrap!`;
+- text: `mono!`, `wrap!` (`mono!` also sets a text field's font);
 - behaviour: `clip!`, and `clickable!`, which turns a container into a list row that
   sends a click.
 
@@ -318,7 +320,7 @@ To keep up with changes outside the widget:
 | `jim.widget-kit.text` | byte-string helpers: `set-str!`, `push-str!`, `owned`, `trim`, `lines!`, `basename`, `dirname`, `push-resolved!` (a path relative to the project) |
 | `jim.widget-kit.proc` | child processes that never block |
 | `jim.widget-kit.live` | coalescing refreshes after outside changes |
-| `jim.widget-kit.json` | reading JSON replies, such as `jimctl`'s |
+| `jim.widget-kit.json` | reading JSON replies, such as `jimc`'s |
 | `jim.widget-kit.diff`, `git-view`, `highlight` | unified diffs, their rows, and syntax highlighting |
 | `jim.widget-kit.wall` | the diff wall's layout |
 

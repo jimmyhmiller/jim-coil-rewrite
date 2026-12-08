@@ -129,7 +129,7 @@
   (and (in-header? y) (> x (- w HEADER))))
 
 ;;; Whether a secondary click at the pane-local point (X, Y) of a pane W×H opens the
-;;; pane's menu, as in Jim: on a pinned pane anywhere, since its chrome is hidden; on any
+;;; pane's menu: on a pinned pane anywhere, since its chrome is hidden; on any
 ;;; other only on its chrome, the header and the resize band, since its content takes
 ;;; clicks of its own. BAND is the resize band's width, as for edges-at.
 (defn opens-pane-menu? [(pinned bool)
@@ -171,15 +171,16 @@
                     (near bool)
                     (far bool)
                     (low f64)] (-> Span)
-  (cond far (Span :start start :len (clamp (+ len d) low 4096.0))
-        near
-          (let [end (+ start len)
-                moved (clamp (- len d) low 4096.0)
-                at (- end moved)]
-            (if (< at 0.0)
-                (Span :start 0.0 :len end)
-                (Span :start at :len moved)))
-        :else (Span :start start :len len)))
+  (cond
+    far (Span :start start :len (clamp (+ len d) low 4096.0))
+    near
+    (let [end (+ start len)
+          moved (clamp (- len d) low 4096.0)
+          at (- end moved)]
+      (if (< at 0.0)
+          (Span :start 0.0 :len end)
+          (Span :start at :len moved)))
+    :else (Span :start start :len len)))
 
 ;;; BOUNDS after dragging from START-WORLD to POINTER: moved when EDGES is 0,
 ;;; otherwise resized by the edges it names.
@@ -212,7 +213,7 @@
                               180.0)]
           (rect (.start across) (.start down) (.len across) (.len down))))))
 
-;;; Exposé, after Jim's: every pane spread into a grid at once, each a
+;;; Exposé: every pane spread into a grid at once, each a
 ;;; thumbnail in the cell nearest where it lies on screen.
 (defstruct Grid [(cols i64) (rows i64)])
 

@@ -35,14 +35,12 @@ Terminal sessions belong to Jim's private service. Do not introduce tmux or
 another terminal multiplexer. App shutdown detaches; explicit pane/project
 closure terminates the corresponding sessions. Preserve stable session IDs.
 Run `python3 tests/session_test.py` after building the service for lifecycle or
-protocol changes. Its adoption tests run the real original `jim-daemon` in a private
-runtime directory. Never connect to a socket in `/tmp/.terminal-bevy-*` while testing:
-connecting drops original Jim's client for that live terminal. Verify real app quit/reopen for renderer integration changes.
+protocol changes. Verify real app quit/reopen for renderer integration changes.
 Format native Coil boundary code with `coil fmt` and the Ghostty extension with
 `zig fmt`. Export
 native callbacks with `export-c`; `fnptr-of` then selects their C ABI wrappers
 while direct Coil calls retain Coil's internal struct-reference convention.
 
 Only patch the project-local pinned Ghostty dependency under build/deps; never
-modify original Jim's checkout or installed Ghostty. Reproduce patches through
+modify an installed Ghostty. Reproduce patches through
 scripts/ghostty/session-backend.py.

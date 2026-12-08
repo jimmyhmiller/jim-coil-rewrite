@@ -4,8 +4,7 @@
 (import "coil.alloc" :as alloc)
 (import "coil.arraylist" :as al)
 
-;;; The menu a secondary click on a pane opens, after Jim's (`jim-app/src/context_menu.rs`):
-;;; pin or unpin, move to another project, close. It is a native NSMenu, so the project
+;;; The menu a secondary click on a pane opens: pin or unpin, move to another project, close. It is a native NSMenu, so the project
 ;;; list is a real submenu. What was picked is kept until the main loop takes it, and
 ;;; names its pane by project and pane id, since the pane may be gone by then.
 
@@ -40,19 +39,20 @@
 ;;; The choice a menu item's TAG stands for, before it is given its pane, when the menu
 ;;; offered DESTINATIONS, by project id.
 (defn tag-choice [(tag i64) (destinations (slice i64))] (-> Choice)
-  (cond (and (>= tag MOVE-TAG) (< (- tag MOVE-TAG) (len destinations)))
-          (Choice
-            :action MOVE
-            :project -1
-            :pane -1
-            :destination (get destinations (- tag MOVE-TAG)))
-        (or (= tag PIN) (= tag UNPIN) (= tag CLOSE))
-          (Choice
-            :action tag
-            :project -1
-            :pane -1
-            :destination -1)
-        :else (no-choice)))
+  (cond
+    (and (>= tag MOVE-TAG) (< (- tag MOVE-TAG) (len destinations)))
+    (Choice
+      :action MOVE
+      :project -1
+      :pane -1
+      :destination (get destinations (- tag MOVE-TAG)))
+    (or (= tag PIN) (= tag UNPIN) (= tag CLOSE))
+    (Choice
+      :action tag
+      :project -1
+      :pane -1
+      :destination -1)
+    :else (no-choice)))
 
 (defstruct State
   [(target (ptr i8))

@@ -10,12 +10,12 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'build/JimCoil.app'
 (APP / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
-subprocess.run(['coil', 'build', '-o', 'build/jim-next'], cwd=ROOT, check=True)  # also builds build/jim-session and build/jimc
+subprocess.run(['coil', 'build', '-o', 'build/jim-next'], cwd=ROOT, check=True)  # also builds build/jim-session and build/bin/jimc
 # Widgets built ahead of time, so Jim loads them at launch instead of compiling them.
 subprocess.run([sys.executable, 'scripts/widget_cache.py'], cwd=ROOT, check=True)
 # Rename a completed executable atomically; never truncate a running image.
 (ROOT / 'build/jim-next').replace(APP / 'Contents/MacOS/jim-coil')
-# Original Jim's icon (assets/PROVENANCE).
+# Jim's icon (assets/PROVENANCE).
 (APP / 'Contents/Resources').mkdir(exist_ok=True)
 shutil.copy2(ROOT / 'assets/icon.icns', APP / 'Contents/Resources/icon.icns')
 with (APP / 'Contents/Info.plist').open('wb') as f:
@@ -33,6 +33,13 @@ service_next = APP / 'Contents/MacOS/jim-session.next'
 shutil.copy2(ROOT / 'build/jim-session', service_next)
 subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', 'dev.jim.coil', str(service_next)], check=True)
 service_next.replace(APP / 'Contents/MacOS/jim-session')
+# What holds each service's coalition. Not in Contents/MacOS, where LaunchServices would
+# take it for Jim itself (src/session/transport.coil).
+(APP / 'Contents/Helpers').mkdir(exist_ok=True)
+holder_next = APP / 'Contents/Helpers/jim-coalition.next'
+shutil.copy2(ROOT / 'build/jim-coalition', holder_next)
+subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', 'dev.jim.coil.coalition', str(holder_next)], check=True)
+holder_next.replace(APP / 'Contents/Helpers/jim-coalition')
 subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', 'dev.jim.coil', str(APP)], check=True)
 subprocess.run(['codesign', '--verify', '--strict', str(APP)], check=True)
 
@@ -42,7 +49,7 @@ LINK = Path.home() / '.local/bin/jimc'
 if LINK.is_symlink() or not LINK.exists():
     LINK.parent.mkdir(parents=True, exist_ok=True)
     LINK.unlink(missing_ok=True)
-    LINK.symlink_to(ROOT / 'build/jimc')
+    LINK.symlink_to(ROOT / 'build/bin/jimc')
 else:
     print('Not linking jimc: ' + str(LINK) + ' already exists and is not a link')
 print(APP)

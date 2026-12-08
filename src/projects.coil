@@ -207,7 +207,7 @@
                 (if (!= (p/cast i64 number) 0) (s/add! seen number) 0))))))
       (load ok))))
 
-;;; Upgrade the original rewrite's anonymous four-canvas file without losing layout.
+;;; Upgrade the first version's anonymous four-canvas file without losing layout.
 (defn restore [(saved (ptr i8))] (-> (ptr i8))
   (if (and (= (s/value saved c"version") 2.0)
            (> (s/count (profiles saved)) 0))
@@ -220,10 +220,11 @@
                 (for [i 0 (s/count old)]
                   (let [record
                           (new-project! root
-                                        (ns (cond (= i 0) c"Workspace"
-                                                  (= i 1) c"Development"
-                                                  (= i 2) c"Build & run"
-                                                  :else c"Scratch")))]
+                                        (ns (cond
+                                              (= i 0) c"Workspace"
+                                              (= i 1) c"Development"
+                                              (= i 2) c"Build & run"
+                                              :else c"Scratch")))]
                     (s/put! record c"layout" (s/at old i))))
                 (select! root
                          (id (s/at (list root)

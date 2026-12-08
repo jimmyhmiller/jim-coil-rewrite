@@ -15,11 +15,17 @@
    (surface (ptr i8))
    (directory (ptr i8))
    (session-id (ptr i8))
-   (original i64)
    (marked (ptr i8))
+   ;; What the input system typed during the key being handled: an NSMutableArray of
+   ;; NSStrings.
    (accum (ptr i8))
    (selection Range)
    (in-key bool)
+   ;; The first half of a character an input method inserted in two, or 0.
+   (lead-surrogate u16)
+   ;; The time of a Command or Control key performKeyEquivalent: let AppKit have.
+   (performing bool)
+   (perform-time f64)
    (closed bool)
    (picked g/ImageBox)
    (outline (ptr i8))
@@ -42,14 +48,79 @@
 (defn dispatcher-cell [] (-> (ptr (ptr i8)))
   (p/alloc-static (ptr i8)))
 
+;;; ---- modifiers ------------------------------------------------------------------
+;;; NSEventModifierFlags, and the device bits under them that tell which side's key
+;;; is down (NX_DEVICE*KEYMASK in IOKit's IOLLEvent.h).
+
+(const CAPS-FLAG (: 65536 u64))
+
+(const SHIFT-FLAG (: 131072 u64))
+
+(const CONTROL-FLAG (: 262144 u64))
+
+(const OPTION-FLAG (: 524288 u64))
+
+(const COMMAND-FLAG (: 1048576 u64))
+
+(const LEFT-CONTROL-FLAG (: 1 u64))
+
+(const LEFT-SHIFT-FLAG (: 2 u64))
+
+(const RIGHT-SHIFT-FLAG (: 4 u64))
+
+(const LEFT-COMMAND-FLAG (: 8 u64))
+
+(const RIGHT-COMMAND-FLAG (: 16 u64))
+
+(const LEFT-OPTION-FLAG (: 32 u64))
+
+(const RIGHT-OPTION-FLAG (: 64 u64))
+
+(const RIGHT-CONTROL-FLAG (: 8192 u64))
+
+;;; ghostty_input_mods_e.
+(const MOD-SHIFT (: 1 i32))
+
+(const MOD-CONTROL (: 2 i32))
+
+(const MOD-OPTION (: 4 i32))
+
+(const MOD-COMMAND (: 8 i32))
+
+(const MOD-CAPS (: 16 i32))
+
+(const MOD-RIGHT-SHIFT (: 64 i32))
+
+(const MOD-RIGHT-CONTROL (: 128 i32))
+
+(const MOD-RIGHT-OPTION (: 256 i32))
+
+(const MOD-RIGHT-COMMAND (: 512 i32))
+
+(defn flag? [(flags u64) (flag u64)] (-> bool)
+  (!= (& flags flag) (: 0 u64)))
+
+(defn mod-if [(on bool) (mod i32)] (-> i32)
+  (if on mod (: 0 i32)))
+
+;;; Ghostty's modifiers for FLAGS, with the side of each held modifier, as its own
+;;; app gives them.
+(defn mods-of [(flags u64)] (-> i32)
+  (| (mod-if (flag? flags SHIFT-FLAG) MOD-SHIFT)
+     (mod-if (flag? flags CONTROL-FLAG) MOD-CONTROL)
+     (mod-if (flag? flags OPTION-FLAG) MOD-OPTION)
+     (mod-if (flag? flags COMMAND-FLAG) MOD-COMMAND)
+     (mod-if (flag? flags CAPS-FLAG) MOD-CAPS)
+     (mod-if (flag? flags RIGHT-SHIFT-FLAG) MOD-RIGHT-SHIFT)
+     (mod-if (flag? flags RIGHT-CONTROL-FLAG) MOD-RIGHT-CONTROL)
+     (mod-if (flag? flags RIGHT-OPTION-FLAG) MOD-RIGHT-OPTION)
+     (mod-if (flag? flags RIGHT-COMMAND-FLAG) MOD-RIGHT-COMMAND)))
+
+(defn event-flags [(event (ptr i8))] (-> u64)
+  (msg u64 event (sel c"modifierFlags") []))
+
 (defn mods [(event (ptr i8))] (-> i32)
-  (let [m (msg u64 event (sel c"modifierFlags") [])]
-    (p/cast i32
-            (| (>> (& m 131072) 17)
-               (>> (& m 262144) 17)
-               (>> (& m 524288) 17)
-               (>> (& m 1048576) 17)
-               (>> (& m 65536) 12)))))
+  (mods-of (event-flags event)))
 
 (defn string-value [(value (ptr i8))] (-> (ptr i8))
   (if (!= (msg i8
@@ -82,18 +153,53 @@
     (msg i64 (.marked (terminal self)) (sel c"setString:") [(ptr i8)] (ns c""))
     (g/ghostty_surface_preedit (.surface (terminal self)) (nil) 0)))
 
+;;; VALUE as the text to insert. An input method can insert a character outside the
+;;; basic plane as its two halves, one at a time; the first is kept for the second.
+;;; The text is copied: what the input system passes can be its own mutable string,
+;;; which it empties once insertText: returns, before the key is sent.
+(defn inserted-text [(t (ptr Terminal)) (value (ptr i8))] (-> (ptr i8))
+  (let [s
+          (msg (ptr i8)
+               (msg (ptr i8) (string-value value) (sel c"copy") [])
+               (sel c"autorelease")
+               [])
+        unit
+          (if (= (msg u64 s (sel c"length") []) (: 1 u64))
+              (msg u16 s (sel c"characterAtIndex:") [u64] 0)
+              (: 0 u16))
+        lead (.lead-surrogate t)]
+    (cond
+      (and (>= unit (: 55296 u16)) (<= unit (: 56319 u16)))
+      (do (set! (.lead-surrogate t) unit) (ns c""))
+      (and (>= unit (: 56320 u16)) (<= unit (: 57343 u16)))
+      (let [(mut pair) [lead unit]]
+        (set! (.lead-surrogate t) (: 0 u16))
+        ; A second half with no first, Terminal.app drops too.
+        (if (= lead (: 0 u16))
+            (ns c"")
+            (msg (ptr i8)
+                 (class c"NSString")
+                 (sel c"stringWithCharacters:length:")
+                 [(ptr i8) u64]
+                 (p/cast (ptr i8) (mut pair))
+                 (: 2 u64))))
+      :else (do (set! (.lead-surrogate t) (: 0 u16)) s))))
+
 (defn insert [(self (ptr i8))
               (cmd (ptr i8))
               (value (ptr i8))
               (replacement Range)] (-> void)
   (let [t (terminal self)
-        s (string-value value)]
-    (do
-      (unmark self cmd)
-      (if (.in-key t)
-          (msg i64 (.accum t) (sel c"appendString:") [(ptr i8)] s)
-          (let [bytes (utf8 s)]
-            (g/ghostty_surface_text (.surface t) bytes (strlen bytes)))))))
+        s (inserted-text t value)]
+    (unmark self cmd)
+    (cond
+      (.in-key t) (msg i64 (.accum t) (sel c"addObject:") [(ptr i8)] s)
+      ; Committed text, from an input method, dictation or the character
+      ; viewer, is typed: as a paste, programs would treat it differently.
+      (> (msg u64 s (sel c"length") []) (: 0 u64))
+      (do (send-committed! t ACTION-PRESS s) (do))
+      :else (do))
+    (do)))
 
 (defn set-marked [(self (ptr i8))
                   (cmd (ptr i8))
@@ -162,51 +268,6 @@
                       (load w)
                       (load h))
                 (nil))))))
-
-(defn command [(self (ptr i8)) (cmd (ptr i8)) (selector (ptr i8))] (-> void)
-  (do))
-
-(defn key-event [(self (ptr i8)) (event (ptr i8)) (action i32)] (-> void)
-  (let [t (terminal self)
-        before (!= (has-marked self (nil)) (: 0 i8))
-        raw (msg (ptr i8) event (sel c"charactersIgnoringModifiers") [])
-        (mut key) (zeroed g/Key)]
-    (do
-      (set! (.action key) action)
-      (set! (.mods key) (mods event))
-      (set! (.keycode key) (p/cast u32 (msg u16 event (sel c"keyCode") [])))
-      (if (> (msg u64 raw (sel c"length") []) 0)
-          (set! (.unshifted key)
-                (p/cast u32 (msg u16 raw (sel c"characterAtIndex:") [u64] 0)))
-          0)
-      (if (!= action (: 0 i32))
-          (do
-            (msg i64 (.accum t) (sel c"setString:") [(ptr i8)] (ns c""))
-            (set! (.in-key t) true)
-            (msg i64
-                 self
-                 (sel c"interpretKeyEvents:")
-                 [(ptr i8)]
-                 (msg (ptr i8)
-                      (class c"NSArray")
-                      (sel c"arrayWithObject:")
-                      [(ptr i8)]
-                      event))
-            (set! (.in-key t) false)
-            (if (> (msg u64 (.accum t) (sel c"length") []) 0)
-                (do
-                  (set! (.text key) (utf8 (.accum t)))
-                  ; A committed IME string has no physical modifier semantics.
-                  (if before
-                      (do
-                        (set! (.mods key) 0)
-                        (set! (.keycode key) 0)
-                        (set! (.unshifted key) 0))
-                      0))
-                (set! (.composing key)
-                      (or before (!= (has-marked self (nil)) (: 0 i8))))))
-          0)
-      (g/ghostty_surface_key (.surface t) (load key)))))
 
 ;;; ---- image preview --------------------------------------------------------------
 ;;; As in Finder: click an image to pick it, then Space shows it in Quick Look. Space
@@ -325,13 +386,14 @@
 (defn check-pick [(self (ptr i8)) (cmd (ptr i8)) (timer (ptr i8))] (-> void)
   (let [t (terminal self)
         (mut box) (zeroed g/ImageBox)]
-    (cond (not (nil? (.preview-url t))) (do)
-          (and (g/ghostty_surface_image_box (.surface t)
-                                            (.id (.picked t))
-                                            (mut box))
-               (= (.transmission (load box)) (.transmission (.picked t))))
-            (do (set! (.picked t) (load box)) (place-outline! t))
-          :else (unpick! t))))
+    (cond
+      (not (nil? (.preview-url t))) (do)
+      (and (g/ghostty_surface_image_box (.surface t)
+                                        (.id (.picked t))
+                                        (mut box))
+           (= (.transmission (load box)) (.transmission (.picked t))))
+      (do (set! (.picked t) (load box)) (place-outline! t))
+      :else (unpick! t))))
 
 (defn pick-under-mouse! [(t (ptr Terminal))] (-> void)
   (let [(mut box) (zeroed g/ImageBox)]
@@ -525,9 +587,513 @@
 ;;; Whether this key is Space opening the preview of a picked image. Any other key
 ;;; means typing has resumed, so it drops the pick and goes to the terminal.
 (defn key-opens-preview? [(t (ptr Terminal)) (event (ptr i8))] (-> bool)
-  (cond (not (picked? t)) false
-        (and (plain-space? event) (show-preview! t)) true
-        :else (do (unpick! t) false)))
+  (cond
+    (not (picked? t)) false
+    (and (plain-space? event) (show-preview! t)) true
+    :else (do (unpick! t) false)))
+
+;;; ---- keys ---------------------------------------------------------------------
+;;; Keys reach Ghostty as its own macOS view (SurfaceView_AppKit.swift) sends them:
+;;; which modifiers went into the text, the key with no modifiers at all, the text a
+;;; key types, and modifiers pressed alone. Programs that turn on the kitty keyboard
+;;; protocol read all of these, so any difference shows up there first.
+
+(const KEY-UP-EVENT (: 11 u64))
+
+(const FLAGS-CHANGED-EVENT (: 12 u64))
+
+(const ACTION-RELEASE (: 0 i32))
+
+(const ACTION-PRESS (: 1 i32))
+
+(const ACTION-REPEAT (: 2 i32))
+
+;;; ghostty_binding_flags_e.
+(const BINDING-CONSUMED (: 1 i32))
+
+(const BINDING-ALL (: 2 i32))
+
+(const BINDING-PERFORMABLE (: 8 i32))
+
+(const RETURN-CHARACTER (: 13 u16))
+
+(const SLASH-CHARACTER (: 47 u16))
+
+(defn event-type [(event (ptr i8))] (-> u64)
+  (msg u64 event (sel c"type") []))
+
+(defn event-keycode [(event (ptr i8))] (-> u16)
+  (msg u16 event (sel c"keyCode") []))
+
+(defn string-length [(s (ptr i8))] (-> u64)
+  (if (nil? s) (: 0 u64) (msg u64 s (sel c"length") [])))
+
+(defn unit-at [(s (ptr i8)) (i u64)] (-> u32)
+  (p/cast u32 (msg u16 s (sel c"characterAtIndex:") [u64] i)))
+
+(defn lead-surrogate? [(unit u32)] (-> bool)
+  (and (>= unit (: 55296 u32)) (<= unit (: 56319 u32))))
+
+(defn trail-surrogate? [(unit u32)] (-> bool)
+  (and (>= unit (: 56320 u32)) (<= unit (: 57343 u32))))
+
+;;; The first Unicode scalar of S, or 0 when it has none.
+(defn first-scalar [(s (ptr i8))] (-> u32)
+  (let [n (string-length s)]
+    (if (= n (: 0 u64))
+        (: 0 u32)
+        (let [lead (unit-at s 0)]
+          (cond
+            (not (lead-surrogate? lead)) lead
+            (and (>= n (: 2 u64)) (trail-surrogate? (unit-at s 1)))
+            (+ (: 65536 u32)
+               (<< (- lead (: 55296 u32)) 10)
+               (- (unit-at s 1) (: 56320 u32)))
+            :else (: 0 u32))))))
+
+(defn control-scalar? [(scalar u32)] (-> bool)
+  (< scalar (: 32 u32)))
+
+;;; The modifiers that make the key's text. Ghostty may take Option away from it, for
+;;; macos-option-as-alt; the hidden bits dead keys need stay as they are.
+(defn translation-flags [(t (ptr Terminal)) (event (ptr i8))] (-> u64)
+  (let [flags (event-flags event)
+        wanted
+          (g/ghostty_surface_key_translation_mods (.surface t) (mods-of flags))
+        (mut out) flags]
+    (for [i 0 4]
+      (let [flag
+              (cond
+                (= i 0) SHIFT-FLAG
+                (= i 1) CONTROL-FLAG
+                (= i 2) OPTION-FLAG
+                :else COMMAND-FLAG)
+            mod
+              (cond
+                (= i 0) MOD-SHIFT
+                (= i 1) MOD-CONTROL
+                (= i 2) MOD-OPTION
+                :else MOD-COMMAND)]
+        (set! out
+              (if (!= (& wanted mod) (: 0 i32))
+                  (| (load out) flag)
+                  (^ (| (load out) flag) flag)))))
+    (load out)))
+
+(defn key-event-like [(event (ptr i8))
+                      (type u64)
+                      (flags u64)
+                      (characters (ptr i8))
+                      (ignoring (ptr i8))] (-> (ptr i8))
+  (msg (ptr i8)
+       (class c"NSEvent")
+       (sel c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+       [u64 Point u64 f64 i64 (ptr i8) (ptr i8) (ptr i8) i8 u16]
+       type
+       (msg Point event (sel c"locationInWindow") [])
+       flags
+       (msg f64 event (sel c"timestamp") [])
+       (msg i64 event (sel c"windowNumber") [])
+       (nil)
+       characters
+       ignoring
+       (msg i8 event (sel c"isARepeat") [])
+       (event-keycode event)))
+
+;;; EVENT as typed with FLAGS. It must be EVENT itself when nothing changes: AppKit
+;;; compares events by identity somewhere, and Korean input breaks without it.
+(defn translated-event [(event (ptr i8)) (flags u64)] (-> (ptr i8))
+  (if (= flags (event-flags event))
+      event
+      (let [typed
+              (msg (ptr i8)
+                   event
+                   (sel c"charactersByApplyingModifiers:")
+                   [u64]
+                   flags)
+            ignoring
+              (msg (ptr i8) event (sel c"charactersIgnoringModifiers") [])
+            made
+              (key-event-like event
+                              (event-type event)
+                              flags
+                              (if (nil? typed) (ns c"") typed)
+                              (if (nil? ignoring) (ns c"") ignoring))]
+        (if (nil? made) event made))))
+
+;;; The key Ghostty is told of. TRANSLATION is the modifiers the text was made with:
+;;; every one of them but Control and Command may have gone into it, as Shift goes into
+;;; A, and Ghostty encodes shift-a as the letter only when it knows so.
+(defn key-for [(event (ptr i8)) (action i32) (translation u64)] (-> g/Key)
+  (let [type (event-type event)
+        (mut key) (zeroed g/Key)]
+    (set! (.action key) action)
+    (set! (.mods key) (mods event))
+    (set! (.consumed key)
+          (mods-of (^ (| translation CONTROL-FLAG COMMAND-FLAG)
+                      (| CONTROL-FLAG COMMAND-FLAG))))
+    (set! (.keycode key) (p/cast u32 (event-keycode event)))
+    ; The key with no modifiers at all: charactersIgnoringModifiers keeps Shift, and
+    ; changes with Control.
+    (when (or (= type KEY-DOWN-EVENT) (= type KEY-UP-EVENT))
+      (set! (.unshifted key)
+            (first-scalar (msg (ptr i8)
+                               event
+                               (sel c"charactersByApplyingModifiers:")
+                               [u64]
+                               (: 0 u64))))
+      0)
+    (load key)))
+
+;;; What EVENT types, for Ghostty, which encodes control characters itself: Control's
+;;; character is the key's without it, and function keys, in the private use area,
+;;; type nothing.
+(defn event-text [(event (ptr i8))] (-> (ptr i8))
+  (let [chars (msg (ptr i8) event (sel c"characters") [])
+        scalar (first-scalar chars)
+        one-character
+          (and (> (string-length chars) (: 0 u64))
+               (= (.length (msg Range
+                                chars
+                                (sel c"rangeOfComposedCharacterSequenceAtIndex:")
+                                [u64]
+                                (: 0 u64)))
+                  (string-length chars)))]
+    (cond
+      (nil? chars) (nil)
+      (and one-character (control-scalar? scalar))
+      (msg (ptr i8)
+           event
+           (sel c"charactersByApplyingModifiers:")
+           [u64]
+           (^ (| (event-flags event) CONTROL-FLAG) CONTROL-FLAG))
+      (and one-character
+           (>= scalar (: 63232 u32))
+           (<= scalar (: 63743 u32)))
+      (nil)
+      :else chars)))
+
+;;; TEXT as a key's text: none when empty or when it starts with an ASCII control
+;;; character, which the key's own encoding stands for.
+(defn key-text [(text (ptr i8))] (-> (ptr i8))
+  (let [scalar (first-scalar text)]
+    (if (or (= (string-length text) (: 0 u64))
+            (control-scalar? scalar)
+            (= scalar (: 127 u32)))
+        (nil)
+        text)))
+
+;;; A lone control character an input method produced while composing belongs to it.
+(defn composing-control? [(text (ptr i8)) (composing bool)] (-> bool)
+  (and composing
+       (= (string-length text) (: 1 u64))
+       (control-scalar? (first-scalar text))))
+
+;;; Whether a key that committed composed text should still reach the terminal: the
+;;; arrows move after a Korean input method commits, except plain left, after which
+;;; AppKit already leaves the caret in place.
+(defn replay-after-commit? [(event (ptr i8))] (-> bool)
+  (let [code (event-keycode event)]
+    (cond
+      (or (= code (: 125 u16)) (= code (: 124 u16)) (= code (: 126 u16))) true
+      (= code (: 123 u16))
+      (flag? (event-flags event)
+             (| SHIFT-FLAG CONTROL-FLAG OPTION-FLAG COMMAND-FLAG))
+      :else false)))
+
+;;; What a change of modifiers is: a press or release of the modifier whose key it was,
+;;; or -1 for any other key. A press only counts when that side's key is down; with
+;;; both held, letting go of one is its release.
+(defn modifier-action [(event (ptr i8))] (-> i32)
+  (let [code (event-keycode event)
+        flags (event-flags event)
+        side
+          (cond
+            (= code (: 57 u16)) CAPS-FLAG
+            (= code (: 56 u16)) LEFT-SHIFT-FLAG
+            (= code (: 60 u16)) RIGHT-SHIFT-FLAG
+            (= code (: 59 u16)) LEFT-CONTROL-FLAG
+            (= code (: 62 u16)) RIGHT-CONTROL-FLAG
+            (= code (: 58 u16)) LEFT-OPTION-FLAG
+            (= code (: 61 u16)) RIGHT-OPTION-FLAG
+            (= code (: 55 u16)) LEFT-COMMAND-FLAG
+            (= code (: 54 u16)) RIGHT-COMMAND-FLAG
+            :else (: 0 u64))]
+    (cond
+      (= side (: 0 u64)) -1
+      (flag? flags side) ACTION-PRESS
+      :else ACTION-RELEASE)))
+
+(defn key-with-text [(event (ptr i8))
+                     (action i32)
+                     (translation u64)
+                     (text (ptr i8))
+                     (composing bool)] (-> g/Key)
+  (let [(mut key) (key-for event action translation)
+        typed (key-text text)]
+    (set! (.composing key) composing)
+    (when (not (nil? typed))
+      (set! (.text key) (utf8 typed))
+      0)
+    (load key)))
+
+(defn send-key! [(t (ptr Terminal))
+                 (event (ptr i8))
+                 (action i32)
+                 (translation u64)
+                 (text (ptr i8))
+                 (composing bool)] (-> bool)
+  (g/ghostty_surface_key (.surface t)
+                         (key-with-text event action translation text composing)))
+
+;;; Text an input method committed, typed rather than pasted, and with no key of its
+;;; own.
+(defn send-committed! [(t (ptr Terminal)) (action i32) (text (ptr i8))]
+  (-> bool)
+  (let [(mut key) (zeroed g/Key)]
+    (set! (.action key) action)
+    (set! (.text key) (utf8 text))
+    (g/ghostty_surface_key (.surface t) (load key))))
+
+;;; ---- keyboard layout ----
+
+(extern TISCopyCurrentKeyboardInputSource :cc (cc/C) [] (-> (ptr i8)))
+
+(extern TISGetInputSourceProperty
+        :cc
+        (cc/C)
+        [(ptr i8) (ptr i8)]
+        (-> (ptr i8)))
+
+(extern CFRelease :cc (cc/C) [(ptr i8)] (-> void))
+
+(extern dlsym :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+
+(const RTLD-DEFAULT -2)
+
+;;; The current input source's ID, or nil.
+(defn layout-id [] (-> (ptr i8))
+  (let [source (TISCopyCurrentKeyboardInputSource)
+        property
+          (p/cast (ptr (ptr i8))
+                  (dlsym (p/cast (ptr i8) RTLD-DEFAULT)
+                         c"kTISPropertyInputSourceID"))]
+    (if (or (nil? source) (nil? (p/cast (ptr i8) property)))
+        (nil)
+        (let [id (TISGetInputSourceProperty source (load property))
+              kept
+                (if (nil? id)
+                    (nil)
+                    (msg (ptr i8)
+                         (msg (ptr i8) id (sel c"copy") [])
+                         (sel c"autorelease")
+                         []))]
+          (CFRelease source)
+          kept))))
+
+(defn same-string? [(a (ptr i8)) (b (ptr i8))] (-> bool)
+  (cond
+    (nil? a) (nil? b)
+    (nil? b) false
+    :else (!= (msg i8 a (sel c"isEqualToString:") [(ptr i8)] b) (: 0 i8))))
+
+;;; ---- key events ----
+
+(defn press! [(self (ptr i8)) (event (ptr i8)) (action i32)] (-> void)
+  (let [t (terminal self)
+        translation (translation-flags t event)
+        typed (translated-event event translation)
+        before (!= (has-marked self (nil)) (: 0 i8))
+        ; A key that switches the input source must not also type.
+        layout-before (if before (nil) (layout-id))]
+    (set! (.performing t) false)
+    (msg i64 (.accum t) (sel c"removeAllObjects") [])
+    (set! (.in-key t) true)
+    (msg i64
+         self
+         (sel c"interpretKeyEvents:")
+         [(ptr i8)]
+         (msg (ptr i8)
+              (class c"NSArray")
+              (sel c"arrayWithObject:")
+              [(ptr i8)]
+              typed))
+    (set! (.in-key t) false)
+    (if (and (not before) (not (same-string? layout-before (layout-id))))
+        (do)
+        (let [marked (.marked t)
+              composing (or before (> (string-length marked) (: 0 u64)))
+              texts (.accum t)
+              n (msg u64 texts (sel c"count") [])]
+          (cond
+            (> (string-length marked) (: 0 u64))
+            (let [bytes (utf8 marked)]
+              (g/ghostty_surface_preedit (.surface t) bytes (strlen bytes)))
+            before (g/ghostty_surface_preedit (.surface t) (nil) 0)
+            :else (do))
+          (cond
+            (and before (> n (: 0 u64)))
+            (do
+              (for [i 0 (p/cast i64 n)]
+                (let [text
+                        (msg (ptr i8)
+                             texts
+                             (sel c"objectAtIndex:")
+                             [u64]
+                             (p/cast u64 i))]
+                  (when (not (composing-control? text composing))
+                    (send-committed! t action text)
+                    0)))
+              (when (replay-after-commit? typed)
+                (send-key! t event action translation (nil) false)
+                0)
+              (do))
+            (> n (: 0 u64))
+            (for [i 0 (p/cast i64 n)]
+              (let [text
+                      (msg (ptr i8)
+                           texts
+                           (sel c"objectAtIndex:")
+                           [u64]
+                           (p/cast u64 i))]
+                (when (not (composing-control? text composing))
+                  (send-key! t event action translation text false)
+                  0)))
+            (composing-control? (msg (ptr i8) event (sel c"characters") [])
+                                composing)
+            (do)
+            :else
+            (do
+              (send-key! t
+                         event
+                         action
+                         translation
+                         (event-text typed)
+                         composing)
+              (do)))))))
+
+(defn release! [(self (ptr i8)) (event (ptr i8))] (-> void)
+  (do
+    (send-key! (terminal self)
+               event
+               ACTION-RELEASE
+               (event-flags event)
+               (nil)
+               false)
+    (do)))
+
+;;; A modifier pressed or let go alone, which programs that ask for every key see.
+(defn flags-changed [(self (ptr i8)) (cmd (ptr i8)) (event (ptr i8))] (-> void)
+  (let [action (modifier-action event)]
+    (when (and (>= action (: 0 i32))
+               (= (has-marked self (nil)) (: 0 i8)))
+      (send-key! (terminal self) event action (event-flags event) (nil) false)
+      0)
+    (do)))
+
+(defn focused? [(self (ptr i8))] (-> bool)
+  (let [window (msg (ptr i8) self (sel c"window") [])]
+    (and (not (nil? window))
+         (!= (msg i8 window (sel c"isKeyWindow") []) (: 0 i8))
+         (= (p/cast i64 (msg (ptr i8) window (sel c"firstResponder") []))
+            (p/cast i64 self)))))
+
+;;; AppKit offers Command and Control keys here before keyDown, and takes some of them
+;;; for itself: Control-Return opens a context menu, Control-/ beeps, and Command-.
+;;; becomes cancel:. As in Ghostty's view, the terminal claims its own bindings, sends
+;;; those two on, and has the rest sent back through when AppKit would take them.
+(defn perform-key-equivalent [(self (ptr i8)) (cmd (ptr i8)) (event (ptr i8))]
+  (-> i8)
+  (if (and (= (event-type event) KEY-DOWN-EVENT) (focused? self))
+      (key-equivalent! self cmd event)
+      (: 0 i8)))
+
+;;; performKeyEquivalent: for the terminal with the keyboard.
+(defn key-equivalent! [(self (ptr i8)) (cmd (ptr i8)) (event (ptr i8))] (-> i8)
+  (let [t (terminal self)
+        flags (event-flags event)
+        (mut binding) (zeroed i32)
+        (mut probe) (key-for event ACTION-PRESS flags)
+        chars (msg (ptr i8) event (sel c"characters") [])]
+    (when (not (nil? chars))
+      (set! (.text probe) (utf8 chars))
+      0)
+    (if (g/ghostty_surface_key_is_binding (.surface t)
+                                          (load probe)
+                                          (mut binding))
+        ; A consumed binding the menu also has goes to the menu, so it shows.
+        (if (and (= (& (load binding) (| BINDING-ALL BINDING-PERFORMABLE))
+                    (: 0 i32))
+                 (!= (& (load binding) BINDING-CONSUMED) (: 0 i32))
+                 (!= (msg i8
+                          (msg (ptr i8)
+                               (msg (ptr i8)
+                                    (class c"NSApplication")
+                                    (sel c"sharedApplication")
+                                    [])
+                               (sel c"mainMenu")
+                               [])
+                          (sel c"performKeyEquivalent:")
+                          [(ptr i8)]
+                          event)
+                     (: 0 i8)))
+            (: 1 i8)
+            (do (key-down self cmd event) (: 1 i8)))
+        (let [ignoring
+                (msg (ptr i8) event (sel c"charactersIgnoringModifiers") [])
+              base
+                (if (= (string-length ignoring) (: 1 u64))
+                    (p/cast u16 (unit-at ignoring 0))
+                    (: 0 u16))
+              timestamp (msg f64 event (sel c"timestamp") [])
+              equivalent
+                (cond
+                  (= base RETURN-CHARACTER)
+                  (if (flag? flags CONTROL-FLAG) (ns c"\r") (nil))
+                  (= base SLASH-CHARACTER)
+                  (if (and (flag? flags CONTROL-FLAG)
+                           (not (flag? flags
+                                       (| SHIFT-FLAG
+                                          COMMAND-FLAG
+                                          OPTION-FLAG))))
+                      (ns c"_")
+                      (nil))
+                  ; Some of AppKit's own events have no time; never these.
+                  (= timestamp 0.0) (nil)
+                  (not (flag? flags (| COMMAND-FLAG CONTROL-FLAG)))
+                  (do (set! (.performing t) false) (nil))
+                  (and (.performing t) (= (.perform-time t) timestamp))
+                  (do (set! (.performing t) false) chars)
+                  :else
+                  (do
+                    (set! (.performing t) true)
+                    (set! (.perform-time t) timestamp)
+                    (nil)))]
+          (if (nil? equivalent)
+              (: 0 i8)
+              (do
+                (key-down self
+                          cmd
+                          (key-event-like event
+                                          KEY-DOWN-EVENT
+                                          flags
+                                          equivalent
+                                          equivalent))
+                (: 1 i8)))))))
+
+;;; An editing command the key turned into. One AppKit took on its way from
+;;; performKeyEquivalent: goes back through, which then hands it to the terminal.
+(defn command [(self (ptr i8)) (cmd (ptr i8)) (selector (ptr i8))] (-> void)
+  (let [t (terminal self)
+        app
+          (msg (ptr i8) (class c"NSApplication") (sel c"sharedApplication") [])
+        current (msg (ptr i8) app (sel c"currentEvent") [])]
+    (when (and (.performing t)
+               (not (nil? current))
+               (= (msg f64 current (sel c"timestamp") []) (.perform-time t)))
+      (msg i64 app (sel c"sendEvent:") [(ptr i8)] current)
+      0)
+    (do)))
 
 (defn key-down [(self (ptr i8)) (cmd (ptr i8)) (event (ptr i8))] (-> void)
   (let [t (terminal self)]
@@ -537,14 +1103,16 @@
           (set! (.space-taken t) false)
           (if (key-opens-preview? t event)
               (set! (.space-taken t) true)
-              (key-event self event (if (repeat? event) 2 1)))))))
+              (press! self
+                      event
+                      (if (repeat? event) ACTION-REPEAT ACTION-PRESS)))))))
 
 (defn key-up [(self (ptr i8)) (cmd (ptr i8)) (event (ptr i8))] (-> void)
   (let [t (terminal self)]
     (if (and (.space-taken t)
              (= (msg u16 event (sel c"keyCode") []) SPACE-KEYCODE))
         (set! (.space-taken t) false)
-        (key-event self event 0))))
+        (release! self event))))
 
 (defn mouse-position! [(self (ptr i8)) (event (ptr i8))] (-> void)
   (let [pt
@@ -811,10 +1379,11 @@
            types
            (sel c"addObject:")
            [(ptr i8)]
-           (ns (cond (= i 0) c"public.file-url"
-                     (= i 1) c"public.png"
-                     (= i 2) c"public.tiff"
-                     :else c"public.utf8-plain-text"))))
+           (ns (cond
+                 (= i 0) c"public.file-url"
+                 (= i 1) c"public.png"
+                 (= i 2) c"public.tiff"
+                 :else c"public.utf8-plain-text"))))
     (msg i64 view (sel c"registerForDraggedTypes:") [(ptr i8)] types)
     (release types)
     (do)))
@@ -971,6 +1540,14 @@
                      (p/cast (ptr i8) (fnptr-of key-up))
                      c"v@:@")
             (method! cls
+                     c"flagsChanged:"
+                     (p/cast (ptr i8) (fnptr-of flags-changed))
+                     c"v@:@")
+            (method! cls
+                     c"performKeyEquivalent:"
+                     (p/cast (ptr i8) (fnptr-of perform-key-equivalent))
+                     c"c@:@")
+            (method! cls
                      c"mouseDown:"
                      (p/cast (ptr i8) (fnptr-of mouse-down))
                      c"v@:@")
@@ -1105,27 +1682,28 @@
   (or (= tag g/ACTION-RING-BELL) (= tag g/ACTION-DESKTOP-NOTIFICATION)))
 
 (defn action [(app (ptr i8)) (target g/Target) (value g/Action)] (-> bool)
-  (cond (!= (.tag target) g/TARGET-SURFACE) false
-        (= (.tag value) g/ACTION-PWD)
-          (let [t
-                  (p/cast (ptr Terminal)
-                          (g/ghostty_surface_userdata (.surface target)))
-                path (p/cast (ptr i8) (load (index (field value data) 0)))]
-            (if (and (!= (p/cast i64 t) 0) (!= (p/cast i64 path) 0))
-                (do
-                  (release (.directory t))
-                  (set! (.directory t)
-                        (msg (ptr i8) (ns path) (sel c"retain") []))
-                  true)
-                false))
-        (asks-for-attention? (.tag value))
-          (let [t
-                  (p/cast (ptr Terminal)
-                          (g/ghostty_surface_userdata (.surface target)))]
-            (if (!= (p/cast i64 t) 0)
-                (do (set! (.bells t) (+ (.bells t) 1)) true)
-                false))
-        :else false))
+  (cond
+    (!= (.tag target) g/TARGET-SURFACE) false
+    (= (.tag value) g/ACTION-PWD)
+    (let [t
+            (p/cast (ptr Terminal)
+                    (g/ghostty_surface_userdata (.surface target)))
+          path (p/cast (ptr i8) (load (index (field value data) 0)))]
+      (if (and (!= (p/cast i64 t) 0) (!= (p/cast i64 path) 0))
+          (do
+            (release (.directory t))
+            (set! (.directory t)
+                  (msg (ptr i8) (ns path) (sel c"retain") []))
+            true)
+          false))
+    (asks-for-attention? (.tag value))
+    (let [t
+            (p/cast (ptr Terminal)
+                    (g/ghostty_surface_userdata (.surface target)))]
+      (if (!= (p/cast i64 t) 0)
+          (do (set! (.bells t) (+ (.bells t) 1)) true)
+          false))
+    :else false))
 
 ;;; The general pasteboard's type for MIME, or nil when macOS knows none.
 (defn pasteboard-type [(mime (ptr i8))] (-> (ptr i8))
@@ -1156,12 +1734,13 @@
                (sel c"typeWithIdentifier:")
                [(ptr i8)]
                (ns c"public.plain-text"))]
-    (cond (= (p/cast i64 ut) 0) (p/cast (ptr i8) 0)
-          (!= (msg i8 ut (sel c"conformsToType:") [(ptr i8)] plain) (: 0 i8))
-            c"text/plain"
-          :else
-            (let [mime (msg (ptr i8) ut (sel c"preferredMIMEType") [])]
-              (if (= (p/cast i64 mime) 0) (p/cast (ptr i8) 0) (utf8 mime))))))
+    (cond
+      (= (p/cast i64 ut) 0) (p/cast (ptr i8) 0)
+      (!= (msg i8 ut (sel c"conformsToType:") [(ptr i8)] plain) (: 0 i8))
+      c"text/plain"
+      :else
+      (let [mime (msg (ptr i8) ut (sel c"preferredMIMEType") [])]
+        (if (= (p/cast i64 mime) 0) (p/cast (ptr i8) 0) (utf8 mime))))))
 
 ;;; Whether NAMES, COUNT C strings, include NAME.
 (defn listed? [(names (ptr (ptr i8))) (count i64) (name (ptr i8))] (-> bool)
@@ -1323,8 +1902,7 @@
 (defn create! [(parent (ptr i8))
                (bounds Rect)
                (cwd (ptr i8))
-               (session-id (ptr i8))
-               (original i64)] (-> (ptr Terminal))
+               (session-id (ptr i8))] (-> (ptr Terminal))
   (let [v
           (msg (ptr i8)
                (msg (ptr i8) (view-class) (sel c"alloc") [])
@@ -1341,10 +1919,9 @@
     (do
       (set! (.view t) v)
       (set! (.session-id t) (msg (ptr i8) session-id (sel c"retain") []))
-      (set! (.original t) original)
       (set! (.directory t) (msg (ptr i8) (ns cwd) (sel c"retain") []))
       (set! (.marked t) (new c"NSMutableString"))
-      (set! (.accum t) (new c"NSMutableString"))
+      (set! (.accum t) (new c"NSMutableArray"))
       (objc_setAssociatedObject v (association-key) (p/cast (ptr i8) t) 0)
       (msg i64 parent (sel c"addSubview:") [(ptr i8)] v)
       (register-drops! v)
@@ -1353,7 +1930,7 @@
       (set! (.userdata config) (p/cast (ptr i8) t))
       (set! (.scale config) scale)
       (set! (.cwd config) cwd)
-      (let [fd (sessions/open! session-id cwd (field t original))]
+      (let [fd (sessions/open! session-id cwd)]
         (if (>= fd (: 0 i32))
             (set! (.surface t)
                   (g/ghostty_surface_new_session (load (app-cell))

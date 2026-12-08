@@ -1,0 +1,506 @@
+(module widgets.run)
+(import "coil.alloc" :as alloc)
+(import "coil.os" :as os)
+(import "coil.primitive" :as p)
+(import "coil.str" :as str)
+(import "coil.arraylist" :use *)
+(import "coil.serde" :use *)
+(import "coil.serde.derive" :use *)
+(import "coil.slice" :use *)
+(import "jim.widget-api" :use *)
+(import "jim.widget-kit.text" :as text)
+(import "jim.widget-kit.proc" :as proc)
+(import "jim.widget-kit.git-view" :as gv)
+
+;;; Runs one command, with Run and Stop, and keeps its output in a log that folds
+;;; away. The command runs in the pane's directory under the person's own shell ($SHELL),
+;;; started as their terminals start it, a login shell that reads its interactive setup
+;;; too, so PATH and everything else their shell sets up are the same as in a terminal.
+;;;
+;;; Opening it: "run", or "run [name=NAME] [dir=DIR] [start=yes] COMMAND…", as
+;;;   jimc widget open run -- name=tests npm test
+;;; DIR is relative to the project, which it defaults to. start=yes runs the command
+;;; at once.
+;;;
+;;; Driving it from outside: a run widget with a name answers messages on topic
+;;; "run.NAME":
+;;;   jimc msg run.tests run              run, unless it is running
+;;;   jimc msg run.tests stop
+;;;   jimc msg run.tests restart          stop if running, then run
+;;;   jimc msg run.tests 'command npm test -- --watch'
+;;;   jimc msg run.tests 'dir packages/app'
+;;; The pane's title says the name and how the last run went, so `jimc pane list`
+;;; reports it.
+;;;
+;;; Stop sends SIGTERM to the command and everything it started. While they are still
+;;; going, Stop becomes Kill, which sends SIGKILL. A reload of this file or a restart
+;;; of Jim stops a run.
+
+;;; ---- what survives ----------------------------------------------------------------
+
+(defstruct State
+  [(name (ArrayList u8))
+   (command (ArrayList u8))
+   ;; As given: relative to the project, absolute, or ~/…; empty for the project.
+   (dir (ArrayList u8))
+   (log-open bool)
+   (settings-open bool)])
+
+(derive (Serialize (field name (with text-ser text-de))
+                   (field command (with text-ser text-de))
+                   (field dir (with text-ser text-de)))
+        (Deserialize (field name (with text-ser text-de))
+                     (field command (with text-ser text-de))
+                     (field dir (with text-ser text-de))
+                     (field log-open (default true))
+                     (field settings-open (default false)))
+        State)
+
+;;; ---- the run ------------------------------------------------------------------------
+
+(const IDLE 0)
+
+(const RUNNING 1)
+
+;;; SIGTERM was sent; the command hasn't exited yet.
+(const STOPPING 2)
+
+(const EXITED 3)
+
+;;; The log keeps at most this many bytes, losing its oldest lines first.
+(const LOG-LIMIT 1048576)
+
+(const SIGTERM 15)
+
+(const SIGKILL 9)
+
+;;; What the widget asks for besides the log, in points: the rows above it.
+(const CHROME-HEIGHT 116.0)
+
+(defstruct Run
+  [(state State)
+   (project (ArrayList u8))
+   (job proc/Job)
+   (status i64)
+   (code i64)
+   ;; Run again once the command has exited.
+   (restart bool)
+   ;; The log, its control sequences removed, and where each line starts in it.
+   (log (ArrayList u8))
+   (starts (ArrayList i64))
+   ;; Lines dropped from the front of the log.
+   (dropped i64)
+   ;; The decoder's place in an escape sequence, carried between reads.
+   (escape i64)
+   (pending-cr bool)])
+
+;;; Escape-sequence states.
+(const PLAIN 0)
+
+(const ESCAPE 1)
+
+(const CSI 2)
+
+(const OSC 3)
+
+(const OSC-ESCAPE 4)
+
+;;; The lines the log shows. A newline ends its line, so it opens no empty one after it
+;;; until something is written there.
+(defn line-count [(r (ptr Run))] (-> i64)
+  (let [n (len (.starts r))]
+    (if (and (> n 1) (= (get (.starts r) (- n 1)) (len (.log r)))) (- n 1) n)))
+
+(defn clear-log! [(r (ptr Run))] (-> void)
+  (clear! (mut (.log r)))
+  (clear! (mut (.starts r)))
+  (push! (mut (.starts r)) 0)
+  (set! (.dropped r) 0)
+  (set! (.escape r) PLAIN)
+  (set! (.pending-cr r) false))
+
+;;; Keep the log under LOG-LIMIT by dropping whole lines from its front.
+(defn trim-log! [(r (ptr Run))] (-> void)
+  (when (> (len (.log r)) LOG-LIMIT)
+    (let [(mut cut) 1]
+      (while (and (< (load cut) (- (len (.starts r)) 1))
+                  (> (- (len (.log r)) (get (.starts r) (load cut)))
+                     (/ (* LOG-LIMIT 3) 4)))
+        (set! cut (+ (load cut) 1)))
+      (let [at (get (.starts r) (load cut))
+            rest (- (len (.log r)) at)
+            lines (- (len (.starts r)) (load cut))]
+        (for [i 0 rest]
+          (set! (mut (.log r)) i (get (.log r) (+ at i))))
+        (set! (.len (field r log)) rest)
+        (for [i 0 lines]
+          (set! (mut (.starts r)) i (- (get (.starts r) (+ (load cut) i)) at)))
+        (set! (.len (field r starts)) lines)
+        (set! (.dropped r) (+ (.dropped r) (load cut)))))
+    0)
+  (do))
+
+(defn newline! [(r (ptr Run))] (-> void)
+  (push! (mut (.log r)) (: 10 u8))
+  (push! (mut (.starts r)) (len (.log r))))
+
+;;; Carriage return: what follows replaces the line, as a terminal shows it.
+(defn rewind-line! [(r (ptr Run))] (-> void)
+  (set! (.len (field r log)) (get (.starts r) (- (len (.starts r)) 1))))
+
+;;; Add BYTES to the log as a terminal would show them: escape sequences dropped, a
+;;; carriage return rewriting its line, a backspace taking back a character, tabs as
+;;; spaces.
+(defn append-output! [(r (ptr Run)) (bytes (slice u8))] (-> void)
+  (for [i 0 (len bytes)]
+    (let [b (get bytes i)
+          v (cast i64 b)
+          state (.escape r)]
+      (cond (= state ESCAPE)
+              (set! (.escape r) (cond (= v 91) CSI (= v 93) OSC :else PLAIN))
+            (= state CSI)
+              (when (and (>= v 64) (<= v 126)) (set! (.escape r) PLAIN))
+            (= state OSC)
+              (cond (= v 7) (set! (.escape r) PLAIN)
+                    (= v 27) (set! (.escape r) OSC-ESCAPE)
+                    :else (do))
+            (= state OSC-ESCAPE) (set! (.escape r) PLAIN)
+            :else
+              (do
+                (when (and (.pending-cr r) (!= v 10))
+                  (rewind-line! r)
+                  0)
+                (set! (.pending-cr r) false)
+                (cond (= v 27) (set! (.escape r) ESCAPE)
+                      (= v 10) (newline! r)
+                      (= v 13) (set! (.pending-cr r) true)
+                      (= v 8)
+                        (when (> (len (.log r))
+                                 (get (.starts r) (- (len (.starts r)) 1)))
+                          (set! (.len (field r log)) (- (len (.log r)) 1)))
+                      (= v 9) (text/push-str! (field r log) "    ")
+                      (< v 32) (do)
+                      :else (push! (mut (.log r)) b))))))
+  (trim-log! r))
+
+;;; The directory the command runs in.
+(defn run-dir [(r (ptr Run)) (out (ptr (ArrayList u8)))] (-> void)
+  (let [dir (text/trim (slice (.dir (.state r))))]
+    (if (= (len dir) 0)
+        (text/push-str! out (slice (.project r)))
+        (text/push-resolved! out (slice (.project r)) dir))))
+
+(defn running? [(r (ptr Run))] (-> bool)
+  (or (= (.status r) RUNNING) (= (.status r) STOPPING)))
+
+;;; The person's shell, from $SHELL, or zsh, macOS's default, without one.
+(defn user-shell [] (-> (slice u8))
+  (let [value (os/getenv c"SHELL")]
+    (if (or (= (p/cast i64 value) 0) (= (load value) (: 0 i8)))
+        "/bin/zsh"
+        (str/from-cstr value))))
+
+(defn start! [(r (ptr Run))] (-> void)
+  (let [command (text/trim (slice (.command (.state r))))]
+    (when (and (not (running? r)) (> (len command) 0))
+      (let [(mut dir) (ArrayList::new [u8] (alloc/malloc-allocator))]
+        (run-dir r (mut dir))
+        (clear-log! r)
+        (proc/reset! (field r job))
+        (proc/start! (field r job)
+                     [(user-shell) "-l" "-i" "-c" command]
+                     (slice dir)
+                     0)
+        (free! (mut dir))
+        (set! (.status r) RUNNING)
+        (set! (.restart r) false))
+      0)
+    (do)))
+
+(defn stop! [(r (ptr Run))] (-> void)
+  (cond (= (.status r) RUNNING)
+          (do (proc/signal! (field r job) SIGTERM) (set! (.status r) STOPPING))
+        (= (.status r) STOPPING) (proc/signal! (field r job) SIGKILL)
+        :else (do)))
+
+;;; Take the output that is ready; notice the exit.
+(defn poll! [(r (ptr Run))] (-> void)
+  (when (running? r)
+    (let [done (proc/poll! (field r job))]
+      (append-output! r (proc/output (field r job)))
+      (clear! (mut (.output (field r job))))
+      (when done
+        (set! (.code r) (.code (field r job)))
+        (set! (.status r) EXITED)
+        (proc/reset! (field r job))
+        (when (.restart r) (start! r))
+        0))
+    0)
+  (do))
+
+;;; ---- outside requests -------------------------------------------------------------
+
+;;; A message on run.NAME: run, stop, restart, command CMD or dir DIR.
+(defn order! [(r (ptr Run)) (body (slice u8))] (-> void)
+  (let [order (text/trim body)]
+    (cond (= order "run") (start! r)
+          (= order "stop") (stop! r)
+          (= order "restart")
+            (if (running? r)
+                (do (set! (.restart r) true) (stop! r))
+                (start! r))
+          (text/starts-with? order "command ")
+            (text/set-str! (field (field r state) command)
+                           (text/trim (text/from order 8)))
+          (text/starts-with? order "dir ")
+            (text/set-str! (field (field r state) dir)
+                           (text/trim (text/from order 4)))
+          :else (do))))
+
+(defn topic [(r (ptr Run)) (out (ptr (ArrayList u8)))] (-> void)
+  (text/push-str! out "run.")
+  (text/push-str! out (text/trim (slice (.name (.state r))))))
+
+;;; ---- drawing ----------------------------------------------------------------------
+
+;;; How the last run went, for the status row and the title.
+(defn push-status! [(r (ptr Run)) (out (ptr (ArrayList u8)))] (-> void)
+  (cond (= (.status r) IDLE) (text/push-str! out "not run yet")
+        (= (.status r) RUNNING) (text/push-str! out "running")
+        (= (.status r) STOPPING) (text/push-str! out "stopping…")
+        (= (.code r) 0) (text/push-str! out "succeeded")
+        (= (.code r) -1) (text/push-str! out "could not start")
+        (< (.code r) 0)
+          (do
+            (text/push-str! out
+                            (if (= (.code r) -15) "stopped" "killed by signal "))
+            (when (!= (.code r) -15) (text/push-i64! out (- 0 (.code r))) 0))
+        :else
+          (do
+            (text/push-str! out "failed with exit code ")
+            (text/push-i64! out (.code r)))))
+
+(defn status-color [(r (ptr Run))] (-> i64)
+  (cond (running? r) gv/WARN
+        (= (.status r) IDLE) gv/MUTED
+        (= (.code r) 0) gv/ACCENT
+        :else gv/ERR))
+
+(defn title-of [(r (ptr Run)) (out (ptr (ArrayList u8)))] (-> void)
+  (let [name (text/trim (slice (.name (.state r))))
+        command (text/trim (slice (.command (.state r))))]
+    (cond (> (len name) 0) (text/push-str! out name)
+          (> (len command) 0) (text/push-truncated! out command 40)
+          :else (text/push-str! out "Run"))
+    (when (!= (.status r) IDLE)
+      (text/push-str! out " · ")
+      (push-status! r out)
+      0)
+    (do)))
+
+(defn controls! [(r (ptr Run)) (ui (ptr Ui))] (-> void)
+  (hstack! ui 8.0 0.0)
+  (input! ui
+          "command"
+          (slice (.command (.state r)))
+          "a command, such as npm test")
+  (mono! ui)
+  (grow! ui 1.0)
+  (cond (= (.status r) RUNNING)
+          (do (button! ui "stop" "■ Stop") (variant! ui DANGER))
+        (= (.status r) STOPPING)
+          (do (button! ui "stop" "■ Kill") (variant! ui DANGER))
+        :else (do (button! ui "run" "▶ Run") (variant! ui PRIMARY)))
+  (tab! ui "settings" "⚙" (.settings-open (.state r)))
+  (end! ui))
+
+(defn settings! [(r (ptr Run)) (ui (ptr Ui))] (-> void)
+  (when (.settings-open (.state r))
+    (hstack! ui 8.0 0.0)
+    (text! ui "name" 11.5 gv/MUTED false)
+    (input! ui "name" (slice (.name (.state r))) "for jimc msg run.NAME")
+    (width! ui 150.0)
+    (text! ui "in" 11.5 gv/MUTED false)
+    (input! ui "dir" (slice (.dir (.state r))) "the project's directory")
+    (mono! ui)
+    (grow! ui 1.0)
+    (end! ui)
+    0)
+  (do))
+
+(defn status-row! [(r (ptr Run)) (ui (ptr Ui))] (-> void)
+  (let [(mut line) (ArrayList::new [u8] (alloc/malloc-allocator))
+        (mut dir) (ArrayList::new [u8] (alloc/malloc-allocator))]
+    (push-status! r (mut line))
+    (run-dir r (mut dir))
+    (hstack! ui 8.0 0.0)
+    (tab! ui
+          "log"
+          (if (.log-open (.state r)) "▾ Log" "▸ Log")
+          (.log-open (.state r)))
+    (text! ui (slice line) 12.0 (status-color r) true)
+    (spacer! ui 0.0)
+    (grow! ui 1.0)
+    (text! ui (slice dir) 11.0 gv/MUTED false)
+    (mono! ui)
+    (end! ui)
+    (free! (mut line))
+    (free! (mut dir))))
+
+;;; The log, in a read-only text area: it can be selected and copied, scrolls by
+;;; itself, and keeps to its end while it is scrolled there.
+(defn log! [(r (ptr Run)) (ui (ptr Ui))] (-> void)
+  (when (.log-open (.state r))
+    (let [count (line-count r)
+          (mut note) (ArrayList::new [u8] (alloc/malloc-allocator))]
+      (text/push-i64! (mut note) (+ (.dropped r) count))
+      (text/push-str! (mut note)
+                      (if (= (+ (.dropped r) count) 1) " line" " lines"))
+      (when (> (.dropped r) 0)
+        (text/push-str! (mut note) ", the oldest ")
+        (text/push-i64! (mut note) (.dropped r))
+        (text/push-str! (mut note) " dropped")
+        0)
+      (hstack! ui 6.0 0.0)
+      (text! ui (slice note) 11.0 gv/MUTED false)
+      (spacer! ui 0.0)
+      (grow! ui 1.0)
+      (button! ui "copy" "Copy")
+      (variant! ui GHOST)
+      (button! ui "clear" "Clear")
+      (variant! ui GHOST)
+      (end! ui)
+      (textarea! ui
+                 "log"
+                 (slice (.log r))
+                 (if (running? r) "waiting for output…" "no output")
+                 0)
+      (readonly! ui)
+      (mono! ui)
+      (height! ui
+               (if (> (- (.height ui) CHROME-HEIGHT) 120.0)
+                   (- (.height ui) CHROME-HEIGHT)
+                   120.0))
+      (free! (mut note)))
+    0)
+  (do))
+
+;;; ---- the widget ---------------------------------------------------------------------
+
+(impl Widget Run
+  (render [(self (ptr Run)) (ui (ptr Ui))]
+    (-> void)
+    (let [(mut title) (ArrayList::new [u8] (alloc/malloc-allocator))]
+      (title-of self (mut title))
+      (title! ui (slice title))
+      (free! (mut title)))
+    (vstack! ui 10.0 12.0)
+    (controls! self ui)
+    (settings! self ui)
+    (status-row! self ui)
+    (log! self ui)
+    (end! ui))
+  (event [(self (ptr Run)) (e (ptr Event))]
+    (-> void)
+    (let [(mut topic-name) (ArrayList::new [u8] (alloc/malloc-allocator))]
+      (topic self (mut topic-name))
+      (cond (tick? e) (poll! self)
+            (changed? e "command")
+              (text/set-str! (field (field self state) command) (.text e))
+            (submitted? e "command")
+              (do
+                (text/set-str! (field (field self state) command) (.text e))
+                (start! self))
+            (changed? e "name")
+              (text/set-str! (field (field self state) name) (.text e))
+            (changed? e "dir")
+              (text/set-str! (field (field self state) dir) (.text e))
+            (clicked? e "run") (start! self)
+            (clicked? e "stop") (stop! self)
+            (clicked? e "settings")
+              (set! (.settings-open (.state self))
+                    (not (.settings-open (.state self))))
+            (clicked? e "log")
+              (set! (.log-open (.state self)) (not (.log-open (.state self))))
+            (clicked? e "copy") (copy-text! e (slice (.log self)))
+            (clicked? e "clear") (clear-log! self)
+            (and (> (len (text/trim (slice (.name (.state self))))) 0)
+                 (message? e (slice topic-name)))
+              (order! self (.text e))
+            :else (do))
+      (free! (mut topic-name))))
+  (save [(self (ptr Run)) (s (ptr Snapshot))]
+    (-> void)
+    (save-state! s (.state self)))
+  (animating? [(self (ptr Run))]
+    (-> bool)
+    (running? self))
+  (destroy! [(self (ptr Run))]
+    (-> void)
+    (proc/free! (field self job))
+    (free! (mut (.name (.state self))))
+    (free! (mut (.command (.state self))))
+    (free! (mut (.dir (.state self))))
+    (free! (mut (.project self)))
+    (free! (mut (.log self)))
+    (free! (mut (.starts self)))
+    (alloc/destroy [Run] (alloc/malloc-allocator) self)
+    (do)))
+
+;;; The run widget's arguments: leading name=, dir= and start= words, then the command.
+(defstruct Opening [(state State) (start bool)])
+
+(defn opening [(args (slice u8))] (-> Opening)
+  (let [a (alloc/malloc-allocator)
+        (mut state)
+          (State
+            :name (ArrayList::new [u8] a)
+            :command (ArrayList::new [u8] a)
+            :dir (ArrayList::new [u8] a)
+            :log-open true
+            :settings-open false)
+        (mut start) false
+        (mut rest) (text/trim args)]
+    (loop (let [space (text/index-of (load rest) " ")
+                word (if (< space 0) (load rest) (subslice (load rest) 0 space))]
+            (cond (text/starts-with? word "name=")
+                    (text/set-str! (field state name) (text/from word 5))
+                  (text/starts-with? word "dir=")
+                    (text/set-str! (field state dir) (text/from word 4))
+                  (text/starts-with? word "start=")
+                    (set! start (= (text/from word 6) "yes"))
+                  :else (break))
+            (set! rest
+                  (if (< space 0) "" (text/trim (text/from (load rest) space))))))
+    (text/set-str! (field state command) (load rest))
+    (Opening :state state :start (load start))))
+
+(defn boot [(saved (ptr Snapshot)) (out (ptr (dyn Widget)))] (-> void)
+  (let [fresh
+          (match (load-state [State] saved)
+            (Fresh [] (Some (opening (get-text saved "jim.args" ""))))
+            (Loaded [state] (Some (Opening :state state :start false)))
+            (Refused [] (None)))]
+    (when-let [(Some [o]) fresh]
+      (let [a (alloc/malloc-allocator)
+            r
+              (alloc/box! a
+                          Run
+                          (Run
+                            :state (.state o)
+                            :project (text/owned (get-text saved "jim.dir" "."))
+                            :job (proc/job-new (host saved))
+                            :status IDLE
+                            :code 0
+                            :restart false
+                            :log (ArrayList::new [u8] a)
+                            :starts (ArrayList::new [i64] a)
+                            :dropped 0
+                            :escape PLAIN
+                            :pending-cr false))]
+        (clear-log! r)
+        (when (.start o) (start! r) 0)
+        (set! out r)
+        0)
+      0)
+    (do)))

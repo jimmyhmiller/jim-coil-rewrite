@@ -5,8 +5,10 @@
 (import "jim.session.transport" :as transport)
 
 ;;; A service must start outside its caller's coalition, because a force quit of an app
-;;; sends SIGTERM to the app's coalition. These run the real path through launchd. They
-;;; can't run a force quit: only the Dock and loginwindow hold the entitlement for one.
+;;; sends SIGTERM to the app's coalition, and must hold that coalition itself, or the first
+;;; program run in the terminal that checks in with LaunchServices takes it. These run the
+;;; real path through launchd. They can't run a force quit: only the Dock and loginwindow
+;;; hold the entitlement for one. So they check what a force quit would read.
 
 (extern mkdtemp :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
 
@@ -33,6 +35,55 @@
 (extern read :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
 
 (extern close :cc (cc/C) [i32] (-> i32))
+
+(extern kill :cc (cc/C) [i32 i32] (-> i32))
+
+(extern atoi :cc (cc/C) [(ptr i8)] (-> i32))
+
+;;; What LaunchServices records of a running app: the private calls the Dock's force quit
+;;; makes, through libLaunchServicesSupport, to find what to end.
+(extern _LSASNCreateWithPid :cc (cc/C) [(ptr i8) i32] (-> (ptr i8)))
+
+(extern _LSCopyApplicationInformationItem
+        :cc
+        (cc/C)
+        [i32 (ptr i8) (ptr i8)]
+        (-> (ptr i8)))
+
+(extern CFStringCreateWithCString
+        :cc
+        (cc/C)
+        [(ptr i8) (ptr i8) u32]
+        (-> (ptr i8)))
+
+(extern CFNumberGetValue :cc (cc/C) [(ptr i8) i64 (ptr i8)] (-> u8))
+
+(extern CFRelease :cc (cc/C) [(ptr i8)] (-> void))
+
+(const UTF8 134217984)
+
+(const NUMBER-SINT64 4)
+
+;;; The coalition number LaunchServices records for PID under KEY, or -1 for none.
+;;; kLSApplicationCoalitionIDKey is the coalition a force quit of PID ends;
+;;; kLSApplicationMemberCoalitionIDKey is the one PID runs in.
+(defn coalition-item [(pid i32) (key (ptr i8))] (-> i64)
+  (let [asn (_LSASNCreateWithPid (p/cast (ptr i8) 0) pid)]
+    (if (= (p/cast i64 asn) 0)
+        -1
+        (let [name (CFStringCreateWithCString (p/cast (ptr i8) 0) key UTF8)
+              item (_LSCopyApplicationInformationItem (: -2 i32) asn name)
+              (mut value) -1]
+          (when (!= (p/cast i64 item) 0)
+            (when (= (CFNumberGetValue item
+                                       NUMBER-SINT64
+                                       (p/cast (ptr i8) (mut value)))
+                     (: 0 u8))
+              (set! value -1))
+            (CFRelease item))
+          (CFRelease name)
+          (CFRelease asn)
+          (load value)))))
 
 (defstruct Paths
   [(dir (array i8 64))
@@ -73,7 +124,10 @@
       (assert (= (run c"cp '%s' '%s'"
                       source-bytes
                       (p/cast (ptr i8) (mut (.executable out))))
-                 (: 0 i32))))
+                 (: 0 i32)))
+      ; And what holds its coalition, which it looks for beside itself.
+      (snprintf source-bytes (: 1024 u64) c"%s/build/jim-coalition" cwd-bytes)
+      (assert (= (run c"cp '%s' '%s/jim-coalition'" source-bytes dir) (: 0 i32))))
     ; Only this environment, which the service then passes on to its shell. An inherited
     ; PWD or PATH could lead the shell back under ~/Documents.
     (set! (index (_NSGetEnviron) 0)
@@ -161,27 +215,6 @@
         0)
       (remove! dir))))
 
-(deftest adopting-a-daemon-that-is-gone-reports-enoent
-  (let [(mut paths) (zeroed Paths)]
-    (paths! (mut paths) c"AAAAAAAA-0000-4000-8000-000000000002")
-    (let [dir (p/cast (ptr i8) (mut (.dir paths)))
-          socket (p/cast (ptr i8) (mut (.socket paths)))
-          (mut upstream) (zeroed (array i8 128))
-          upstream-bytes (p/cast (ptr i8) (mut upstream))]
-      (snprintf upstream-bytes (: 128 u64) c"%s/7.sock" dir)
-      (assert (< (transport/session-adopt (p/cast (ptr i8)
-                                                  (mut (.executable paths)))
-                                          socket
-                                          dir
-                                          (p/cast (ptr i8)
-                                                  (mut (.resources paths)))
-                                          upstream-bytes)
-                 (: 0 i32)))
-      (assert (= (os/errno) transport/ENOENT))
-      (assert (job-gone? (p/cast (ptr i8) (mut (.label paths)))))
-      (assert (no-leftovers? socket))
-      (remove! dir))))
-
 (deftest a-job-an-interrupted-launch-left-behind-does-not-block-the-next
   (let [(mut paths) (zeroed Paths)]
     (paths! (mut paths) c"AAAAAAAA-0000-4000-8000-000000000003")
@@ -227,4 +260,70 @@
                  (: 0 i32)))
       (assert (job-gone? (p/cast (ptr i8) (mut (.label paths)))))
       (assert (no-leftovers? socket))
+      (remove! dir))))
+
+;;; A program that checks in with LaunchServices, as one that opens a window does, is only
+;;; a member of the terminal's coalition, so a force quit of it ends it alone. The program
+;;; is a second jim-coalition, which checks in and then waits on its input.
+(deftest a-program-run-in-a-terminal-does-not-take-the-terminals-coalition
+  (let [(mut paths) (zeroed Paths)]
+    (paths! (mut paths) c"AAAAAAAA-0000-4000-8000-000000000005")
+    (let [dir (p/cast (ptr i8) (mut (.dir paths)))
+          socket (p/cast (ptr i8) (mut (.socket paths)))
+          fd
+            (transport/session-open (p/cast (ptr i8) (mut (.executable paths)))
+                                    socket
+                                    dir
+                                    (p/cast (ptr i8) (mut (.resources paths))))]
+      (assert (>= fd (: 0 i32)))
+      (let [service (transport/peer-pid fd)
+            theirs (transport/coalition-of service)
+            (mut input) (zeroed (array i8 512))
+            (mut pid-path) (zeroed (array i8 256))
+            (mut pid-text) (zeroed (array i8 32))
+            input-bytes (p/cast (ptr i8) (mut input))
+            pid-path-bytes (p/cast (ptr i8) (mut pid-path))
+            pid-text-bytes (p/cast (ptr i8) (mut pid-text))]
+        (assert (> theirs 0))
+        (snprintf pid-path-bytes (: 256 u64) c"%s/program.pid" dir)
+        (snprintf input-bytes
+                  (: 512 u64)
+                  c"cp %s/jim-coalition %s/program; sleep 60 | %s/program >/dev/null & echo $! > %s.new; mv %s.new %s\n"
+                  dir
+                  dir
+                  dir
+                  pid-path-bytes
+                  pid-path-bytes
+                  pid-path-bytes)
+        (assert (>= (transport/session-send fd
+                                            (p/cast u32 transport/JIM-INPUT)
+                                            input-bytes
+                                            (p/cast i64 (strlen input-bytes)))
+                    (: 0 i32)))
+        (let [(mut waited) 0
+              (mut file) (open pid-path-bytes (: 0 i32))]
+          (while (and (< (load file) (: 0 i32)) (< (load waited) 3000))
+            (usleep (: 10000 u32))
+            (set! waited (+ (load waited) 1))
+            (set! file (open pid-path-bytes (: 0 i32))))
+          (assert (>= (load file) (: 0 i32)))
+          (read (load file) pid-text-bytes (: 31 isize))
+          (close (load file)))
+        (let [program (atoi pid-text-bytes)
+              (mut member) -1
+              (mut waited) 0]
+          (assert (> program (: 0 i32)))
+          ; Until the program has checked in.
+          (while (and (< (load member) 0) (< (load waited) 500))
+            (usleep (: 10000 u32))
+            (set! waited (+ (load waited) 1))
+            (set! member
+                  (coalition-item program c"LSApplicationMemberCoalitionIDKey")))
+          (assert (= (load member) theirs))
+          (assert (= (coalition-item program c"LSApplicationCoalitionIDKey") -1))
+          (kill program (: 15 i32))
+          0)
+        (assert (= (transport/session-kill socket) (: 0 i32)))
+        (close fd)
+        0)
       (remove! dir))))

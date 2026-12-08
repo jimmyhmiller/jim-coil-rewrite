@@ -10,7 +10,7 @@ import threading
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-JIMC = ROOT / 'build/jimc'
+JIMC = ROOT / 'build/bin/jimc'
 
 
 class FakeApp:
@@ -117,8 +117,8 @@ class JimcTest(unittest.TestCase):
              {'action': 'open_widget', 'spec': 'markdown README.md', 'x': 5, 'y': 6}),
             (['canvas', 'fit'], {'action': 'fit_canvas'}),
             (['action', 'list'], {'action': 'list_actions'}),
-            (['action', 'run', '32', '--answer', 'working'],
-             {'action': 'run_action', 'id': 32, 'answer': 'working'}),
+            (['action', 'run', '31', '--answer', 'working'],
+             {'action': 'run_action', 'id': 31, 'answer': 'working'}),
             (['action', 'run', 'Diff: Open diff wall'],
              {'action': 'run_action', 'name': 'Diff: Open diff wall'}),
             (['msg', 'topic', 'body'], {'action': 'message', 'topic': 'topic', 'body': 'body'}),
@@ -206,6 +206,116 @@ class JimcTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(json.loads(result.stdout),
                          {'ok': False, 'error': 'Jim Coil is not running'})
+
+
+class RepositoryTest(unittest.TestCase):
+    """`jimc git` and `jimc review`, which need no app, in a scratch repository."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='jimc-repo-', dir='/tmp')
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / 'repo'
+        self.home = Path(self.tmp.name) / 'home'
+        self.repo.mkdir()
+        self.home.mkdir()
+        self.git('init', '-q', '-b', 'main')
+        self.git('config', 'user.email', 'test@example.com')
+        self.git('config', 'user.name', 'Test')
+        (self.repo / 'f.txt').write_text(''.join(f'line {i}\n' for i in range(1, 21)))
+        self.git('add', '.')
+        self.git('commit', '-q', '-m', 'first')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.repo), *args], check=True,
+                              capture_output=True, text=True).stdout
+
+    def jimc(self, *args, ok=True):
+        result = subprocess.run([str(JIMC), *args, '--repo', str(self.repo)],
+                                capture_output=True, text=True, timeout=30,
+                                env={**os.environ, 'HOME': str(self.home)})
+        self.assertEqual(result.stdout.count('\n'), 1, result.stdout)
+        reply = json.loads(result.stdout)
+        self.assertEqual(reply['ok'], ok, reply)
+        self.assertEqual(result.returncode, 0 if ok else 1)
+        return reply
+
+    def edit(self, number, text):
+        lines = (self.repo / 'f.txt').read_text().splitlines(True)
+        lines[number - 1] = text + '\n'
+        (self.repo / 'f.txt').write_text(''.join(lines))
+
+    def test_status_names_the_branch_and_counts_changes(self):
+        self.edit(3, 'changed')
+        (self.repo / 'new.txt').write_text('new\n')
+        state = self.jimc('git', 'status')['state']
+        self.assertEqual(state['branch'], 'main')
+        self.assertEqual((state['unstaged'], state['untracked'], state['staged']), (1, 1, 0))
+        self.assertEqual(state['last_commit']['subject'], 'first')
+        self.assertEqual(state['root'], os.path.realpath(self.repo))
+        self.assertTrue(state['worktrees'][0]['is_main'])
+        branches = self.jimc('git', 'branches')['branches']
+        self.assertEqual([(b['name'], b['current']) for b in branches], [('main', True)])
+
+    def test_a_hunk_is_staged_and_unstaged_by_its_header(self):
+        self.edit(2, 'two')
+        self.edit(18, 'eighteen')
+        files = self.jimc('git', 'diff', '--mode', 'unstaged')['diff']['files']
+        headers = [h['header'] for h in files[0]['hunks']]
+        self.assertEqual(headers, ['@@ -1,5 +1,5 @@', '@@ -15,6 +15,6 @@'])
+        self.jimc('git', 'stage-hunk', '--file', 'f.txt', '--hunk-header', headers[1])
+        staged = self.git('diff', '--cached')
+        self.assertIn('+eighteen', staged)
+        self.assertNotIn('+two', staged)
+        header = self.jimc('git', 'diff', '--mode', 'staged')['diff']['files'][0]['hunks'][0]['header']
+        self.jimc('git', 'unstage-hunk', '--file', 'f.txt', '--hunk-header', header)
+        self.assertEqual(self.git('diff', '--cached'), '')
+
+    def test_a_header_that_no_longer_matches_is_stale(self):
+        self.edit(2, 'two')
+        reply = self.jimc('git', 'stage-hunk', '--file', 'f.txt',
+                          '--hunk-header', '@@ -9,1 +9,1 @@', ok=False)
+        self.assertEqual(reply['error'], 'stale')
+
+    def test_an_untracked_file_is_staged_whole(self):
+        (self.repo / 'new.txt').write_text('new\n')
+        reply = self.jimc('git', 'stage-hunk', '--file', 'new.txt',
+                          '--hunk-header', '@@ -0,0 +1,1 @@', ok=False)
+        self.assertIn('stage-file', reply['error'])
+        self.jimc('git', 'stage-file', '--file', 'new.txt')
+        self.assertEqual(self.git('diff', '--cached', '--name-only'), 'new.txt\n')
+
+    def test_text_that_is_not_utf8_still_makes_json(self):
+        (self.repo / 'f.txt').write_bytes(b'caf\xc3\xa9 \xff\n')
+        lines = self.jimc('git', 'diff')['diff']['files'][0]['hunks'][0]['lines']
+        self.assertIn('caf\u00e9 \ufffd', [line['text'] for line in lines])
+
+    def test_review_threads_follow_their_line(self):
+        added = self.jimc('review', 'add', '--file', 'f.txt', '--line', '10',
+                          '--body', 'Why "ten"?')
+        self.jimc('review', 'reply', '--id', str(added['id']), '--body', 'Because.',
+                  '--author', 'agent:claude')
+        stores = list((self.home / '.jim-coil/reviews').glob('*.json'))
+        self.assertEqual(len(stores), 1)
+        lines = (self.repo / 'f.txt').read_text().splitlines(True)
+        (self.repo / 'f.txt').write_text('new 1\nnew 2\n' + ''.join(lines))
+        self.assertEqual(self.jimc('review', 'reanchor'), {'ok': True, 'threads': 1, 'stale': 0})
+        thread = self.jimc('review', 'show', '--id', str(added['id']))['thread']
+        self.assertEqual((thread['line'], thread['context_line']), (12, 'line 10'))
+        self.assertEqual([(r['author'], r['body']) for r in thread['replies']],
+                         [('agent:claude', 'Because.')])
+        self.jimc('review', 'resolve', '--id', str(added['id']))
+        self.assertEqual(self.jimc('review', 'list')['threads'], [])
+        self.assertEqual(len(self.jimc('review', 'list', '--status', 'all')['threads']), 1)
+        self.jimc('review', 'show', '--id', '99', ok=False)
+        self.jimc('review', 'add', '--file', 'f.txt', '--line', '1', '--body', 'x',
+                  '--author', 'bob', ok=False)
+
+    def test_a_store_that_is_not_one_is_never_written_over(self):
+        self.jimc('review', 'add', '--file', 'f.txt', '--line', '1', '--body', 'x')
+        store = next((self.home / '.jim-coil/reviews').glob('*.json'))
+        store.write_text('[1, 2, 3]')
+        self.jimc('review', 'add', '--file', 'f.txt', '--line', '1', '--body', 'y', ok=False)
+        self.assertEqual(store.read_text(), '[1, 2, 3]')
 
 
 if __name__ == '__main__':

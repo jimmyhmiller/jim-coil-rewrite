@@ -2,7 +2,7 @@
 name = "jim"
 entry = "src/main.coil"
 source-roots = ["src", "tests"]
-exclude = ["src/session/server.coil", "src/jimc/main.coil"]
+exclude = ["src/session/server.coil", "src/session/coalition.coil", "src/jimc/main.coil"]
 
 # Widgets compile through the native backend alone, so Jim links no LLVM. Jim
 # itself is compiled by the native backend too (`coil build`), or by LLVM with
@@ -26,12 +26,21 @@ out = "build/jim-session"
 optimization = 2
 native-dependencies = ["ghostty-vt"]
 
-# The command line for controlling a running Jim. Needs no frameworks: it is only a
-# socket client.
+# Holds a terminal service's coalition, started by the service before its shell. Beside
+# the service here; a bundle keeps it in Contents/Helpers (src/session/transport.coil).
+[artifacts.coalition]
+kind = "executable"
+entry = "src/session/coalition.coil"
+out = "build/jim-coalition"
+optimization = 2
+frameworks = ["ApplicationServices"]
+
+# The command line for controlling a running Jim, and for the repository work widgets
+# do. Needs no frameworks. Alone in build/bin, which Jim puts first on widgets' PATH.
 [artifacts.jimc]
 kind = "executable"
 entry = "src/jimc/main.coil"
-out = "build/jimc"
+out = "build/bin/jimc"
 optimization = 2
 
 [test]

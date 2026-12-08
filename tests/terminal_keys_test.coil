@@ -1,0 +1,210 @@
+(module jim.terminal-keys-test)
+(import "jim.terminal" :as terminal)
+(import "jim.ghostty" :as g)
+(import "jim.native" :use *)
+(import "coil.primitive" :as p)
+
+;;; Keycodes on an ANSI keyboard.
+(const KEY-A (: 0 u16))
+
+(const KEY-1 (: 18 u16))
+
+(const KEY-RETURN (: 36 u16))
+
+(const KEY-LEFT (: 123 u16))
+
+(const KEY-DOWN (: 125 u16))
+
+(const KEY-UP (: 126 u16))
+
+(const KEY-CAPS (: 57 u16))
+
+(const KEY-LEFT-SHIFT (: 56 u16))
+
+(const KEY-RIGHT-SHIFT (: 60 u16))
+
+(defn one-unit [(unit u16)] (-> (ptr i8))
+  (let [(mut units) [unit]]
+    (msg (ptr i8)
+         (class c"NSString")
+         (sel c"stringWithCharacters:length:")
+         [(ptr i8) u64]
+         (p/cast (ptr i8) (mut units))
+         (: 1 u64))))
+
+(defn event [(type u64) (flags u64) (chars (ptr i8)) (code u16)] (-> (ptr i8))
+  (msg (ptr i8)
+       (class c"NSEvent")
+       (sel c"keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:")
+       [u64 Point u64 f64 i64 (ptr i8) (ptr i8) (ptr i8) i8 u16]
+       type
+       (Point :x 0.0 :y 0.0)
+       flags
+       1.0
+       0
+       (nil)
+       chars
+       chars
+       (: 0 i8)
+       code))
+
+(defn key-down [(flags u64) (chars (ptr i8)) (code u16)] (-> (ptr i8))
+  (event terminal/KEY-DOWN-EVENT flags chars code))
+
+(defn modifier [(flags u64) (code u16)] (-> (ptr i8))
+  (event terminal/FLAGS-CHANGED-EVENT flags (ns c"") code))
+
+(defn same? [(a (ptr i8)) (b (ptr i8))] (-> bool)
+  (and (!= (p/cast i64 a) 0)
+       (!= (msg i8 a (sel c"isEqualToString:") [(ptr i8)] (ns b)) (: 0 i8))))
+
+(defn absent? [(s (ptr i8))] (-> bool)
+  (= (p/cast i64 s) 0))
+
+(defn shift [] (-> u64)
+  (| terminal/SHIFT-FLAG terminal/LEFT-SHIFT-FLAG))
+
+(defn press [(e (ptr i8))] (-> g/Key)
+  (terminal/key-for e terminal/ACTION-PRESS (terminal/event-flags e)))
+
+;;; Shift went into A, and the key is a: the kitty protocol then sends the letter.
+(deftest shift-a-is-the-a-key-with-shift-used-up
+  (let [key (press (key-down (shift) (ns c"A") KEY-A))]
+    (assert (= (.mods key) terminal/MOD-SHIFT))
+    (assert (= (.consumed key) terminal/MOD-SHIFT))
+    (assert (= (.unshifted key) (: 97 u32)))
+    (assert (= (.keycode key) (: 0 u32)))))
+
+(deftest shift-1-is-the-1-key
+  (assert (= (.unshifted (press (key-down (shift) (ns c"!") KEY-1))) (: 49 u32))))
+
+(deftest control-and-command-never-go-into-the-text
+  (let [key
+          (press (key-down (| (shift)
+                              terminal/CONTROL-FLAG
+                              terminal/COMMAND-FLAG)
+                           (ns c"A")
+                           KEY-A))]
+    (assert (= (.mods key)
+               (| terminal/MOD-SHIFT terminal/MOD-CONTROL terminal/MOD-COMMAND)))
+    (assert (= (.consumed key) terminal/MOD-SHIFT))))
+
+(deftest the-right-hand-side-is-told
+  (let [key
+          (press (key-down (| terminal/SHIFT-FLAG terminal/RIGHT-SHIFT-FLAG)
+                           (ns c"A")
+                           KEY-A))]
+    (assert (= (.mods key) (| terminal/MOD-SHIFT terminal/MOD-RIGHT-SHIFT)))))
+
+(deftest a-modifier-key-has-no-character
+  (assert (= (.unshifted (press (modifier (shift) KEY-LEFT-SHIFT))) (: 0 u32))))
+
+(deftest control-a-types-a-for-ghostty-to-encode
+  (assert (same? (terminal/event-text (key-down terminal/CONTROL-FLAG
+                                                (one-unit (: 1 u16))
+                                                KEY-A))
+                 c"a")))
+
+(deftest plain-keys-type-themselves
+  (assert (same? (terminal/key-text (terminal/event-text (key-down (: 0 u64)
+                                                                   (ns c"a")
+                                                                   KEY-A)))
+                 c"a")))
+
+(deftest return-and-arrows-type-nothing
+  (assert (absent? (terminal/key-text (terminal/event-text (key-down (: 0 u64)
+                                                                     (ns c"\r")
+                                                                     KEY-RETURN)))))
+  (assert (absent? (terminal/event-text (key-down (: 0 u64)
+                                                  (one-unit (: 63232 u16))
+                                                  KEY-UP)))))
+
+(deftest a-modifier-pressed-alone-is-a-press-and-a-release
+  (assert (= (terminal/modifier-action (modifier (shift) KEY-LEFT-SHIFT))
+             terminal/ACTION-PRESS))
+  (assert (= (terminal/modifier-action (modifier (: 0 u64) KEY-LEFT-SHIFT))
+             terminal/ACTION-RELEASE))
+  (assert (= (terminal/modifier-action (modifier terminal/CAPS-FLAG KEY-CAPS))
+             terminal/ACTION-PRESS)))
+
+;;; Right shift let go while left shift is still down: Shift is still held, but that
+;;; key is up.
+(deftest letting-go-of-one-side-is-its-release
+  (assert (= (terminal/modifier-action (modifier (shift) KEY-RIGHT-SHIFT))
+             terminal/ACTION-RELEASE)))
+
+(deftest other-keys-are-no-modifier
+  (assert (= (terminal/modifier-action (modifier (: 0 u64) KEY-A)) -1)))
+
+(deftest arrows-still-move-after-a-commit
+  (assert (terminal/replay-after-commit? (key-down (: 0 u64)
+                                                   (one-unit (: 63233 u16))
+                                                   KEY-DOWN)))
+  (assert (not (terminal/replay-after-commit? (key-down (: 0 u64)
+                                                        (one-unit (: 63234 u16))
+                                                        KEY-LEFT))))
+  (assert (terminal/replay-after-commit? (key-down (shift)
+                                                   (one-unit (: 63234 u16))
+                                                   KEY-LEFT)))
+  (assert (not (terminal/replay-after-commit? (key-down (: 0 u64)
+                                                        (ns c"a")
+                                                        KEY-A)))))
+
+(deftest a-control-character-while-composing-is-the-input-methods
+  (assert (terminal/composing-control? (one-unit (: 8 u16)) true))
+  (assert (not (terminal/composing-control? (one-unit (: 8 u16)) false)))
+  (assert (not (terminal/composing-control? (ns c"a") true))))
+
+(deftest characters-outside-the-basic-plane-are-one-scalar
+  (let [(mut units) [(: 55357 u16) (: 56832 u16)]
+        face
+          (msg (ptr i8)
+               (class c"NSString")
+               (sel c"stringWithCharacters:length:")
+               [(ptr i8) u64]
+               (p/cast (ptr i8) (mut units))
+               (: 2 u64))]
+    (assert (= (terminal/first-scalar face) (: 128512 u32)))))
+
+;;; Unchanged modifiers must keep the very event: Korean input depends on it.
+(deftest an-untranslated-event-is-itself
+  (let [e (key-down (shift) (ns c"A") KEY-A)]
+    (assert (= (p/cast i64
+                       (terminal/translated-event e (terminal/event-flags e)))
+               (p/cast i64 e)))))
+
+(deftest the-key-sent-carries-its-text
+  (let [e (key-down (shift) (ns c"!") KEY-1)
+        key
+          (terminal/key-with-text e
+                                  terminal/ACTION-PRESS
+                                  (terminal/event-flags e)
+                                  (ns c"!")
+                                  false)]
+    (assert (!= (p/cast i64 (.text key)) 0))
+    (assert (= (load (.text key)) (: 33 i8)))
+    (assert (not (.composing key)))))
+
+;;; The input system inserts text that is its own mutable string and empties it
+;;; afterwards, before the key is sent: what is inserted must not change with it.
+(deftest inserted-text-outlives-the-input-systems-string
+  (let [(mut t) (zeroed terminal/Terminal)
+        live
+          (msg (ptr i8)
+               (msg (ptr i8)
+                    (msg (ptr i8)
+                         (class c"NSMutableAttributedString")
+                         (sel c"alloc")
+                         [])
+                    (sel c"initWithString:")
+                    [(ptr i8)]
+                    (ns c"!"))
+               (sel c"autorelease")
+               [])
+        kept (terminal/inserted-text (mut t) live)]
+    (msg i64
+         (msg (ptr i8) live (sel c"mutableString") [])
+         (sel c"setString:")
+         [(ptr i8)]
+         (ns c""))
+    (assert (same? kept c"!"))))

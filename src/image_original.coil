@@ -118,17 +118,18 @@
                     UTF8-ENCODING)
                (sel c"autorelease")
                [])]
-    (cond (nil? printed) (nil)
-          (= (strncmp bytes c"file:///" 8) (: 0 i32))
-            (msg (ptr i8)
-                 (msg (ptr i8)
-                      (class c"NSURL")
-                      (sel c"URLWithString:")
-                      [(ptr i8)]
-                      printed)
-                 (sel c"path")
-                 [])
-          :else (msg (ptr i8) printed (sel c"stringByExpandingTildeInPath") []))))
+    (cond
+      (nil? printed) (nil)
+      (= (strncmp bytes c"file:///" 8) (: 0 i32))
+      (msg (ptr i8)
+           (msg (ptr i8)
+                (class c"NSURL")
+                (sel c"URLWithString:")
+                [(ptr i8)]
+                printed)
+           (sel c"path")
+           [])
+      :else (msg (ptr i8) printed (sel c"stringByExpandingTildeInPath") []))))
 
 ;;; Every image file path TEXT might name from I on, up to where a path has to stop,
 ;;; added to OUT. A path that reaches a line end may go on at the next line's first
@@ -141,26 +142,27 @@
         (mut going) true]
     (while (load going)
       (let [c (byte-at text (load at))]
-        (cond (line-end? c)
-                (if (>= (load wraps) MAX-WRAPS)
-                    (set! going false)
-                    (do
-                      (set! wraps (+ (load wraps) 1))
-                      (while (or (line-end? (byte-at text (load at)))
-                                 (blank? (byte-at text (load at))))
-                        (set! at (+ (load at) 1)))
-                      (when (= (byte-at text (load at)) 0)
-                        (set! going false))))
-              (or (= c 0) (path-edge? c)) (set! going false)
-              :else
-                (do
-                  (set! (index scratch (load n)) (p/cast i8 c))
-                  (set! n (+ (load n) 1))
-                  (set! at (+ (load at) 1))
-                  (when (image-name? scratch (load n))
-                    (let [path (file-path scratch (load n))]
-                      (when (not (nil? path))
-                        (msg i64 out (sel c"addObject:") [(ptr i8)] path))))))))
+        (cond
+          (line-end? c)
+          (if (>= (load wraps) MAX-WRAPS)
+              (set! going false)
+              (do
+                (set! wraps (+ (load wraps) 1))
+                (while (or (line-end? (byte-at text (load at)))
+                           (blank? (byte-at text (load at))))
+                  (set! at (+ (load at) 1)))
+                (when (= (byte-at text (load at)) 0)
+                  (set! going false))))
+          (or (= c 0) (path-edge? c)) (set! going false)
+          :else
+          (do
+            (set! (index scratch (load n)) (p/cast i8 c))
+            (set! n (+ (load n) 1))
+            (set! at (+ (load at) 1))
+            (when (image-name? scratch (load n))
+              (let [path (file-path scratch (load n))]
+                (when (not (nil? path))
+                  (msg i64 out (sel c"addObject:") [(ptr i8)] path))))))))
     (do)))
 
 ;;; The image files TEXT might name, in the order it names them, as an array of strings.

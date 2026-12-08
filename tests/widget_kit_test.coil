@@ -96,7 +96,7 @@ Binary files a/img.png and b/img.png differ
     (free! (mut out))
     (json/free! (mut r))))
 
-(deftest jimctl-errors-are-reported
+(deftest jimc-errors-are-reported
   (let [(mut r) (json/parse "{\"ok\":false,\"error\":\"stale\"}")
         (mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (assert (not (json/ok? (mut r))))

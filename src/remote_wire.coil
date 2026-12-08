@@ -16,24 +16,63 @@
 (defn hex-digit [(value i64)] (-> u8)
   (p/cast u8 (if (< value 10) (+ value 48) (+ value 87))))
 
-;;; S as a JSON string. Bytes above ASCII pass through, so valid UTF-8 stays valid.
+;;; The length of the well-formed UTF-8 sequence at S[I], or 0 if none starts there:
+;;; shortest form, no surrogates, nothing past U+10FFFF (RFC 3629 §4).
+(defn utf8-sequence [(s (slice u8)) (i i64)] (-> i64)
+  (let [lead (p/cast i64 (get s i))
+        width
+          (cond
+            (< lead 128) 1
+            (and (>= lead 194) (<= lead 223)) 2
+            (and (>= lead 224) (<= lead 239)) 3
+            (and (>= lead 240) (<= lead 244)) 4
+            :else 0)
+        ;; The range the second byte must fall in, which the lead byte narrows.
+        low
+          (cond
+            (= lead 224) 160
+            (= lead 240) 144
+            :else 128)
+        high
+          (cond
+            (= lead 237) 159
+            (= lead 244) 143
+            :else 191)]
+    (if (or (= width 0) (> (+ i width) (len s)))
+        (if (= width 1) 1 0)
+        (let [(mut ok) true]
+          (for [k 1 width]
+            (let [b (p/cast i64 (get s (+ i k)))]
+              (when (if (= k 1)
+                        (or (< b low) (> b high))
+                        (or (< b 128) (> b 191)))
+                (set! ok false))))
+          (if (load ok) width 0)))))
+
+;;; S as a JSON string. Well-formed UTF-8 passes through, and each byte that isn't
+;;; part of it becomes U+FFFD, so the reply is valid JSON whatever S holds.
 (defn push-string! [(out (ptr (ArrayList u8))) (s (slice u8))] (-> void)
   (push-byte! out (: 34 u8))
-  (for [i 0 (len s)]
-    (let [b (get s i)
-          value (p/cast i64 b)]
-      (cond (= value 34) (push-str! out "\\\"")
-            (= value 92) (push-str! out "\\\\")
-            (= value 10) (push-str! out "\\n")
-            (= value 13) (push-str! out "\\r")
-            (= value 9) (push-str! out "\\t")
-            (< value 32)
-              (do
-                (push-str! out "\\u00")
-                (push-byte! out (hex-digit (/ value 16)))
-                (push-byte! out (hex-digit (% value 16))))
-            :else (push-byte! out b))))
-  (push-byte! out (: 34 u8)))
+  (let [(mut i) 0]
+    (while (< (load i) (len s))
+      (let [b (get s (load i))
+            value (p/cast i64 b)
+            width (utf8-sequence s (load i))]
+        (cond
+          (= value 34) (push-str! out "\\\"")
+          (= value 92) (push-str! out "\\\\")
+          (= value 10) (push-str! out "\\n")
+          (= value 13) (push-str! out "\\r")
+          (= value 9) (push-str! out "\\t")
+          (< value 32)
+          (do
+            (push-str! out "\\u00")
+            (push-byte! out (hex-digit (/ value 16)))
+            (push-byte! out (hex-digit (% value 16))))
+          (= width 0) (push-str! out "\\ufffd")
+          :else (push-str! out (subslice s (load i) (+ (load i) width))))
+        (set! i (+ (load i) (if (= width 0) 1 width)))))
+    (push-byte! out (: 34 u8))))
 
 (defn push-i64! [(out (ptr (ArrayList u8))) (value i64)] (-> void)
   (when (< value 0) (push-byte! out (: 45 u8)))
@@ -79,6 +118,15 @@
   (-> void)
   (key! out name)
   (push-str! out (if value "true" "false")))
+
+(defn field-null! [(out (ptr (ArrayList u8))) (name (slice u8))] (-> void)
+  (key! out name)
+  (push-str! out "null"))
+
+;;; A string element of the array just opened.
+(defn element-string! [(out (ptr (ArrayList u8))) (value (slice u8))] (-> void)
+  (comma! out)
+  (push-string! out value))
 
 ;;; Open a container as a new member or element: pass the member's name, or "" for an
 ;;; element of an array.

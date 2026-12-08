@@ -58,6 +58,10 @@
 ;;; Only descriptors named by file actions are inherited.
 (const POSIX-SPAWN-CLOEXEC-DEFAULT 16384)
 
+;;; The child leads a process group of its own, so that stopping it reaches what it
+;;; started too: a shell's command, a build's compilers.
+(const POSIX-SPAWN-SETPGROUP 2)
+
 (const LAUNCHING 0)
 
 (const RUNNING 1)
@@ -75,7 +79,9 @@
    (eof bool)
    (code i64)
    (released bool)
-   (reported bool)])
+   (reported bool)
+   ;; A signal asked for while launching, sent once there is a process to take it.
+   (pending-signal i32)])
 
 (defstruct Launcher
   [(lock sync/Mutex)
@@ -152,7 +158,9 @@
                                               (c-str (field proc cwd)))
         (posix_spawnattr_init (mut attr))
         (posix_spawnattr_setflags (mut attr)
-                                  (p/cast i16 POSIX-SPAWN-CLOEXEC-DEFAULT))
+                                  (p/cast i16
+                                          (| POSIX-SPAWN-CLOEXEC-DEFAULT
+                                             POSIX-SPAWN-SETPGROUP)))
         (let [status
                 (os/posix_spawnp (mut pid)
                                  (load (index (p/cast (ptr (ptr i8))
@@ -183,8 +191,13 @@
     (free! (mut devnull))
     (load result)))
 
+;;; Send NUMBER to the process group PID leads.
+(defn signal-group! [(pid i32) (number i32)] (-> void)
+  (os/kill (- (: 0 i32) pid) number)
+  (do))
+
 (defn stop! [(l (ptr Launcher)) (pid i32)] (-> void)
-  (os/kill pid (p/cast i32 SIGTERM))
+  (signal-group! pid (p/cast i32 SIGTERM))
   (push! (mut (.stopped l)) pid)
   (do))
 
@@ -226,19 +239,23 @@
         (let [(mut fd) (zeroed i32)
               pid (launch! proc (mut fd))]
           (lock! l)
-          (cond (.released proc)
-                  ; Released while launching: stop it, and nobody polls it.
-                  (do
-                    (when (> pid (: 0 i32)) (os/close fd) (stop! l pid) 0)
-                    (free-proc! proc)
-                    0)
-                (> pid (: 0 i32))
-                  (do
-                    (set! (.pid proc) pid)
-                    (set! (.fd proc) fd)
-                    (set! (.state proc) RUNNING)
-                    0)
-                :else (do (set! (.code proc) -1) (set! (.state proc) FAILED) 0))
+          (cond
+            (.released proc)
+            ; Released while launching: stop it, and nobody polls it.
+            (do
+              (when (> pid (: 0 i32)) (os/close fd) (stop! l pid) 0)
+              (free-proc! proc)
+              0)
+            (> pid (: 0 i32))
+            (do
+              (set! (.pid proc) pid)
+              (set! (.fd proc) fd)
+              (set! (.state proc) RUNNING)
+              (when (!= (.pending-signal proc) (: 0 i32))
+                (signal-group! pid (.pending-signal proc))
+                0)
+              0)
+            :else (do (set! (.code proc) -1) (set! (.state proc) FAILED) 0))
           (unlock! l))))
     (p/cast (ptr i8) 0)))
 
@@ -307,56 +324,74 @@
     (reap-stopped! l)
     (let [state (.state proc)]
       (unlock! l)
-      (cond (= state LAUNCHING) api/PROCESS-RUNNING
-            (= state FAILED) (do (append-failure! proc out) -1)
-            (= state EXITED) (.code proc)
-            :else
-              (let [(mut buffer) (zeroed (array u8 16384))]
-                (when (not (.eof proc))
-                  (loop (let [n
-                                (p/cast i64
-                                        (io/read (.fd proc)
-                                                 (p/cast (ptr i8) (mut buffer))
-                                                 (p/cast isize 16384)))]
-                          (cond (> n 0)
-                                  (do
-                                    (extend! (mut out)
-                                             (p/cast (ptr u8) (mut buffer))
-                                             n)
-                                    0)
-                                (= n 0)
-                                  (do
-                                    (os/close (.fd proc))
-                                    (set! (.fd proc) (: -1 i32))
-                                    (set! (.eof proc) true)
-                                    (break))
-                                :else (break))))
-                  0)
-                (if (not (.eof proc))
-                    api/PROCESS-RUNNING
-                    ; Output is complete; report once the process has exited.
-                    (let [(mut status) (zeroed i32)]
-                      (if (= (os/waitpid (.pid proc)
-                                         (mut status)
-                                         (p/cast i32 WNOHANG))
-                             (.pid proc))
-                          (do
-                            (set! (.code proc) (exit-code status))
-                            (set! (.state proc) EXITED)
-                            (.code proc))
-                          api/PROCESS-RUNNING))))))))
+      (cond
+        (= state LAUNCHING) api/PROCESS-RUNNING
+        (= state FAILED) (do (append-failure! proc out) -1)
+        (= state EXITED) (.code proc)
+        :else
+        (let [(mut buffer) (zeroed (array u8 16384))]
+          (when (not (.eof proc))
+            (loop (let [n
+                          (p/cast i64
+                                  (io/read (.fd proc)
+                                           (p/cast (ptr i8) (mut buffer))
+                                           (p/cast isize 16384)))]
+                    (cond
+                      (> n 0)
+                      (do
+                        (extend! (mut out)
+                                 (p/cast (ptr u8) (mut buffer))
+                                 n)
+                        0)
+                      (= n 0)
+                      (do
+                        (os/close (.fd proc))
+                        (set! (.fd proc) (: -1 i32))
+                        (set! (.eof proc) true)
+                        (break))
+                      :else (break))))
+            0)
+          (if (not (.eof proc))
+              api/PROCESS-RUNNING
+              ; Output is complete; report once the process has exited.
+              (let [(mut status) (zeroed i32)]
+                (if (= (os/waitpid (.pid proc)
+                                   (mut status)
+                                   (p/cast i32 WNOHANG))
+                       (.pid proc))
+                    (do
+                      (set! (.code proc) (exit-code status))
+                      (set! (.state proc) EXITED)
+                      (.code proc))
+                    api/PROCESS-RUNNING))))))))
+
+;;; Send NUMBER to the process and everything in its group, keeping the handle, so
+;;; that output up to its exit and its exit code still arrive through poll.
+(defn signal-process [(handle i64) (number i64)] (-> void)
+  (let [l (launcher)
+        proc (proc-of handle)]
+    (lock! l)
+    (cond
+      (= (.state proc) LAUNCHING)
+      (do (set! (.pending-signal proc) (p/cast i32 number)) 0)
+      (= (.state proc) RUNNING)
+      (do (signal-group! (.pid proc) (p/cast i32 number)) 0)
+      :else 0)
+    (unlock! l)
+    (do)))
 
 (defn release-process [(handle i64)] (-> void)
   (let [l (launcher)
         proc (proc-of handle)]
     (lock! l)
-    (cond (= (.state proc) LAUNCHING) (do (set! (.released proc) true) 0)
-          (= (.state proc) RUNNING)
-            (do
-              (when (not (.eof proc)) (os/close (.fd proc)) 0)
-              (stop! l (.pid proc))
-              (free-proc! proc)
-              0)
-          :else (do (free-proc! proc) 0))
+    (cond
+      (= (.state proc) LAUNCHING) (do (set! (.released proc) true) 0)
+      (= (.state proc) RUNNING)
+      (do
+        (when (not (.eof proc)) (os/close (.fd proc)) 0)
+        (stop! l (.pid proc))
+        (free-proc! proc)
+        0)
+      :else (do (free-proc! proc) 0))
     (unlock! l)
     (do)))

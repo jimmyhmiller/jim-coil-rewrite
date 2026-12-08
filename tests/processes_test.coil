@@ -46,6 +46,34 @@
     (api/release h handle)
     (free! (mut out))))
 
+;;; A signal reaches the shell and what it started, here a sleep that would hold the
+;;; output open for half a minute, and what the shell says on its way out still arrives.
+(deftest a-signal-reaches-the-whole-group-and-the-output-still-arrives
+  (let [h (services/host (services/services-new "test"))
+        (mut out) (ArrayList::new [u8] (alloc/malloc-allocator))
+        handle
+          (api/spawn h
+                     ["/bin/sh"
+                      "-c"
+                      "trap 'echo bye; exit 3' TERM; echo ready; sleep 30 & wait"]
+                     "/tmp")
+        (mut code) api/PROCESS-RUNNING
+        (mut waited) 0]
+    (while (and (< (len out) 6) (< (load waited) 500))
+      (api/poll h handle (mut out))
+      (usleep (: 10000 u32))
+      (set! waited (+ (load waited) 1)))
+    (api/signal h handle 15)
+    (set! waited 0)
+    (while (and (= (load code) api/PROCESS-RUNNING) (< (load waited) 500))
+      (set! code (api/poll h handle (mut out)))
+      (usleep (: 10000 u32))
+      (set! waited (+ (load waited) 1)))
+    (assert (= (load code) 3))
+    (assert (= (slice out) "ready\nbye\n"))
+    (api/release h handle)
+    (free! (mut out))))
+
 (deftest children-see-git-optional-locks-off
   (let [h (services/host (services/services-new "test"))
         (mut out) (ArrayList::new [u8] (alloc/malloc-allocator))

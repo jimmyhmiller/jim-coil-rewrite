@@ -69,6 +69,12 @@
               (set! (.state j) DONE)
               true)))))
 
+;;; Send NUMBER, such as 15 (SIGTERM) or 9 (SIGKILL), to a running job and what it
+;;; started. The job keeps running until it exits, and poll! reports that as usual.
+(defn signal! [(j (ptr Job)) (number i64)] (-> void)
+  (when (running? j) (api/signal (.host j) (.handle j) number) 0)
+  (do))
+
 ;;; Forget a finished job's output so it can be reused.
 (defn reset! [(j (ptr Job))] (-> void)
   (when (not (running? j))

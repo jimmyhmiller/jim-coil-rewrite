@@ -32,9 +32,10 @@
    ;; Exactly one of terminal and widget is set.
    (widget (ptr widget-view/WidgetPane))
    (bounds Rect)
-   ;; Pinned to the background, as in Jim: behind every other pane and never raised,
-   ;; without its chrome, and never focused. Pointer events pass through it to what is
-   ;; behind, except where a widget has something to click.
+   ;; Pinned to the background: behind every other pane and never raised,
+   ;; and without its chrome. Pointer events pass through it to what is behind, except
+   ;; where a widget has something to click and anywhere on a terminal, which takes
+   ;; the keyboard when clicked.
    (pinned bool)
    ;; Where Exposé shows the pane, in the canvas view's top-down coordinates.
    (slot Rect)
@@ -225,15 +226,31 @@
          [(ptr i8)]
          (if (= (p/cast i64 chosen) 0) (nil) (content-view chosen)))))
 
+;;; Give CHOSEN the keyboard, raising it unless it is pinned.
+(defn take-keyboard! [(c (ptr Canvas)) (chosen (ptr Pane))] (-> void)
+  (if (.pinned chosen) (focus! c chosen) (front! c chosen)))
+
+;;; The terminal pane whose view is VIEW or holds it, if it is on this canvas.
+(defn terminal-holding [(c (ptr Canvas)) (view (ptr i8))] (-> (ptr Pane))
+  (let [(mut found) (no-pane)]
+    (when (!= (p/cast i64 view) 0)
+      (for [i 0 (count c)]
+        (let [v (pane c i)]
+          (when (and (not (widget? v))
+                     (!= (msg i8
+                              view
+                              (sel c"isDescendantOf:")
+                              [(ptr i8)]
+                              (.view (term-of v)))
+                         (: 0 i8)))
+            (set! found v)))))
+    (load found)))
+
 ;;; Focus the terminal pane whose view is VIEW, if it is on this canvas.
 (defn focus-terminal! [(c (ptr Canvas)) (view (ptr i8))] (-> void)
-  (for [i 0 (count c)]
-    (let [v (pane c i)]
-      (when (and (not (widget? v))
-                 (= (p/cast i64 (.view (term-of v))) (p/cast i64 view)))
-        (front! c v)
-        (do))))
-  (do))
+  (let [v (terminal-holding c view)]
+    (when (!= (p/cast i64 v) 0) (take-keyboard! c v))
+    (do)))
 
 ;;; ---- the stack ------------------------------------------------------------------
 ;;; Array order and native subview order are one z-order, back to front. Pinned panes
@@ -354,7 +371,7 @@
   (do))
 
 ;;; Unpin CHOSEN, bringing it in front of every pane with its chrome back. The keyboard
-;;; stays where it is, as in Jim.
+;;; stays where it is.
 (defn unpin! [(c (ptr Canvas)) (chosen (ptr Pane))] (-> void)
   (when (.pinned chosen)
     (set! (.pinned chosen) false)
@@ -561,40 +578,52 @@
         (-> (fnptr (cc/C) [(ptr i8) (ptr i8) Point] (ptr i8))))
 
 ;;; NSView's hitTest:, except that a pinned pane isn't there for the pointer, which
-;;; reaches whatever is behind it, unless it is over something its widget reacts to: an
-;;; element that takes clicks, or a text field. PT is in the superview's coordinates.
+;;; reaches whatever is behind it, unless it is over its terminal or over something its
+;;; widget reacts to: an element that takes clicks, or a text field. A pinned terminal
+;;; is a TUI left running in the background, so its clicks, scrolls and drops are its
+;;; own. PT is in the superview's coordinates.
 (defn pane-hit-test [(self (ptr i8)) (cmd (ptr i8)) (pt Point)] (-> (ptr i8))
   (let [inherited (class_getMethodImplementation (class c"NSView") cmd)
         found (inherited self cmd pt)
         v (pane-of-view self)]
-    (cond (or (= (p/cast i64 found) 0)
-              (= (p/cast i64 v) 0)
-              (not (.pinned v)))
-            found
-          (not (widget? v)) (nil)
-          :else
-            (let [content (.view (.widget v))]
-              (cond (= (p/cast i64 found) (p/cast i64 content))
-                      (if (widget-view/reacts-at? (.widget v)
-                                                  (msg Point
-                                                       content
-                                                       (sel c"convertPoint:fromView:")
-                                                       [Point (ptr i8)]
-                                                       pt
-                                                       (msg (ptr i8)
-                                                            self
-                                                            (sel c"superview")
-                                                            [])))
-                          found
-                          (nil))
-                    (!= (msg i8
-                             found
-                             (sel c"isDescendantOf:")
-                             [(ptr i8)]
-                             content)
-                        (: 0 i8))
-                      found
-                    :else (nil))))))
+    (cond
+      (or (= (p/cast i64 found) 0)
+          (= (p/cast i64 v) 0)
+          (not (.pinned v)))
+      found
+      (not (widget? v))
+      (if (!= (msg i8
+                   found
+                   (sel c"isDescendantOf:")
+                   [(ptr i8)]
+                   (.view (term-of v)))
+              (: 0 i8))
+          found
+          (nil))
+      :else
+      (let [content (.view (.widget v))]
+        (cond
+          (= (p/cast i64 found) (p/cast i64 content))
+          (if (widget-view/reacts-at? (.widget v)
+                                      (msg Point
+                                           content
+                                           (sel c"convertPoint:fromView:")
+                                           [Point (ptr i8)]
+                                           pt
+                                           (msg (ptr i8)
+                                                self
+                                                (sel c"superview")
+                                                [])))
+              found
+              (nil))
+          (!= (msg i8
+                   found
+                   (sel c"isDescendantOf:")
+                   [(ptr i8)]
+                   content)
+              (: 0 i8))
+          found
+          :else (nil))))))
 
 (export-c [pane-hit-test :as "jim_pane_hit_test"])
 
@@ -677,15 +706,13 @@
 (defn session-pane! [(c (ptr Canvas))
                      (bounds Rect)
                      (session-id (ptr i8))
-                     (directory (ptr i8))
-                     (original i64)] (-> (ptr Pane))
+                     (directory (ptr i8))] (-> (ptr Pane))
   (let [v (new-pane c bounds)
         t
           (terminal/create! (.view v)
                             (content-bounds bounds)
                             (utf8 directory)
-                            session-id
-                            original)]
+                            session-id)]
     (set! (.terminal v) t)
     (attach-chrome! c v (indexed-string c"Terminal " (.id v) c""))
     (set! (.message v)
@@ -701,14 +728,12 @@
          (p/cast i8 (if (= (p/cast i64 (.surface t)) 0) 0 1)))
     v))
 
-;;; A terminal pane for SESSION-ID whose shell starts in DIRECTORY, adopting the
-;;; original Jim daemon ORIGINAL unless that is sessions/NOT-ORIGINAL.
+;;; A terminal pane for SESSION-ID whose shell starts in DIRECTORY.
 (defn add-session-in! [(c (ptr Canvas))
                        (bounds Rect)
                        (session-id (ptr i8))
-                       (directory (ptr i8))
-                       (original i64)] (-> bool)
-  (let [v (session-pane! c bounds session-id directory original)]
+                       (directory (ptr i8))] (-> bool)
+  (let [v (session-pane! c bounds session-id directory)]
     (project! c)
     (focus! c v)
     true))
@@ -716,21 +741,14 @@
 ;;; A new terminal at BOUNDS that leaves the keyboard where it is.
 (defn add-terminal-behind! [(c (ptr Canvas)) (bounds Rect) (directory (ptr i8))]
   (-> (ptr Pane))
-  (let [v
-          (session-pane! c
-                         bounds
-                         (sessions/identifier)
-                         directory
-                         sessions/NOT-ORIGINAL)]
+  (let [v (session-pane! c bounds (sessions/identifier) directory)]
     (set! (.dirty c) true)
     (project! c)
     v))
 
-(defn add-session! [(c (ptr Canvas))
-                    (bounds Rect)
-                    (session-id (ptr i8))
-                    (original i64)] (-> bool)
-  (add-session-in! c bounds session-id (.directory c) original))
+(defn add-session! [(c (ptr Canvas)) (bounds Rect) (session-id (ptr i8))]
+  (-> bool)
+  (add-session-in! c bounds session-id (.directory c)))
 
 ;;; Where panes may be added without overlapping any: past the rightmost pane, or at
 ;;; the origin of an empty canvas.
@@ -822,7 +840,7 @@
                          (model/clamp h 180.0 4096.0))))
 
 ;;; Bring the camera to V at full size, its corner a little inside the view, and
-;;; raise and focus it unless it is pinned.
+;;; focus it, raising it unless it is pinned.
 (defn reveal! [(c (ptr Canvas)) (v (ptr Pane))] (-> void)
   (set! (.camera c)
         (model/clamp-camera (model/Camera
@@ -830,7 +848,7 @@
                               :y (- (.y (.bounds v)) 32.0)
                               :zoom 1.0)))
   (set! (.dirty c) true)
-  (front! c v)
+  (take-keyboard! c v)
   (project! c))
 
 (defn copy-to-clipboard! [(text (slice u8))] (-> void)
@@ -866,73 +884,72 @@
       (let [item (get (.items r) k)
             text (api/request-text r item)
             kind (.kind item)]
-        (cond (= kind api/OPEN-WIDGET)
-                (do (add-widget-visible! c (widget-view/string text)) 0)
-              (= kind api/OPEN-TERMINAL)
-                (do
-                  (add-session-in! c
-                                   (next-bounds c 640.0 430.0)
-                                   (sessions/identifier)
-                                   (widget-view/string text)
-                                   sessions/NOT-ORIGINAL)
-                  0)
-              (= kind api/OPEN-WIDGET-AT)
-                (do
-                  (add-widget-behind! c
-                                      (storable (.x item)
-                                                (.y item)
-                                                (.w item)
-                                                (.h item))
-                                      (widget-view/string text))
-                  (set! placed true)
-                  0)
-              (= kind api/MOVE-WIDGET)
-                (let [target (widget-pane c text)]
-                  (when (!= (p/cast i64 target) 0)
-                    (place-pane! c
-                                 target
-                                 (storable (.x item)
-                                           (.y item)
-                                           (.w item)
-                                           (.h item)))
-                    0)
-                  0)
-              (= kind api/MOVE-SELF)
-                (do
-                  (place-pane! c
-                               v
-                               (storable (.x item)
-                                         (.y item)
-                                         (.w item)
-                                         (.h item)))
-                  0)
-              (= kind api/CLOSE-WIDGET)
-                (let [target (widget-pane c text)]
-                  (when (and (!= (p/cast i64 target) 0)
-                             (!= (p/cast i64 target) (p/cast i64 v)))
-                    (close! c target)
-                    0)
-                  0)
-              (= kind api/REVEAL-WIDGET)
-                (let [target (widget-pane c text)]
-                  (when (!= (p/cast i64 target) 0) (reveal! c target) 0)
-                  0)
-              (= kind api/FIT-CANVAS) (do (fit-within! c 1.0) 0)
-              (= kind api/COPY-TEXT) (do (copy-to-clipboard! text) 0)
-              (= kind api/CHOOSE-FILE) (do (widget-view/choose-file! w text) 0)
-              (= kind api/CHOOSE-SAVE-PATH)
-                (do
-                  (widget-view/choose-save-path! w
-                                                 text
-                                                 (api/request-text2 r item))
-                  0)
-              (= kind api/SCROLL-TO)
-                (do (widget-view/scroll-to! w (.value item)) 0)
-              (= kind api/EMIT)
-                (do
-                  (widget-view/broadcast! w text (api/request-text2 r item))
-                  0)
-              :else 0)))
+        (cond
+          (= kind api/OPEN-WIDGET)
+          (do (add-widget-visible! c (widget-view/string text)) 0)
+          (= kind api/OPEN-TERMINAL)
+          (do
+            (add-session-in! c
+                             (next-bounds c 640.0 430.0)
+                             (sessions/identifier)
+                             (widget-view/string text))
+            0)
+          (= kind api/OPEN-WIDGET-AT)
+          (do
+            (add-widget-behind! c
+                                (storable (.x item)
+                                          (.y item)
+                                          (.w item)
+                                          (.h item))
+                                (widget-view/string text))
+            (set! placed true)
+            0)
+          (= kind api/MOVE-WIDGET)
+          (let [target (widget-pane c text)]
+            (when (!= (p/cast i64 target) 0)
+              (place-pane! c
+                           target
+                           (storable (.x item)
+                                     (.y item)
+                                     (.w item)
+                                     (.h item)))
+              0)
+            0)
+          (= kind api/MOVE-SELF)
+          (do
+            (place-pane! c
+                         v
+                         (storable (.x item)
+                                   (.y item)
+                                   (.w item)
+                                   (.h item)))
+            0)
+          (= kind api/CLOSE-WIDGET)
+          (let [target (widget-pane c text)]
+            (when (and (!= (p/cast i64 target) 0)
+                       (!= (p/cast i64 target) (p/cast i64 v)))
+              (close! c target)
+              0)
+            0)
+          (= kind api/REVEAL-WIDGET)
+          (let [target (widget-pane c text)]
+            (when (!= (p/cast i64 target) 0) (reveal! c target) 0)
+            0)
+          (= kind api/FIT-CANVAS) (do (fit-within! c 1.0) 0)
+          (= kind api/COPY-TEXT) (do (copy-to-clipboard! text) 0)
+          (= kind api/CHOOSE-FILE) (do (widget-view/choose-file! w text) 0)
+          (= kind api/CHOOSE-SAVE-PATH)
+          (do
+            (widget-view/choose-save-path! w
+                                           text
+                                           (api/request-text2 r item))
+            0)
+          (= kind api/SCROLL-TO) (do (widget-view/scroll-to! w (.value item)) 0)
+          (= kind api/EMIT)
+          (do
+            (widget-view/broadcast! w text (api/request-text2 r item))
+            0)
+          :else 0)))
     (api/requests-clear! r)
     ; Panes placed behind are laid out together, once.
     (when (load placed) (project! c) 0)
@@ -968,8 +985,7 @@
           (terminal/create! (.view v)
                             (content-bounds bounds)
                             (utf8 (.directory old))
-                            (.session-id old)
-                            (.original old))]
+                            (.session-id old))]
     (if (= (p/cast i64 (.surface t)) 0)
         (do (terminal/free! t) false)
         (do
@@ -998,7 +1014,7 @@
     (load found)))
 
 (defn add! [(c (ptr Canvas)) (bounds Rect)] (-> bool)
-  (add-session! c bounds (sessions/identifier) sessions/NOT-ORIGINAL))
+  (add-session! c bounds (sessions/identifier)))
 
 (defn add-visible! [(c (ptr Canvas))] (-> bool)
   (let [camera (.camera c)
@@ -1015,7 +1031,7 @@
       (widget-view/free! (.widget v))
       (do
         (when closing
-          (sessions/kill! (.session-id (term-of v)) (.original (term-of v)))
+          (sessions/kill! (.session-id (term-of v)))
           0)
         (terminal/free! (term-of v))))
   (do))
@@ -1202,6 +1218,23 @@
       0))
   (do))
 
+;;; The pinned terminal pane AppKit would hand the press EVENT to, if any.
+(defn pinned-terminal-at [(c (ptr Canvas)) (event (ptr i8))] (-> (ptr Pane))
+  (let [parent (msg (ptr i8) (.view c) (sel c"superview") [])
+        hit
+          (msg (ptr i8)
+               (.view c)
+               (sel c"hitTest:")
+               [Point]
+               (msg Point
+                    parent
+                    (sel c"convertPoint:fromView:")
+                    [Point (ptr i8)]
+                    (msg Point event (sel c"locationInWindow") [])
+                    (nil)))
+        v (terminal-holding c hit)]
+    (if (and (!= (p/cast i64 v) 0) (.pinned v)) v (no-pane))))
+
 (defn handle-panes! [(c (ptr Canvas)) (event (ptr i8))] (-> bool)
   (let [kind (msg i64 event (sel c"type") [])
         flags (msg u64 event (sel c"modifierFlags") [])
@@ -1232,154 +1265,167 @@
                   command (!= (& flags 1048576) (: 0 u64))]
               (do
                 (set! (.pointer c) screen)
-                (cond (and (or (= kind 6) (= kind 27)) (> (.gesture c) 0))
+                (cond
+                  (and (or (= kind 6) (= kind 27)) (> (.gesture c) 0))
+                  (do
+                    (if (= (.gesture c) 1)
                         (do
-                          (if (= (.gesture c) 1)
-                              (do
-                                (set! (.camera c)
-                                      (model/pan-by (.camera c)
-                                                    (- (.x screen)
-                                                       (.x (.start c)))
-                                                    (- (.y screen)
-                                                       (.y (.start c)))))
-                                (set! (.start c) screen))
-                              0)
-                          (project! c)
-                          true)
-                      (and (or (= kind 2) (= kind 26)) (> (.gesture c) 0))
-                        (do
-                          (set! (.gesture c) 0)
-                          (set! (.drag-pane c) (no-pane))
-                          true)
-                      (not inside) false
-                      (or (= kind 1) (= kind 25))
-                        (do
-                          (set! (.start c) screen)
-                          (set! (.start-world c) world)
-                          (cond (or (.space-held c)
-                                    (and (= kind 25)
-                                         (= (msg i64
-                                                 event
-                                                 (sel c"buttonNumber")
-                                                 [])
-                                            2)))
-                                  (do (set! (.gesture c) 1) true)
-                                (= (p/cast i64 v) 0) false
-                                :else
-                                  (let [r (.bounds v)
-                                        local-x (- (.x world) (.x r))
-                                        local-y (- (.y world) (.y r))]
-                                    (do
-                                      (front! c v)
-                                      (let [now (animation/animation-now)
-                                            dx
+                          (set! (.camera c)
+                                (model/pan-by (.camera c)
                                               (- (.x screen)
-                                                 (.x (.click-point c)))
-                                            dy
+                                                 (.x (.start c)))
                                               (- (.y screen)
-                                                 (.y (.click-point c)))]
-                                        (if (and (= (p/cast i64 (.click-pane c))
-                                                    (p/cast i64 v))
-                                                 (and (< (- now (.last-click c))
-                                                         0.5)
-                                                      (< (+ (* dx dx) (* dy dy))
-                                                         64.0)))
-                                            (do
-                                              (set! (.last-click c) 0.0)
-                                              (if (or (< (.zoom (.camera c))
-                                                         0.999)
-                                                      (> (.zoom (.camera c))
-                                                         1.001))
-                                                  (do
-                                                    (set! (.camera c)
-                                                          (model/jump-to-pane r))
-                                                    (project! c))
-                                                  (do)))
-                                            (do
-                                              (set! (.last-click c) now)
-                                              (set! (.click-point c) screen)
-                                              (set! (.click-pane c) v)
-                                              (do))))
-                                      (set! (.start-world c)
-                                            (model/screen-to-world (display-camera c)
-                                                                   screen))
-                                      (set! (.start-bounds c) r)
-                                      (set! (.drag-pane c) v)
-                                      ; Like Jim: the close button, then a
-                                      ; 6 point band along every edge (two
-                                      ; at a corner), then the header.
-                                      (let [edges
-                                              (model/edges-at (.w r)
-                                                              (.h r)
-                                                              local-x
-                                                              local-y
-                                                              (/ 6.0
-                                                                 (.zoom (display-camera c))))]
-                                        (cond (model/on-close? (.w r)
-                                                               local-x
-                                                               local-y)
-                                                (do
-                                                  (set! (.drag-pane c)
-                                                        (no-pane))
-                                                  (close! c v)
-                                                  true)
-                                              (!= edges 0)
-                                                (do
-                                                  (set! (.resize-edges c) edges)
-                                                  (set! (.gesture c) 3)
-                                                  true)
-                                              (model/in-header? local-y)
-                                                (do
-                                                  (set! (.gesture c) 2)
-                                                  true)
-                                              :else false))))))
-                      (= kind 30)
-                        (if (.zoom-enabled c)
-                            (do
-                              (set! (.camera c)
-                                    (model/zoom-at (.camera c)
-                                                   screen
-                                                   (model/pinch-factor (msg f64
-                                                                            event
-                                                                            (sel c"magnification")
-                                                                            []))))
-                              (project! c)
-                              true)
-                            false)
-                      (= kind 22)
-                        (let [scale
-                                (model/wheel-scale (!= (msg i8
-                                                            event
-                                                            (sel c"hasPreciseScrollingDeltas")
-                                                            [])
-                                                       (: 0 i8))
-                                                   (.scale c))
-                              dx
-                                (* (msg f64 event (sel c"scrollingDeltaX") [])
-                                   scale)
-                              dy
-                                (* (msg f64 event (sel c"scrollingDeltaY") [])
-                                   scale)
-                              route
-                                (model/wheel-route command
-                                                   alt
-                                                   (.zoom-enabled c))]
-                          (cond (= route 2)
-                                  (do
-                                    (set! (.camera c)
-                                          (model/zoom-at (.camera c)
-                                                         screen
-                                                         (model/wheel-factor dy)))
-                                    (project! c)
-                                    true)
-                                (= route 1)
-                                  (do
-                                    (set! (.camera c)
-                                          (model/pan-by (.camera c) dx dy))
-                                    (project! c)
-                                    true)
-                                :else false))
-                      :else false)))))))
+                                                 (.y (.start c)))))
+                          (set! (.start c) screen))
+                        0)
+                    (project! c)
+                    true)
+                  (and (or (= kind 2) (= kind 26)) (> (.gesture c) 0))
+                  (do
+                    (set! (.gesture c) 0)
+                    (set! (.drag-pane c) (no-pane))
+                    true)
+                  (not inside) false
+                  (or (= kind 1) (= kind 25))
+                  (do
+                    (set! (.start c) screen)
+                    (set! (.start-world c) world)
+                    (cond
+                      (or (.space-held c)
+                          (and (= kind 25)
+                               (= (msg i64
+                                       event
+                                       (sel c"buttonNumber")
+                                       [])
+                                  2)))
+                      (do (set! (.gesture c) 1) true)
+                      ; No pane in front here. A pinned terminal under
+                      ; the pointer takes the keyboard and then the
+                      ; press itself, which its hitTest: lets through.
+                      (= (p/cast i64 v) 0)
+                      (do
+                        (when (= kind 1)
+                          (let [under (pinned-terminal-at c event)]
+                            (when (!= (p/cast i64 under) 0)
+                              (focus! c under))))
+                        false)
+                      :else
+                      (let [r (.bounds v)
+                            local-x (- (.x world) (.x r))
+                            local-y (- (.y world) (.y r))]
+                        (do
+                          (front! c v)
+                          (let [now (animation/animation-now)
+                                dx
+                                  (- (.x screen)
+                                     (.x (.click-point c)))
+                                dy
+                                  (- (.y screen)
+                                     (.y (.click-point c)))]
+                            (if (and (= (p/cast i64 (.click-pane c))
+                                        (p/cast i64 v))
+                                     (and (< (- now (.last-click c))
+                                             0.5)
+                                          (< (+ (* dx dx) (* dy dy))
+                                             64.0)))
+                                (do
+                                  (set! (.last-click c) 0.0)
+                                  (if (or (< (.zoom (.camera c))
+                                             0.999)
+                                          (> (.zoom (.camera c))
+                                             1.001))
+                                      (do
+                                        (set! (.camera c)
+                                              (model/jump-to-pane r))
+                                        (project! c))
+                                      (do)))
+                                (do
+                                  (set! (.last-click c) now)
+                                  (set! (.click-point c) screen)
+                                  (set! (.click-pane c) v)
+                                  (do))))
+                          (set! (.start-world c)
+                                (model/screen-to-world (display-camera c)
+                                                       screen))
+                          (set! (.start-bounds c) r)
+                          (set! (.drag-pane c) v)
+                          ; Like Jim: the close button, then a
+                          ; 6 point band along every edge (two
+                          ; at a corner), then the header.
+                          (let [edges
+                                  (model/edges-at (.w r)
+                                                  (.h r)
+                                                  local-x
+                                                  local-y
+                                                  (/ 6.0
+                                                     (.zoom (display-camera c))))]
+                            (cond
+                              (model/on-close? (.w r)
+                                               local-x
+                                               local-y)
+                              (do
+                                (set! (.drag-pane c)
+                                      (no-pane))
+                                (close! c v)
+                                true)
+                              (!= edges 0)
+                              (do
+                                (set! (.resize-edges c) edges)
+                                (set! (.gesture c) 3)
+                                true)
+                              (model/in-header? local-y)
+                              (do
+                                (set! (.gesture c) 2)
+                                true)
+                              :else false))))))
+                  (= kind 30)
+                  (if (.zoom-enabled c)
+                      (do
+                        (set! (.camera c)
+                              (model/zoom-at (.camera c)
+                                             screen
+                                             (model/pinch-factor (msg f64
+                                                                      event
+                                                                      (sel c"magnification")
+                                                                      []))))
+                        (project! c)
+                        true)
+                      false)
+                  (= kind 22)
+                  (let [scale
+                          (model/wheel-scale (!= (msg i8
+                                                      event
+                                                      (sel c"hasPreciseScrollingDeltas")
+                                                      [])
+                                                 (: 0 i8))
+                                             (.scale c))
+                        dx
+                          (* (msg f64 event (sel c"scrollingDeltaX") [])
+                             scale)
+                        dy
+                          (* (msg f64 event (sel c"scrollingDeltaY") [])
+                             scale)
+                        route
+                          (model/wheel-route command
+                                             alt
+                                             (.zoom-enabled c))]
+                    (cond
+                      (= route 2)
+                      (do
+                        (set! (.camera c)
+                              (model/zoom-at (.camera c)
+                                             screen
+                                             (model/wheel-factor dy)))
+                        (project! c)
+                        true)
+                      (= route 1)
+                      (do
+                        (set! (.camera c)
+                              (model/pan-by (.camera c) dx dy))
+                        (project! c)
+                        true)
+                      :else false))
+                  :else false)))))))
 
 (defn resize! [(c (ptr Canvas)) (width f64) (height f64) (scale f64)] (-> void)
   (do
@@ -1495,7 +1541,7 @@
     (let [v (pane c i)
           frame (msg Rect (.view v) (sel c"frame") [])
           grow (if (= (p/cast i64 v) (p/cast i64 (.hovered c))) HOVER-LIFT 1.0)
-          ; Pinned panes lie on the face, as in Jim's cube.
+          ; Pinned panes lie on the face.
           off (if (.pinned v) 0.0 (+ lift (* step (p/cast f64 i))))]
       (tween! (layer (.view v))
               (seen-from v (get was i))
@@ -1514,7 +1560,7 @@
 (defn rest [(v (ptr Pane))] (-> Transform)
   (carry-pane v (msg Rect (.view v) (sel c"frame") []) 0.0))
 
-;;; Lay the panes out for the cube, as Jim does. When FIT, the whole layout is
+;;; Lay the panes out for the cube. When FIT, the whole layout is
 ;;; scaled to fill 80% of the face and centered, whatever the camera shows, and
 ;;; each pane floats LIFT points off the face plus STEP per place in the stack.
 ;;; Otherwise the panes lie flat where the camera puts them. Animates over
@@ -1566,7 +1612,7 @@
         (transform! (layer (.view (pane c i))) (rest (pane c i)) 0.0))))
   (do))
 
-;;; Exposé, after Jim's ⌘⇧E. It spreads over EXPOSE-TIME with a cascade of
+;;; Exposé, on ⌘⇧E. It spreads over EXPOSE-TIME with a cascade of
 ;;; EXPOSE-STAGGER per pane; the hovered pane grows by HOVER-LIFT.
 (const EXPOSE-TIME 0.3)
 
@@ -1685,7 +1731,7 @@
     (load found)))
 
 ;;; Lift the pane under PT, once the spread has settled. The hovered pane
-;;; takes the focus as well, as in Jim, so the header marks it.
+;;; takes the focus as well, so the header marks it.
 (defn expose-hover! [(c (ptr Canvas)) (pt Point)] (-> void)
   (when (>= (animation/animation-now) (.exposed-at c))
     (let [v (expose-hit c pt)
@@ -1729,31 +1775,33 @@
   (let [kind (msg i64 event (sel c"type") [])
         command
           (!= (& (msg u64 event (sel c"modifierFlags") []) 1048576) (: 0 u64))]
-    (cond (= kind 10)
-            (cond (= (msg u16 event (sel c"keyCode") []) (: 53 u16))
-                    (do (unexpose! c (no-pane)) true)
-                  command false
-                  :else true)
-          (= kind 11) (not command)
-          (= kind 1)
-            (let [v (expose-hit c (point c event))]
-              (when (!= (p/cast i64 v) 0) (unexpose! c v))
-              true)
-          (or (= kind 5) (= kind 6)) (do (expose-hover! c (point c event)) true)
-          (or (= kind 2)
-              (= kind 3)
-              (= kind 4)
-              (= kind 7)
-              (= kind 22)
-              (= kind 25)
-              (= kind 26)
-              (= kind 27)
-              (= kind 29)
-              (= kind 30)
-              (= kind 31)
-              (= kind 32))
-            true
-          :else false)))
+    (cond
+      (= kind 10)
+      (cond
+        (= (msg u16 event (sel c"keyCode") []) (: 53 u16))
+        (do (unexpose! c (no-pane)) true)
+        command false
+        :else true)
+      (= kind 11) (not command)
+      (= kind 1)
+      (let [v (expose-hit c (point c event))]
+        (when (!= (p/cast i64 v) 0) (unexpose! c v))
+        true)
+      (or (= kind 5) (= kind 6)) (do (expose-hover! c (point c event)) true)
+      (or (= kind 2)
+          (= kind 3)
+          (= kind 4)
+          (= kind 7)
+          (= kind 22)
+          (= kind 25)
+          (= kind 26)
+          (= kind 27)
+          (= kind 29)
+          (= kind 30)
+          (= kind 31)
+          (= kind 32))
+      true
+      :else false)))
 
 (defn free! [(c (ptr Canvas))] (-> void)
   (do
@@ -1792,12 +1840,6 @@
                   0)
                 (do
                   (storage/put! item c"session" (.session-id (term-of v)))
-                  (when (!= (.original (term-of v)) sessions/NOT-ORIGINAL)
-                    (storage/put! item
-                                  c"original"
-                                  (storage/number (p/cast f64
-                                                          (.original (term-of v)))))
-                    0)
                   0))
             (storage/put! item c"width" (storage/number (.w r)))
             (storage/put! item c"height" (storage/number (.h r)))
@@ -1879,12 +1921,7 @@
                                                                      c"NSString")
                                                       (sessions/valid-id? id))
                                                  id
-                                                 (sessions/identifier)))
-                                           (if (storage/numeric? r c"original")
-                                               (p/cast i64
-                                                       (storage/value r
-                                                                      c"original"))
-                                               sessions/NOT-ORIGINAL)))))
+                                                 (sessions/identifier)))))))
                   (set! ok false)
                   0)
               ; Saved in stack order, so pinning each in turn keeps their order.
@@ -1892,9 +1929,7 @@
                 (pin! c (pane c added))
                 0)))
           (let [focused (storage/value dict c"focused")]
-            (when (and (>= focused 0.0)
-                       (< focused (p/cast f64 (count c)))
-                       (not (.pinned (pane c (p/cast i64 focused)))))
+            (when (and (>= focused 0.0) (< focused (p/cast f64 (count c))))
               (set! (.focused c) (pane c (p/cast i64 focused)))
               0))
           (load ok)))))
