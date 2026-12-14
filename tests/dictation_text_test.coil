@@ -4,7 +4,7 @@
 (import "jim.native" :use *)
 (import "coil.primitive" :as p)
 
-(extern strcmp :cc (coil.cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern strcmp :cc (coil.cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
 (defn same? [(a (ptr i8)) (b (ptr i8))] (-> bool)
   (= (strcmp (utf8 a) b) (: 0 i32)))

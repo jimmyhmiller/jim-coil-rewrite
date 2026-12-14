@@ -10,17 +10,17 @@
 (import "jim.remote-wire" :as wire)
 (import "jim.session.transport" :as transport)
 
-(extern mkdtemp :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern mkdtemp :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern rmdir :cc (cc/C) [(ptr i8)] (-> i32))
+(extern rmdir :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern unlink :cc (cc/C) [(ptr i8)] (-> i32))
+(extern unlink :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern socket :cc (cc/C) [i32 i32 i32] (-> i32))
+(extern socket :cc (cc/NativeCc::C) [i32 i32 i32] (-> i32))
 
-(extern bind :cc (cc/C) [i32 (ptr i8) u32] (-> i32))
+(extern bind :cc (cc/NativeCc::C) [i32 (ptr i8) u32] (-> i32))
 
-(extern CFRunLoopRunInMode :cc (cc/C) [(ptr i8) f64 i8] (-> i32))
+(extern CFRunLoopRunInMode :cc (cc/NativeCc::C) [(ptr i8) f64 i8] (-> i32))
 
 (defstruct Place [(directory (array i8 64)) (path (array i8 96))])
 

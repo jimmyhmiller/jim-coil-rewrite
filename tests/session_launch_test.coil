@@ -10,55 +10,55 @@
 ;;; real path through launchd. They can't run a force quit: only the Dock and loginwindow
 ;;; hold the entitlement for one. So they check what a force quit would read.
 
-(extern mkdtemp :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern mkdtemp :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern getcwd :cc (cc/C) [(ptr i8) u64] (-> (ptr i8)))
+(extern getcwd :cc (cc/NativeCc::C) [(ptr i8) u64] (-> (ptr i8)))
 
-(extern setenv :cc (cc/C) [(ptr i8) (ptr i8) i32] (-> i32))
+(extern setenv :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) i32] (-> i32))
 
-(extern system :cc (cc/C) [(ptr i8)] (-> i32))
+(extern system :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern usleep :cc (cc/C) [u32] (-> i32))
+(extern usleep :cc (cc/NativeCc::C) [u32] (-> i32))
 
-(extern _NSGetEnviron :cc (cc/C) [] (-> (ptr (ptr (ptr i8)))))
+(extern _NSGetEnviron :cc (cc/NativeCc::C) [] (-> (ptr (ptr (ptr i8)))))
 
-(extern getuid :cc (cc/C) [] (-> u32))
+(extern getuid :cc (cc/NativeCc::C) [] (-> u32))
 
-(extern snprintf :cc (cc/C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
+(extern snprintf :cc (cc/NativeCc::C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
 
-(extern strlen :cc (cc/C) [(ptr i8)] (-> isize))
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> isize))
 
-(extern strcmp :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern strcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern open :cc (cc/C) [(ptr i8) i32 ...] (-> i32))
+(extern open :cc (cc/NativeCc::C) [(ptr i8) i32 ...] (-> i32))
 
-(extern read :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
+(extern read :cc (cc/NativeCc::C) [i32 (ptr i8) isize] (-> isize))
 
-(extern close :cc (cc/C) [i32] (-> i32))
+(extern close :cc (cc/NativeCc::C) [i32] (-> i32))
 
-(extern kill :cc (cc/C) [i32 i32] (-> i32))
+(extern kill :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern atoi :cc (cc/C) [(ptr i8)] (-> i32))
+(extern atoi :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
 ;;; What LaunchServices records of a running app: the private calls the Dock's force quit
 ;;; makes, through libLaunchServicesSupport, to find what to end.
-(extern _LSASNCreateWithPid :cc (cc/C) [(ptr i8) i32] (-> (ptr i8)))
+(extern _LSASNCreateWithPid :cc (cc/NativeCc::C) [(ptr i8) i32] (-> (ptr i8)))
 
 (extern _LSCopyApplicationInformationItem
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [i32 (ptr i8) (ptr i8)]
         (-> (ptr i8)))
 
 (extern CFStringCreateWithCString
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8) u32]
         (-> (ptr i8)))
 
-(extern CFNumberGetValue :cc (cc/C) [(ptr i8) i64 (ptr i8)] (-> u8))
+(extern CFNumberGetValue :cc (cc/NativeCc::C) [(ptr i8) i64 (ptr i8)] (-> u8))
 
-(extern CFRelease :cc (cc/C) [(ptr i8)] (-> void))
+(extern CFRelease :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
 (const UTF8 134217984)
 

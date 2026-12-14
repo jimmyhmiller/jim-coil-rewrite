@@ -204,127 +204,157 @@
 
 (static-assert (= (sizeof ModeQuery) 4) "GhosttyTerminalModeConfig ABI size")
 
-(extern socket :cc (cc/C) [i32 i32 i32] (-> i32))
+(extern socket :cc (cc/NativeCc::C) [i32 i32 i32] (-> i32))
 
-(extern bind :cc (cc/C) [i32 (ptr i8) u32] (-> i32))
+(extern bind :cc (cc/NativeCc::C) [i32 (ptr i8) u32] (-> i32))
 
-(extern listen :cc (cc/C) [i32 i32] (-> i32))
+(extern listen :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern accept :cc (cc/C) [i32 (ptr i8) (ptr u32)] (-> i32))
+(extern accept :cc (cc/NativeCc::C) [i32 (ptr i8) (ptr u32)] (-> i32))
 
-(extern setsockopt :cc (cc/C) [i32 i32 i32 (ptr i8) u32] (-> i32))
+(extern setsockopt :cc (cc/NativeCc::C) [i32 i32 i32 (ptr i8) u32] (-> i32))
 
-(extern getpeereid :cc (cc/C) [i32 (ptr u32) (ptr u32)] (-> i32))
+(extern getpeereid :cc (cc/NativeCc::C) [i32 (ptr u32) (ptr u32)] (-> i32))
 
-(extern getuid :cc (cc/C) [] (-> u32))
+(extern getuid :cc (cc/NativeCc::C) [] (-> u32))
 
-(extern recv :cc (cc/C) [i32 (ptr i8) isize i32] (-> isize))
+(extern recv :cc (cc/NativeCc::C) [i32 (ptr i8) isize i32] (-> isize))
 
-(extern send :cc (cc/C) [i32 (ptr i8) isize i32] (-> isize))
+(extern send :cc (cc/NativeCc::C) [i32 (ptr i8) isize i32] (-> isize))
 
-(extern read :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
+(extern read :cc (cc/NativeCc::C) [i32 (ptr i8) isize] (-> isize))
 
-(extern write :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
+(extern write :cc (cc/NativeCc::C) [i32 (ptr i8) isize] (-> isize))
 
-(extern close :cc (cc/C) [i32] (-> i32))
+(extern close :cc (cc/NativeCc::C) [i32] (-> i32))
 
-(extern open :cc (cc/C) [(ptr i8) i32 ...] (-> i32))
+(extern open :cc (cc/NativeCc::C) [(ptr i8) i32 ...] (-> i32))
 
-(extern unlink :cc (cc/C) [(ptr i8)] (-> i32))
+(extern unlink :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern fcntl :cc (cc/C) [i32 i32 ...] (-> i32))
+(extern fcntl :cc (cc/NativeCc::C) [i32 i32 ...] (-> i32))
 
-(extern flock :cc (cc/C) [i32 i32] (-> i32))
+(extern flock :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern poll :cc (cc/C) [(ptr PollFd) u64 i32] (-> i32))
+(extern poll :cc (cc/NativeCc::C) [(ptr PollFd) u64 i32] (-> i32))
 
-(extern ioctl :cc (cc/C) [i32 u64 ...] (-> i32))
+(extern ioctl :cc (cc/NativeCc::C) [i32 u64 ...] (-> i32))
 
-(extern lstat :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern lstat :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern fork :cc (cc/C) [] (-> i32))
+(extern fork :cc (cc/NativeCc::C) [] (-> i32))
 
-(extern forkpty :cc (cc/C) [(ptr i32) (ptr i8) (ptr i8) (ptr Winsize)] (-> i32))
+(extern forkpty
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i32) (ptr i8) (ptr i8) (ptr Winsize)]
+        (-> i32))
 
-(extern setsid :cc (cc/C) [] (-> i32))
+(extern setsid :cc (cc/NativeCc::C) [] (-> i32))
 
-(extern dup2 :cc (cc/C) [i32 i32] (-> i32))
+(extern dup2 :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern umask :cc (cc/C) [u16] (-> u16))
+(extern umask :cc (cc/NativeCc::C) [u16] (-> u16))
 
-(extern signal :cc (cc/C) [i32 (ptr i8)] (-> (ptr i8)))
+(extern signal :cc (cc/NativeCc::C) [i32 (ptr i8)] (-> (ptr i8)))
 
-(extern execve :cc (cc/C) [(ptr i8) (ptr (ptr i8)) (ptr (ptr i8))] (-> i32))
+(extern execve
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr (ptr i8)) (ptr (ptr i8))]
+        (-> i32))
 
-(extern malloc :cc (cc/C) [u64] (-> (ptr i8)))
+(extern malloc :cc (cc/NativeCc::C) [u64] (-> (ptr i8)))
 
-(extern snprintf :cc (cc/C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
+(extern snprintf :cc (cc/NativeCc::C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
 
-(extern kill :cc (cc/C) [i32 i32] (-> i32))
+(extern kill :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern strrchr :cc (cc/C) [(ptr i8) i32] (-> (ptr i8)))
+(extern strrchr :cc (cc/NativeCc::C) [(ptr i8) i32] (-> (ptr i8)))
 
-(extern snprintf :cc (cc/C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
+(extern snprintf :cc (cc/NativeCc::C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
 
-(extern strerror :cc (cc/C) [i32] (-> (ptr i8)))
+(extern strerror :cc (cc/NativeCc::C) [i32] (-> (ptr i8)))
 
-(extern sigaction :cc (cc/C) [i32 (ptr Sigaction) (ptr Sigaction)] (-> i32))
+(extern sigaction
+        :cc
+        (cc/NativeCc::C)
+        [i32 (ptr Sigaction) (ptr Sigaction)]
+        (-> i32))
 
-(extern raise :cc (cc/C) [i32] (-> i32))
+(extern raise :cc (cc/NativeCc::C) [i32] (-> i32))
 
-(extern proc_name :cc (cc/C) [i32 (ptr i8) u32] (-> i32))
+(extern proc_name :cc (cc/NativeCc::C) [i32 (ptr i8) u32] (-> i32))
 
-(extern proc_pidpath :cc (cc/C) [i32 (ptr i8) u32] (-> i32))
+(extern proc_pidpath :cc (cc/NativeCc::C) [i32 (ptr i8) u32] (-> i32))
 
-(extern sigprocmask :cc (cc/C) [i32 (ptr u32) (ptr u32)] (-> i32))
+(extern sigprocmask :cc (cc/NativeCc::C) [i32 (ptr u32) (ptr u32)] (-> i32))
 
-(extern waitpid :cc (cc/C) [i32 (ptr i32) i32] (-> i32))
+(extern waitpid :cc (cc/NativeCc::C) [i32 (ptr i32) i32] (-> i32))
 
-(extern tcgetpgrp :cc (cc/C) [i32] (-> i32))
+(extern tcgetpgrp :cc (cc/NativeCc::C) [i32] (-> i32))
 
-(extern nanosleep :cc (cc/C) [(ptr Timespec) (ptr Timespec)] (-> i32))
+(extern nanosleep :cc (cc/NativeCc::C) [(ptr Timespec) (ptr Timespec)] (-> i32))
 
-(extern chdir :cc (cc/C) [(ptr i8)] (-> i32))
+(extern chdir :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern setenv :cc (cc/C) [(ptr i8) (ptr i8) i32] (-> i32))
+(extern setenv :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) i32] (-> i32))
 
-(extern execvp :cc (cc/C) [(ptr i8) (ptr (ptr i8))] (-> i32))
 
-(extern execl :cc (cc/C) [(ptr i8) (ptr i8) ...] (-> i32))
 
-(extern _exit :cc (cc/C) [i32] (-> void))
+(extern execvp :cc (cc/NativeCc::C) [(ptr i8) (ptr (ptr i8))] (-> i32))
 
-(extern getpwuid :cc (cc/C) [u32] (-> (ptr Passwd)))
+(extern execl :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) ...] (-> i32))
 
-(extern strlen :cc (cc/C) [(ptr i8)] (-> isize))
+(extern _exit :cc (cc/NativeCc::C) [i32] (-> void))
 
-(extern strcmp :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern getpwuid :cc (cc/NativeCc::C) [u32] (-> (ptr Passwd)))
 
-(extern memcpy :cc (cc/C) [(ptr i8) (ptr i8) isize] (-> (ptr i8)))
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> isize))
 
-(extern memmove :cc (cc/C) [(ptr i8) (ptr i8) isize] (-> (ptr i8)))
+(extern strcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern memset :cc (cc/C) [(ptr i8) i32 isize] (-> (ptr i8)))
+(extern memcpy :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) isize] (-> (ptr i8)))
 
-(extern mmap :cc (cc/C) [(ptr i8) u64 i32 i32 i32 i64] (-> (ptr i8)))
+(extern memmove :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) isize] (-> (ptr i8)))
 
-(extern proc_pidinfo :cc (cc/C) [i32 i32 u64 (ptr i8) i32] (-> i32))
+(extern memset :cc (cc/NativeCc::C) [(ptr i8) i32 isize] (-> (ptr i8)))
+
+(extern mmap :cc (cc/NativeCc::C) [(ptr i8) u64 i32 i32 i32 i64] (-> (ptr i8)))
+
+(extern proc_pidinfo :cc (cc/NativeCc::C) [i32 i32 u64 (ptr i8) i32] (-> i32))
 
 (extern ghostty_terminal_new
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr (ptr i8)) u16 u16]
         (-> i32))
 
-(extern ghostty_terminal_set :cc (cc/C) [(ptr i8) i32 (ptr i8)] (-> i32))
+(extern ghostty_terminal_set
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) i32 (ptr i8)]
+        (-> i32))
 
-(extern ghostty_terminal_resize :cc (cc/C) [(ptr i8) u16 u16 u32 u32] (-> i32))
+(extern ghostty_terminal_resize
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) u16 u16 u32 u32]
+        (-> i32))
 
-(extern ghostty_terminal_vt_write :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> void))
+(extern ghostty_terminal_vt_write
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) u64]
+        (-> void))
 
-(extern ghostty_terminal_free :cc (cc/C) [(ptr i8)] (-> void))
+(extern ghostty_terminal_free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern ghostty_terminal_get :cc (cc/C) [(ptr i8) i32 (ptr i8)] (-> i32))
+(extern ghostty_terminal_get
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) i32 (ptr i8)]
+        (-> i32))
 
 (defn bytes [(array (ptr i8))] (-> (ptr i8))
   array)
@@ -795,16 +825,17 @@
 
 (defn keep-base [(s (ptr Session)) (kind u32) (length i64)] (-> i64)
   (let [payload (+ (.start s) 12)]
-    (cond (= kind (p/cast u32 transport/JIM-RESIZE))
-            (do
-              (journal-get s payload (index (field s base-size) 0) 8)
-              0)
-          (and (= kind (p/cast u32 transport/JIM-DIRECTORY)) (<= length 3136))
-            (do
-              (journal-get s payload (index (field s base-directory) 0) length)
-              (set! (.base-directory-length s) length)
-              0)
-          :else 0)
+    (cond
+      (= kind (p/cast u32 transport/JIM-RESIZE))
+      (do
+        (journal-get s payload (index (field s base-size) 0) 8)
+        0)
+      (and (= kind (p/cast u32 transport/JIM-DIRECTORY)) (<= length 3136))
+      (do
+        (journal-get s payload (index (field s base-directory) 0) length)
+        (set! (.base-directory-length s) length)
+        0)
+      :else 0)
     0))
 
 ;;; Hand trimmed history's memory back: fresh anonymous pages replace the old ones. If
@@ -863,10 +894,11 @@
 (const SIG-SETMASK 3)
 
 (defn watched-signal [(i i64)] (-> i32)
-  (cond (= i 0) SIGTERM
-        (= i 1) SIGHUP
-        (= i 2) (: 2 i32)
-        :else (: 3 i32)))
+  (cond
+    (= i 0) SIGTERM
+    (= i 1) SIGHUP
+    (= i 2) (: 2 i32)
+    :else (: 3 i32)))
 
 ;;; The signal set holding every watched signal. Signal N is bit N - 1.
 (defn watched-set [] (-> u32)
@@ -1307,35 +1339,37 @@
                                       (set! (index strings (load separator))
                                             (p/cast (ptr i8) 0))
                                       (fork))]
-                              (cond (< pid (: 0 i32)) (launch-failed! c"fork")
-                                    (= pid (: 0 i32))
-                                      (do
-                                        (execve (load (index strings 0))
-                                                strings
-                                                (index strings
-                                                       (+ (load separator) 1)))
-                                        (launch-failed! c"exec")
-                                        (_exit 127)
-                                        1)
-                                    :else
-                                      (let [(mut status) (zeroed i32)]
-                                        (while (and (< (waitpid pid
-                                                                (mut status)
-                                                                0)
-                                                       (: 0 i32))
-                                                    (= (os/errno)
-                                                       transport/EINTR))
-                                          0)
-                                        (if (report-status! request
-                                                            (load status))
-                                            0
-                                            (launch-failed! c"report")))))))))))))))
+                              (cond
+                                (< pid (: 0 i32)) (launch-failed! c"fork")
+                                (= pid (: 0 i32))
+                                (do
+                                  (execve (load (index strings 0))
+                                          strings
+                                          (index strings
+                                                 (+ (load separator) 1)))
+                                  (launch-failed! c"exec")
+                                  (_exit 127)
+                                  1)
+                                :else
+                                (let [(mut status) (zeroed i32)]
+                                  (while (and (< (waitpid pid
+                                                          (mut status)
+                                                          0)
+                                                 (: 0 i32))
+                                              (= (os/errno)
+                                                 transport/EINTR))
+                                    0)
+                                  (if (report-status! request
+                                                      (load status))
+                                      0
+                                      (launch-failed! c"report")))))))))))))))
 
 (defn main [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
-  (cond (and (= argc (: 3 i32))
-             (= (strcmp (load (index argv 1)) c"--launched") (: 0 i32)))
-          (launched (load (index argv 2)))
-        :else (serve argc argv)))
+  (cond
+    (and (= argc (: 3 i32))
+         (= (strcmp (load (index argv 1)) c"--launched") (: 0 i32)))
+    (launched (load (index argv 2)))
+    :else (serve argc argv)))
 
 (defn serve [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
   (if (< argc 4)

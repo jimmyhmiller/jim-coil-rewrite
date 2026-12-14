@@ -45,13 +45,13 @@
 ;;; its memory may be broken. Restart boots it again from its last saved state, and
 ;;; saving its file boots the new code. A crash is saved with the layout, so the
 ;;; next launch doesn't run it again by itself either.
-(extern getenv :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern getenv :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern access :cc (cc/C) [(ptr i8) i32] (-> i32))
+(extern access :cc (cc/NativeCc::C) [(ptr i8) i32] (-> i32))
 
-(extern strlen :cc (cc/C) [(ptr i8)] (-> u64))
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> u64))
 
-(extern usleep :cc (cc/C) [u32] (-> i32))
+(extern usleep :cc (cc/NativeCc::C) [u32] (-> i32))
 
 ;;; Macro: the text of file PATH (relative to the build directory) as a
 ;;; string literal. An unreadable file fails the build at PATH.
@@ -104,7 +104,8 @@
                                  (: 1 i32))
                          (: 0 i32))
                       ; Drop the NUL terminator from the returned path.
-                      (set! found (String::sub candidate 0 (- (len candidate) 1)))
+                      (set! found
+                            (String::sub candidate 0 (- (len candidate) 1)))
                       0)))
               (set! start (+ i 1))))
           (load found)))))
@@ -132,7 +133,7 @@
 (defstruct Stat
   [(head (array u8 48)) (mtime-sec i64) (mtime-nsec i64) (tail (array u8 80))])
 
-(extern stat :cc (cc/C) [(ptr i8) (ptr Stat)] (-> i32))
+(extern stat :cc (cc/NativeCc::C) [(ptr i8) (ptr Stat)] (-> i32))
 
 ;;; One compiled generation of a Source: a JIT session and the code in it.
 (defstruct Generation
@@ -275,15 +276,23 @@
   (do))
 
 ;;; ---- the compiler's own malloc zone -------------------------------------------------
-(extern malloc_create_zone :cc (cc/C) [u64 u32] (-> (ptr i8)))
+(extern malloc_create_zone :cc (cc/NativeCc::C) [u64 u32] (-> (ptr i8)))
 
-(extern malloc_zone_malloc :cc (cc/C) [(ptr i8) u64] (-> (ptr i8)))
+(extern malloc_zone_malloc :cc (cc/NativeCc::C) [(ptr i8) u64] (-> (ptr i8)))
 
-(extern malloc_zone_memalign :cc (cc/C) [(ptr i8) u64 u64] (-> (ptr i8)))
+(extern malloc_zone_memalign
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) u64 u64]
+        (-> (ptr i8)))
 
-(extern malloc_zone_realloc :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+(extern malloc_zone_realloc
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) u64]
+        (-> (ptr i8)))
 
-(extern malloc_zone_free :cc (cc/C) [(ptr i8) (ptr i8)] (-> void))
+(extern malloc_zone_free :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> void))
 
 ;;; Compiling allocates and frees hundreds of megabytes. In the default malloc
 ;;; zone that contends with the main thread's own allocations for the zone's
@@ -470,7 +479,7 @@
           :shim (p/cast (ptr i8) 0)
           :message (ArrayList::new [u8] (alloc/malloc-allocator))))))
 
-(extern pthread_set_qos_class_self_np :cc (cc/C) [u32 i32] (-> i32))
+(extern pthread_set_qos_class_self_np :cc (cc/NativeCc::C) [u32 i32] (-> i32))
 
 ;;; QOS_CLASS_USER_INITIATED
 (const QOS-USER-INITIATED 25)
@@ -499,7 +508,7 @@
           (push! (mut (.done s)) d)
           (unlock! s)
           (when (!= (p/cast i64 (.notify s)) 0)
-            (call-ptr (p/cast (fnptr (cc/C) [] void) (.notify s)))
+            (call-ptr (p/cast (fnptr (cc/NativeCc::C) [] void) (.notify s)))
             0))))
     (p/cast (ptr i8) 0)))
 
@@ -804,9 +813,9 @@
 ;;; widget edited since takes the JIT as before. A library stays loaded once loaded.
 (const CACHE-DIR "build/widget-cache")
 
-(extern dlopen :cc (cc/C) [(ptr i8) i32] (-> (ptr i8)))
+(extern dlopen :cc (cc/NativeCc::C) [(ptr i8) i32] (-> (ptr i8)))
 
-(extern dlsym :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern dlsym :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
 ;;; RTLD_NOW | RTLD_LOCAL: each widget library keeps its own copy of the library code.
 (const DLOPEN-FLAGS 6)
@@ -1197,7 +1206,8 @@
         src (.source c)]
     (set! (.compiling src) false)
     (cond
-      (not (.ok d)) (do (say-all! src (cast String (slice (.message d)))) (code-idle! c) (do))
+      (not (.ok d))
+      (do (say-all! src (cast String (slice (.message d)))) (code-idle! c) (do))
       (.detached src)
       (do (submit! JOB-RESET c (p/cast (ptr Runtime) 0) "") (do))
       :else
@@ -1334,7 +1344,7 @@
       (= k CALL-DESTROY) (do (api/destroy! (.widget c)) 0)
       (= k CALL-BOOT)
       (do
-        (call-ptr (p/cast (fnptr (cc/C) [i64 i64] void) (.shim c))
+        (call-ptr (p/cast (fnptr (cc/NativeCc::C) [i64 i64] void) (.shim c))
                   (p/cast i64 (.snapshot c))
                   (.out c))
         0)

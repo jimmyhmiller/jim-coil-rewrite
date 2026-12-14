@@ -35,13 +35,13 @@
 
 (defstruct Rig [(window (ptr i8)) (view (ptr i8)) (peer i32) (have i64)])
 
-(extern socketpair :cc (cc/C) [i32 i32 i32 (ptr i32)] (-> i32))
+(extern socketpair :cc (cc/NativeCc::C) [i32 i32 i32 (ptr i32)] (-> i32))
 
-(extern read :cc (cc/C) [i32 (ptr i8) u64] (-> i64))
+(extern read :cc (cc/NativeCc::C) [i32 (ptr i8) u64] (-> i64))
 
-(extern write :cc (cc/C) [i32 (ptr i8) u64] (-> i64))
+(extern write :cc (cc/NativeCc::C) [i32 (ptr i8) u64] (-> i64))
 
-(extern fcntl :cc (cc/C) [i32 i32 ...] (-> i32))
+(extern fcntl :cc (cc/NativeCc::C) [i32 i32 ...] (-> i32))
 
 (const F-SETFL 4)
 

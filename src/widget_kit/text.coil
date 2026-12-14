@@ -3,9 +3,7 @@
 (import "coil.alloc" :as alloc)
 (import "coil.arraylist" :use *)
 (import "coil.slice" :use *)
-(import "coil.str" :use [parse-int])
-(import "coil.str" :as str)
-(import "coil.os" :as os)
+(import "coil.libc" :as libc)
 (import "jim.widget-api" :as api)
 
 ;;; Text helpers for widgets. Text is a UTF-8 `String`; owned text is an
@@ -27,13 +25,13 @@
   (cast String (slice out)))
 
 (defn trim [(s String)] (-> String)
-  (str/trim s))
+  (String::trim s))
 
 (defn from [(s String) (start i64)] (-> String)
   (if (>= start (len s)) "" (String::sub s start (len s))))
 
 (defn parse-i64 [(s String) (default i64)] (-> i64)
-  (match (parse-int (str/trim s)) (Some [n] n) (None [] default)))
+  (match (String::parse-int (String::trim s)) (Some [n] n) (None [] default)))
 
 ;;; Append PATH to OUT as a full path: "~/" is the home directory, "/" is
 ;;; absolute, and anything else is relative to PROJECT.
@@ -41,7 +39,7 @@
                       (project String)
                       (path String)] (-> void)
   (cond (starts-with? path "~/")
-          (let [home (os/getenv c"HOME")]
+          (let [home (libc/getenv c"HOME")]
             (when (!= (p/cast i64 home) 0)
               (let [c (p/cast (ptr u8) home)
                     (mut n) 0]

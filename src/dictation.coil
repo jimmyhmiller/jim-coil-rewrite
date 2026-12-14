@@ -24,31 +24,31 @@
 
 (extern pthread_create
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr u64) (ptr i8) (ptr i8) (ptr i8)]
         (-> i32))
 
-(extern pthread_detach :cc (cc/C) [u64] (-> i32))
+(extern pthread_detach :cc (cc/NativeCc::C) [u64] (-> i32))
 
-(extern pthread_mutex_init :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern pthread_mutex_init :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern pthread_mutex_lock :cc (cc/C) [(ptr i8)] (-> i32))
+(extern pthread_mutex_lock :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern pthread_mutex_unlock :cc (cc/C) [(ptr i8)] (-> i32))
+(extern pthread_mutex_unlock :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern usleep :cc (cc/C) [u32] (-> i32))
+(extern usleep :cc (cc/NativeCc::C) [u32] (-> i32))
 
-(extern free :cc (cc/C) [(ptr i8)] (-> void))
+(extern free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern strlen :cc (cc/C) [(ptr i8)] (-> u64))
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> u64))
 
-(extern strdup :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern strdup :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern malloc :cc (cc/C) [u64] (-> (ptr i8)))
+(extern malloc :cc (cc/NativeCc::C) [u64] (-> (ptr i8)))
 
-(extern snprintf :cc (cc/C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
+(extern snprintf :cc (cc/NativeCc::C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
 
-(extern memcpy :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+(extern memcpy :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
 
 (defstruct AudioFormat
   [(sample-rate f64)
@@ -66,7 +66,7 @@
 
 (extern AudioQueueNewInput
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr AudioFormat)
          (ptr i8)
          (ptr i8)
@@ -78,21 +78,21 @@
 
 (extern AudioQueueAllocateBuffer
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) u32 (ptr (ptr i8))]
         (-> i32))
 
 (extern AudioQueueEnqueueBuffer
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8) u32 (ptr i8)]
         (-> i32))
 
-(extern AudioQueueStart :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern AudioQueueStart :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern AudioQueueStop :cc (cc/C) [(ptr i8) u8] (-> i32))
+(extern AudioQueueStop :cc (cc/NativeCc::C) [(ptr i8) u8] (-> i32))
 
-(extern AudioQueueDispose :cc (cc/C) [(ptr i8) u8] (-> i32))
+(extern AudioQueueDispose :cc (cc/NativeCc::C) [(ptr i8) u8] (-> i32))
 
 (const LINEAR-PCM 1819304813)
 

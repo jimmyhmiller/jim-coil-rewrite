@@ -8,67 +8,67 @@
 ;;; by a Phonon server, reported as the whole transcript so far. No AppKit, because it
 ;;; runs on its own thread. The rules and numbers are Phonon's own, apart from the cap.
 
-(extern malloc :cc (cc/C) [u64] (-> (ptr i8)))
+(extern malloc :cc (cc/NativeCc::C) [u64] (-> (ptr i8)))
 
-(extern realloc :cc (cc/C) [(ptr i8) u64] (-> (ptr i8)))
+(extern realloc :cc (cc/NativeCc::C) [(ptr i8) u64] (-> (ptr i8)))
 
-(extern free :cc (cc/C) [(ptr i8)] (-> void))
+(extern free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern memcpy :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+(extern memcpy :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
 
-(extern memmove :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+(extern memmove :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
 
-(extern memcmp :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> i32))
+(extern memcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> i32))
 
-(extern strlen :cc (cc/C) [(ptr i8)] (-> u64))
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> u64))
 
-(extern strcmp :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern strcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern strnstr :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+(extern strnstr :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
 
-(extern strcasestr :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern strcasestr :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
-(extern strtol :cc (cc/C) [(ptr i8) (ptr (ptr i8)) i32] (-> i64))
+(extern strtol :cc (cc/NativeCc::C) [(ptr i8) (ptr (ptr i8)) i32] (-> i64))
 
-(extern snprintf :cc (cc/C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
+(extern snprintf :cc (cc/NativeCc::C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
 
-(extern getenv :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern getenv :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern open :cc (cc/C) [(ptr i8) i32 ...] (-> i32))
+(extern open :cc (cc/NativeCc::C) [(ptr i8) i32 ...] (-> i32))
 
-(extern close :cc (cc/C) [i32] (-> i32))
+(extern close :cc (cc/NativeCc::C) [i32] (-> i32))
 
-(extern read :cc (cc/C) [i32 (ptr i8) u64] (-> i64))
+(extern read :cc (cc/NativeCc::C) [i32 (ptr i8) u64] (-> i64))
 
-(extern write :cc (cc/C) [i32 (ptr i8) u64] (-> i64))
+(extern write :cc (cc/NativeCc::C) [i32 (ptr i8) u64] (-> i64))
 
-(extern rename :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern rename :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern access :cc (cc/C) [(ptr i8) i32] (-> i32))
+(extern access :cc (cc/NativeCc::C) [(ptr i8) i32] (-> i32))
 
-(extern flock :cc (cc/C) [i32 i32] (-> i32))
+(extern flock :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern kill :cc (cc/C) [i32 i32] (-> i32))
+(extern kill :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern usleep :cc (cc/C) [u32] (-> i32))
+(extern usleep :cc (cc/NativeCc::C) [u32] (-> i32))
 
-(extern socket :cc (cc/C) [i32 i32 i32] (-> i32))
+(extern socket :cc (cc/NativeCc::C) [i32 i32 i32] (-> i32))
 
-(extern connect :cc (cc/C) [i32 (ptr i8) u32] (-> i32))
+(extern connect :cc (cc/NativeCc::C) [i32 (ptr i8) u32] (-> i32))
 
-(extern bind :cc (cc/C) [i32 (ptr i8) u32] (-> i32))
+(extern bind :cc (cc/NativeCc::C) [i32 (ptr i8) u32] (-> i32))
 
-(extern getsockname :cc (cc/C) [i32 (ptr i8) (ptr u32)] (-> i32))
+(extern getsockname :cc (cc/NativeCc::C) [i32 (ptr i8) (ptr u32)] (-> i32))
 
-(extern setsockopt :cc (cc/C) [i32 i32 i32 (ptr i8) u32] (-> i32))
+(extern setsockopt :cc (cc/NativeCc::C) [i32 i32 i32 (ptr i8) u32] (-> i32))
 
-(extern send :cc (cc/C) [i32 (ptr i8) u64 i32] (-> i64))
+(extern send :cc (cc/NativeCc::C) [i32 (ptr i8) u64 i32] (-> i64))
 
-(extern recv :cc (cc/C) [i32 (ptr i8) u64 i32] (-> i64))
+(extern recv :cc (cc/NativeCc::C) [i32 (ptr i8) u64 i32] (-> i64))
 
 (extern posix_spawn
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i32)
          (ptr i8)
          (ptr (ptr i8))
@@ -77,43 +77,59 @@
          (ptr (ptr i8))]
         (-> i32))
 
-(extern posix_spawnattr_init :cc (cc/C) [(ptr (ptr i8))] (-> i32))
+(extern posix_spawnattr_init :cc (cc/NativeCc::C) [(ptr (ptr i8))] (-> i32))
 
-(extern posix_spawnattr_destroy :cc (cc/C) [(ptr (ptr i8))] (-> i32))
+(extern posix_spawnattr_destroy :cc (cc/NativeCc::C) [(ptr (ptr i8))] (-> i32))
 
-(extern posix_spawnattr_setflags :cc (cc/C) [(ptr (ptr i8)) i16] (-> i32))
+(extern posix_spawnattr_setflags
+        :cc
+        (cc/NativeCc::C)
+        [(ptr (ptr i8)) i16]
+        (-> i32))
 
-(extern posix_spawnattr_setpgroup :cc (cc/C) [(ptr (ptr i8)) i32] (-> i32))
+(extern posix_spawnattr_setpgroup
+        :cc
+        (cc/NativeCc::C)
+        [(ptr (ptr i8)) i32]
+        (-> i32))
 
-(extern posix_spawn_file_actions_init :cc (cc/C) [(ptr (ptr i8))] (-> i32))
+(extern posix_spawn_file_actions_init
+        :cc
+        (cc/NativeCc::C)
+        [(ptr (ptr i8))]
+        (-> i32))
 
-(extern posix_spawn_file_actions_destroy :cc (cc/C) [(ptr (ptr i8))] (-> i32))
+(extern posix_spawn_file_actions_destroy
+        :cc
+        (cc/NativeCc::C)
+        [(ptr (ptr i8))]
+        (-> i32))
 
 (extern posix_spawn_file_actions_addopen
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr (ptr i8)) i32 (ptr i8) i32 u16]
         (-> i32))
 
 (extern posix_spawn_file_actions_addinherit_np
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr (ptr i8)) i32]
         (-> i32))
 
-(extern _NSGetEnviron :cc (cc/C) [] (-> (ptr (ptr (ptr i8)))))
+(extern _NSGetEnviron :cc (cc/NativeCc::C) [] (-> (ptr (ptr (ptr i8)))))
 
-(extern waitpid :cc (cc/C) [i32 (ptr i32) i32] (-> i32))
+(extern waitpid :cc (cc/NativeCc::C) [i32 (ptr i32) i32] (-> i32))
 
-(extern mkdir :cc (cc/C) [(ptr i8) u16] (-> i32))
+(extern mkdir :cc (cc/NativeCc::C) [(ptr i8) u16] (-> i32))
 
-(extern lseek :cc (cc/C) [i32 i64 i32] (-> i64))
+(extern lseek :cc (cc/NativeCc::C) [i32 i64 i32] (-> i64))
 
-(extern strncmp :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> i32))
+(extern strncmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> i32))
 
-(extern log10f :cc (cc/C) [f32] (-> f32))
+(extern log10f :cc (cc/NativeCc::C) [f32] (-> f32))
 
-(extern sinf :cc (cc/C) [f32] (-> f32))
+(extern sinf :cc (cc/NativeCc::C) [f32] (-> f32))
 
 (const RATE 16000)
 

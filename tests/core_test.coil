@@ -245,7 +245,7 @@
   (let [(mut problem) (problem-of text)
         same (= (cast String (slice problem)) expected)]
     (when (not same)
-      (println "theme refused with: {s}" (cast String (slice problem)))
+      (println "theme refused with: {}" (cast String (slice problem)))
       0)
     (ArrayList::free! (mut problem))
     same))

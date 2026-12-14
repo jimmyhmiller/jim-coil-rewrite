@@ -275,7 +275,7 @@
 (defn measure-cache [] (-> (ptr MeasureCache))
   (let [c (p/alloc-static MeasureCache)]
     (when (not (.ready c))
-      (set! (.index c) (HashMap::new-scalar [i64 i64] (alloc/malloc-allocator)))
+      (set! (.index c) (HashMap::new [i64 i64] (alloc/malloc-allocator)))
       (set! (.entries c) (ArrayList::new [Measured] (alloc/malloc-allocator)))
       (set! (.bytes c) (ArrayList::new [u8] (alloc/malloc-allocator)))
       (set! (.ready c) true)
@@ -988,7 +988,7 @@
 
 (extern objc_msgSendSuper
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr ObjcSuper) (ptr i8) (ptr i8)]
         (-> void))
 
@@ -1498,7 +1498,7 @@
   (msg i64 (class c"NSGraphicsContext") (sel c"restoreGraphicsState") [])
   (do))
 
-(extern NSRectClip :cc (cc/C) [Rect] (-> void))
+(extern NSRectClip :cc (cc/NativeCc::C) [Rect] (-> void))
 
 (defn draw-pass! [(w (ptr WidgetPane)) (dialogs bool) (visible Rect)] (-> void)
   (for [i 0 (node-count w)]
@@ -1778,25 +1778,25 @@
 
 (extern FSEventStreamCreate
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8) (ptr FSContext) (ptr i8) u64 f64 u32]
         (-> (ptr i8)))
 
 (extern FSEventStreamScheduleWithRunLoop
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8) (ptr i8)]
         (-> void))
 
-(extern FSEventStreamStart :cc (cc/C) [(ptr i8)] (-> i8))
+(extern FSEventStreamStart :cc (cc/NativeCc::C) [(ptr i8)] (-> i8))
 
-(extern FSEventStreamStop :cc (cc/C) [(ptr i8)] (-> void))
+(extern FSEventStreamStop :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern FSEventStreamInvalidate :cc (cc/C) [(ptr i8)] (-> void))
+(extern FSEventStreamInvalidate :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern FSEventStreamRelease :cc (cc/C) [(ptr i8)] (-> void))
+(extern FSEventStreamRelease :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern CFRunLoopGetMain :cc (cc/C) [] (-> (ptr i8)))
+(extern CFRunLoopGetMain :cc (cc/NativeCc::C) [] (-> (ptr i8)))
 
 ;;; kFSEventStreamEventIdSinceNow, all bits set
 (const SINCE-NOW -1)
@@ -1819,7 +1819,9 @@
         (mut found) ""]
     (for [i 0 (+ (len text) 1)]
       (when (or (= i (len text)) (= (get text i) (: 10 u8)))
-        (when (= (load seen) n) (set! found (String::sub text (load start) i)) 0)
+        (when (= (load seen) n)
+          (set! found (String::sub text (load start) i))
+          0)
         (set! seen (+ (load seen) 1))
         (set! start (+ i 1))
         0))
@@ -1854,7 +1856,9 @@
                 (starts-with? first candidate)
                 (do (set! watched candidate) (break))
                 :else (set! k (+ (load k) 1)))))
-      (widgets/files-changed! (.runtime w) (load watched) (cast String (slice changed))))
+      (widgets/files-changed! (.runtime w)
+                              (load watched)
+                              (cast String (slice changed))))
     (ArrayList::free! (mut changed))
     (set! (.state-dirty w) true)
     (refresh! w)
@@ -1949,7 +1953,7 @@
 ;;; RTLD_DEFAULT on Darwin.
 (const RTLD-DEFAULT -2)
 
-(extern dlsym :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern dlsym :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
 ;;; The sheet showing, if any, and who asked for it: a widget view, retained
 ;;; until the sheet is answered since its pane may be gone by then, or else DONE,
@@ -1999,7 +2003,8 @@
             0)
           :else
           (do
-            (call-ptr (p/cast (fnptr (cc/C) [(ptr i8)] void) done) path)
+            (call-ptr (p/cast (fnptr (cc/NativeCc::C) [(ptr i8)] void) done)
+                      path)
             0)))
       0)
     (release panel)

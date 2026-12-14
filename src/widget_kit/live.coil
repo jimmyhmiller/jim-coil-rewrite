@@ -3,7 +3,7 @@
 (import "coil.alloc" :as alloc)
 (import "coil.arraylist" :use *)
 (import "coil.slice" :use *)
-(import "coil.os" :as os)
+(import "coil.libc" :as libc)
 (import "coil.time" :as time)
 (import "jim.widget-kit.text" :as text)
 
@@ -20,7 +20,8 @@
   (Refresher :pending false :last 0))
 
 (defn now-ms [] (-> i64)
-  (try (let [v (try-or! (time/monotonic-now-ms) 0)] v)))
+  (let [t (time/Instant::now)]
+    (+ (* (.sec t) 1000) (/ (.nsec t) 1000000))))
 
 ;;; Something changed; refresh when allowed.
 (defn note! [(r (ptr Refresher))] (-> void)
@@ -47,7 +48,7 @@
 
 ;;; $HOME/REST into OUT.
 (defn home-path! [(rest String) (out (ptr (ArrayList u8)))] (-> void)
-  (let [home (os/getenv c"HOME")]
+  (let [home (libc/getenv c"HOME")]
     (when (!= (p/cast i64 home) 0)
       (let [c (p/cast (ptr u8) home)
             (mut n) 0]

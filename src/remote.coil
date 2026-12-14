@@ -48,47 +48,55 @@
 
 (const CLOSED 4)
 
-(extern bind :cc (cc/C) [i32 (ptr i8) u32] (-> i32))
+(extern bind :cc (cc/NativeCc::C) [i32 (ptr i8) u32] (-> i32))
 
-(extern listen :cc (cc/C) [i32 i32] (-> i32))
+(extern listen :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern accept :cc (cc/C) [i32 (ptr i8) (ptr u32)] (-> i32))
+(extern accept :cc (cc/NativeCc::C) [i32 (ptr i8) (ptr u32)] (-> i32))
 
-(extern unlink :cc (cc/C) [(ptr i8)] (-> i32))
+(extern unlink :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern mkdir :cc (cc/C) [(ptr i8) u16] (-> i32))
+(extern mkdir :cc (cc/NativeCc::C) [(ptr i8) u16] (-> i32))
 
-(extern lstat :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern lstat :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern getuid :cc (cc/C) [] (-> u32))
+(extern getuid :cc (cc/NativeCc::C) [] (-> u32))
 
-(extern strlen :cc (cc/C) [(ptr i8)] (-> u64))
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> u64))
 
-(extern memcpy :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+(extern memcpy :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
 
 (extern CFFileDescriptorCreate
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) i32 i8 (ptr i8) (ptr i8)]
         (-> (ptr i8)))
 
-(extern CFFileDescriptorEnableCallBacks :cc (cc/C) [(ptr i8) u64] (-> void))
+(extern CFFileDescriptorEnableCallBacks
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) u64]
+        (-> void))
 
 (extern CFFileDescriptorCreateRunLoopSource
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8) i64]
         (-> (ptr i8)))
 
-(extern CFFileDescriptorInvalidate :cc (cc/C) [(ptr i8)] (-> void))
+(extern CFFileDescriptorInvalidate :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern CFRunLoopGetMain :cc (cc/C) [] (-> (ptr i8)))
+(extern CFRunLoopGetMain :cc (cc/NativeCc::C) [] (-> (ptr i8)))
 
-(extern CFRunLoopAddSource :cc (cc/C) [(ptr i8) (ptr i8) (ptr i8)] (-> void))
+(extern CFRunLoopAddSource
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) (ptr i8)]
+        (-> void))
 
-(extern CFRunLoopSourceInvalidate :cc (cc/C) [(ptr i8)] (-> void))
+(extern CFRunLoopSourceInvalidate :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern CFRelease :cc (cc/C) [(ptr i8)] (-> void))
+(extern CFRelease :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
 (defstruct CFContext
   [(version i64)
@@ -230,7 +238,7 @@
   (let [s (p/cast (ptr Server) info)]
     (set! (.ready s) true)
     (when (not (nil? (.wake s)))
-      (call-ptr (p/cast (fnptr (cc/C) [] void) (.wake s))))))
+      (call-ptr (p/cast (fnptr (cc/NativeCc::C) [] void) (.wake s))))))
 
 (defn watch-fd [(s (ptr Server)) (fd i32)] (-> Watch)
   (let [(mut context)

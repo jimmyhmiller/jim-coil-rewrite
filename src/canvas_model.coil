@@ -6,7 +6,7 @@
 (import "coil.math" :use [Float])
 (import "coil.primitive" :as p)
 
-(extern exp :cc (cc/C) [f64] (-> f64))
+(extern exp :cc (cc/NativeCc::C) [f64] (-> f64))
 
 ;;; Canvas coordinates use top-left origin and positive-down y, independently
 ;;; of AppKit's bottom-left coordinates. Jim clamps the camera at the top-left
@@ -58,7 +58,7 @@
     :top (clamp (/ (.y c) distance) 0.0 1.0)
     :bottom (clamp (/ (- 0.0 (+ (.y c) (/ height (.zoom c)))) distance) 0.0 1.0)))
 
-(extern pow :cc (cc/C) [f64 f64] (-> f64))
+(extern pow :cc (cc/NativeCc::C) [f64 f64] (-> f64))
 
 (defn clamp-camera [(c Camera)] (-> Camera)
   (Camera

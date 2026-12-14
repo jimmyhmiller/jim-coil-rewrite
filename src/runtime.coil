@@ -14,7 +14,7 @@
 ;;; Application Support, refreshed whenever the release changes. The widgets and
 ;;; the configuration in that copy are the user's to edit, so a newer release
 ;;; adds the files they lack and leaves the others alone.
-(extern strdup :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern strdup :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
 (defn files [] (-> (ptr i8))
   (msg (ptr i8) (class c"NSFileManager") (sel c"defaultManager") []))

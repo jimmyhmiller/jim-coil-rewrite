@@ -3,7 +3,7 @@
 (import "coil.primitive" :as p)
 (import "jim.guard" :as guard)
 
-(extern abort :cc (cc/C) [] (-> void))
+(extern abort :cc (cc/NativeCc::C) [] (-> void))
 
 (defn ran [] (-> (ptr i64))
   (p/alloc-static i64))
@@ -34,7 +34,7 @@
 (defn deep [(n i64) (above (ptr i64))] (-> i64)
   (let [(mut pad) (zeroed (array i64 64))
         f
-          (p/cast (fnptr (cc/C) [i64 (ptr i64)] i64)
+          (p/cast (fnptr (cc/NativeCc::C) [i64 (ptr i64)] i64)
                   (p/volatile-load (ptr i8) (deep-cell)))]
     (set! (index (p/cast (ptr i64) (mut pad)) 0) (+ n (load above)))
     (+ (call-ptr f (+ n 1) (p/cast (ptr i64) (mut pad))) 1)))

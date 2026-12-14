@@ -1383,7 +1383,7 @@
 ;;; what's wrong as an NSString, or nil after adding its reply's members to OUT. None of
 ;;; them activates the app, and only those asked to switch project or focus a pane move
 ;;; the keyboard, so a script never pulls it out from under someone typing.
-(extern getpid :cc (cc/C) [] (-> i32))
+(extern getpid :cc (cc/NativeCc::C) [] (-> i32))
 
 (defn remote-cell [] (-> (ptr (ptr remote/Server)))
   (p/alloc-static (ptr remote/Server)))
@@ -2635,11 +2635,11 @@
                   (sync-selection!)
                   (load ok))))))))
 
-(extern popen :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern popen :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
-(extern pclose :cc (cc/C) [(ptr i8)] (-> i32))
+(extern pclose :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern fread :cc (cc/C) [(ptr u8) u64 u64 (ptr i8)] (-> u64))
+(extern fread :cc (cc/NativeCc::C) [(ptr u8) u64 u64 (ptr i8)] (-> u64))
 
 ;;; Apps launched from Finder or `open` inherit launchd's minimal PATH, so the
 ;;; tools widgets run (git, gh, …) are missing. Adopt the PATH the user's login

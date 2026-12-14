@@ -55,9 +55,9 @@
    (conflict bool)
    (status (ArrayList u8))])
 
-(extern strerror :cc (cc/C) [i32] (-> (ptr u8)))
+(extern strerror :cc (cc/NativeCc::C) [i32] (-> (ptr u8)))
 
-(extern strlen :cc (cc/C) [(ptr u8)] (-> u64))
+(extern strlen :cc (cc/NativeCc::C) [(ptr u8)] (-> u64))
 
 (defn push-io-error! [(out (ptr (ArrayList u8))) (e IoError)] (-> void)
   (match e

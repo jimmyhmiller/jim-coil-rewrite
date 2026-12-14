@@ -4,11 +4,11 @@
 
 (export class sel msg objc_getClass sel_registerName objc_msgSend)
 
-(extern objc_getClass :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern objc_getClass :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern sel_registerName :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern sel_registerName :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern objc_msgSend :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern objc_msgSend :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
 (defn class [(name (ptr i8))] (-> (ptr i8))
   (objc_getClass name))
@@ -21,7 +21,7 @@
 ;;; directly from Coil, with no wrapper C or Objective-C source.
 (defn msg [(ret Code) (recv Code) (selector Code) (argtypes Code) & (args Code)]
   (-> Code)
-  `(primitive/call-ptr (primitive/cast (fnptr (cc/C)
+  `(primitive/call-ptr (primitive/cast (fnptr (cc/NativeCc::C)
                                               [(ptr i8) (ptr i8) ~@argtypes]
                                               ~ret)
                                        (primitive/fnptr-of objc_msgSend))

@@ -9,7 +9,7 @@
 
 ;;; A `jimc` command line: words and flags after the words that chose the command.
 
-(extern write :cc (cc/C) [i32 (ptr i8) u64] (-> isize))
+(extern write :cc (cc/NativeCc::C) [i32 (ptr i8) u64] (-> isize))
 
 (defstruct Flag [(name String) (value String)])
 

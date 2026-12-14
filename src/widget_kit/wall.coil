@@ -3,7 +3,7 @@
 (import "coil.alloc" :as alloc)
 (import "coil.arraylist" :use *)
 (import "coil.slice" :use *)
-(import "coil.os" :as os)
+(import "coil.libc" :as libc)
 (import "jim.widget-kit.text" :as text)
 (import "jim.widget-kit.diff" :as d)
 (import "jim.widget-kit.json" :as json)
@@ -708,7 +708,7 @@
 ;;; The wall's directory under the user's temporary directory. Tiles read their
 ;;; diff from here, and the wall writes it again whenever it is gone.
 (defn push-dir! [(out (ptr (ArrayList u8))) (id i64)] (-> void)
-  (let [tmp (os/getenv c"TMPDIR")]
+  (let [tmp (libc/getenv c"TMPDIR")]
     (if (= (p/cast i64 tmp) 0)
         (text/push-str! out "/tmp/")
         (let [c (p/cast (ptr u8) tmp)

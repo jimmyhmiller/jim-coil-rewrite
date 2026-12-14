@@ -4,7 +4,7 @@
 (import "jim.session.transport" :as transport)
 (import "coil.primitive" :as p)
 
-(extern chmod :cc (cc/C) [(ptr i8) u16] (-> i32))
+(extern chmod :cc (cc/NativeCc::C) [(ptr i8) u16] (-> i32))
 
 (defn identifier [] (-> (ptr i8))
   (msg (ptr i8)

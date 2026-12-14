@@ -246,7 +246,7 @@ holding this directory. F is relative to the repository's root.
         (match (fs/write-file (heap) partial (store-json store))
           (Err [_] (do (fail! r (join3 "could not write " partial "")) false))
           (Ok [_]
-              (match (fs/rename-file (heap) partial path)
+              (match (fs/rename (heap) partial path)
                 (Err [_]
                      (do (fail! r (join3 "could not replace " path "")) false))
                 (Ok [_] true)))))))

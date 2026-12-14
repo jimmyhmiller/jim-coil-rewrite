@@ -3,27 +3,27 @@
 (import "coil.primitive" :as p)
 (import "coil.cc" :as cc)
 
-(extern strcmp :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern strcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern strstr :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern strstr :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
-(extern malloc :cc (cc/C) [u64] (-> (ptr i8)))
+(extern malloc :cc (cc/NativeCc::C) [u64] (-> (ptr i8)))
 
-(extern free :cc (cc/C) [(ptr i8)] (-> void))
+(extern free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern memcpy :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+(extern memcpy :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
 
-(extern mkdtemp :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern mkdtemp :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern snprintf :cc (cc/C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
+(extern snprintf :cc (cc/NativeCc::C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
 
-(extern open :cc (cc/C) [(ptr i8) i32 ...] (-> i32))
+(extern open :cc (cc/NativeCc::C) [(ptr i8) i32 ...] (-> i32))
 
-(extern close :cc (cc/C) [i32] (-> i32))
+(extern close :cc (cc/NativeCc::C) [i32] (-> i32))
 
-(extern flock :cc (cc/C) [i32 i32] (-> i32))
+(extern flock :cc (cc/NativeCc::C) [i32 i32] (-> i32))
 
-(extern system :cc (cc/C) [(ptr i8)] (-> i32))
+(extern system :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
 (defn same? [(a (ptr i8)) (b (ptr i8))] (-> bool)
   (= (strcmp a b) (: 0 i32)))
@@ -191,19 +191,19 @@
 
 ;;; ---- the real engine --------------------------------------------------------------
 
-(extern printf :cc (cc/C) [(ptr i8) ...] (-> i32))
+(extern printf :cc (cc/NativeCc::C) [(ptr i8) ...] (-> i32))
 
-(extern system :cc (cc/C) [(ptr i8)] (-> i32))
+(extern system :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern fopen :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern fopen :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
-(extern fread :cc (cc/C) [(ptr i8) u64 u64 (ptr i8)] (-> u64))
+(extern fread :cc (cc/NativeCc::C) [(ptr i8) u64 u64 (ptr i8)] (-> u64))
 
-(extern fclose :cc (cc/C) [(ptr i8)] (-> i32))
+(extern fclose :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
-(extern strcasestr :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern strcasestr :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
-(extern memcmp :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> i32))
+(extern memcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> i32))
 
 ;;; Spoken words as 16 kHz floats, by the system's speech synthesizer.
 (defn spoken [(out (ptr core/Samples))] (-> bool)

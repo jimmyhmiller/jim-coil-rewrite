@@ -52,7 +52,7 @@
   (alloc/destroy [Record] (alloc/malloc-allocator) record)
   (do))
 
-(extern pthread_set_qos_class_self_np :cc (cc/C) [u32 i32] (-> i32))
+(extern pthread_set_qos_class_self_np :cc (cc/NativeCc::C) [u32 i32] (-> i32))
 
 ;;; QOS_CLASS_USER_INITIATED
 (const QOS-USER-INITIATED 25)

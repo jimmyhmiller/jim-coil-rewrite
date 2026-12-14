@@ -29,27 +29,35 @@
 
 (const INTERPOLATION-HIGH (: 3 i32))
 
-(extern strncasecmp :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> i32))
+(extern strncasecmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> i32))
 
-(extern strncmp :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> i32))
+(extern strncmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> i32))
 
-(extern CGColorSpaceCreateDeviceRGB :cc (cc/C) [] (-> (ptr i8)))
+(extern CGColorSpaceCreateDeviceRGB :cc (cc/NativeCc::C) [] (-> (ptr i8)))
 
-(extern CGColorSpaceRelease :cc (cc/C) [(ptr i8)] (-> void))
+(extern CGColorSpaceRelease :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
 (extern CGBitmapContextCreate
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) u64 u64 u64 u64 (ptr i8) u32]
         (-> (ptr i8)))
 
-(extern CGBitmapContextGetData :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern CGBitmapContextGetData :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern CGContextSetInterpolationQuality :cc (cc/C) [(ptr i8) i32] (-> void))
+(extern CGContextSetInterpolationQuality
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) i32]
+        (-> void))
 
-(extern CGContextDrawImage :cc (cc/C) [(ptr i8) Rect (ptr i8)] (-> void))
+(extern CGContextDrawImage
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) Rect (ptr i8)]
+        (-> void))
 
-(extern CGContextRelease :cc (cc/C) [(ptr i8)] (-> void))
+(extern CGContextRelease :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
 (defn nil? [(object (ptr i8))] (-> bool)
   (= (p/cast i64 object) 0))

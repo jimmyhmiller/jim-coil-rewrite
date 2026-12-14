@@ -4,14 +4,14 @@
 (import "coil.arraylist" :use *)
 (import "coil.slice" :use *)
 (import "coil.fs" :as fs)
-(import "coil.str" :use [StrBuf])
-(import "coil.str" :as cs)
+(import "coil.string" :use [StringBuilder])
+(import "coil.string" :as cs)
 (import "coil.primitive" :as p)
 (import "jim.widget-api" :as api)
 (import "jim.widgets" :as widgets)
 (import "coil.time" :as time)
 
-(extern usleep :cc (cc/C) [u32] (-> i32))
+(extern usleep :cc (cc/NativeCc::C) [u32] (-> i32))
 
 (defn find-id [(r (ptr widgets/Runtime)) (id String)] (-> i64)
   (let [ui (field r ui)
@@ -83,7 +83,7 @@
   (widgets/set-cache! true))
 
 (defn probe-source [(label String) (extra bool)] (-> String)
-  (let [(mut b) (StrBuf::new (alloc/malloc-allocator))]
+  (let [(mut b) (StringBuilder::new (alloc/malloc-allocator))]
     (push-str! (mut b)
                "(module widgets.probe)\n(import \"coil.primitive\" :as p)\n(import \"coil.alloc\" :as alloc)\n(import \"jim.widget-api\" :use *)\n")
     (push-str! (mut b)
@@ -104,7 +104,7 @@
                "  (animating? [(self (ptr Probe))] (-> bool) false)\n  (destroy! [(self (ptr Probe))] (-> void) (alloc/destroy [Probe] (alloc/malloc-allocator) self) (do)))\n(defn boot [(saved (ptr Snapshot)) (out (ptr (dyn Widget)))] (-> void)\n  (set! out (alloc/box! (alloc/malloc-allocator) Probe (Probe :n (get-i64 saved \"n\" 0)")
     (push-str! (mut b) (if extra " :step (get-i64 saved \"step\" 10)" ""))
     (push-str! (mut b) "))))\n")
-    (str b)))
+    (as-str b)))
 
 (defn write-probe! [(source String)] (-> void)
   (assert (try (let [_
@@ -114,9 +114,9 @@
                                 false)]
                  true))))
 
-(extern mkdir :cc (cc/C) [(ptr i8) u16] (-> i32))
+(extern mkdir :cc (cc/NativeCc::C) [(ptr i8) u16] (-> i32))
 
-(extern unlink :cc (cc/C) [(ptr i8)] (-> i32))
+(extern unlink :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
 (deftest panes-of-a-source-share-one-compile
   (mkdir c"build" (: 493 u16))
@@ -208,7 +208,7 @@
                     (options String)
                     (step String)
                     (fresh String)] (-> String)
-  (let [(mut b) (StrBuf::new (alloc/malloc-allocator))]
+  (let [(mut b) (StringBuilder::new (alloc/malloc-allocator))]
     (push-str! (mut b)
                "(module widgets.tally)\n(import \"coil.alloc\" :as alloc)\n(import \"coil.arraylist\" :use *)\n(import \"jim.widget-kit.text\" :use [push-str! str])\n(import \"coil.serde\" :use *)\n(import \"coil.serde.derive\" :use *)\n(import \"jim.widget-api\" :use *)\n(defstruct Tally [(n i64) (note (ArrayList u8)) ")
     (push-str! (mut b) fields)
@@ -226,7 +226,7 @@
     (push-str! (mut b) fresh)
     (push-str! (mut b)
                "))))\n    (Loaded [t] (set! out (alloc/box! (alloc/malloc-allocator) Tally t)))\n    (Refused [] (do))))\n")
-    (str b)))
+    (as-str b)))
 
 (defn write-tally! [(source String)] (-> void)
   (assert (try (let [_
@@ -371,7 +371,8 @@
     (widgets/free! r)))
 
 (defn now-ms [] (-> i64)
-  (try (let [v (try-or! (time/monotonic-now-ms) 0)] v)))
+  (let [t (time/Instant::now)]
+    (+ (* (.sec t) 1000) (/ (.nsec t) 1000000))))
 
 (deftest reload-returns-before-the-compile-finishes
   ; The JIT's path: a widget built ahead of time loads at once instead.
@@ -615,14 +616,14 @@
   (unlink c"build/widget-tests/new-note.txt"))
 
 (defn sleeper-source [(label String)] (-> String)
-  (let [(mut b) (StrBuf::new (alloc/malloc-allocator))]
+  (let [(mut b) (StringBuilder::new (alloc/malloc-allocator))]
     (push-str! (mut b)
                "(module widgets.sleeper)
 (import \"coil.primitive\" :as p)
 (import \"coil.alloc\" :as alloc)
 (import \"coil.cc\" :as cc)
 (import \"jim.widget-api\" :use *)
-(extern usleep :cc (cc/C) [u32] (-> i32))
+(extern usleep :cc (cc/NativeCc::C) [u32] (-> i32))
 (defstruct Nap [(ms i64)])
 (impl Task Nap (run [(self (ptr Nap))] (-> void) (usleep (p/cast u32 (* 1000 (.ms self)))) (do)))
 (defstruct Sleeper [(nap (ptr Nap)) (handle i64) (host (dyn Host))])
@@ -641,7 +642,7 @@
         h (host saved)]
     (set! out (alloc/box! a Sleeper (Sleeper :nap nap :handle (start-task h nap) :host h)))))
 ")
-    (str b)))
+    (as-str b)))
 
 (deftest retiring-waits-for-running-tasks
   (mkdir c"build" (: 493 u16))
@@ -688,7 +689,7 @@
     (widgets/free! r)))
 
 ;;; ---- the diff wall ------------------------------------------------------------
-(extern system :cc (cc/C) [(ptr i8)] (-> i32))
+(extern system :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
 
 (const WALL-REPO "build/widget-tests/wall-repo")
 
@@ -827,8 +828,14 @@
       ; The tiles show what the wall left for them.
       (assert (shows? wall "a.txt"))
       (assert (shows? wall "new.txt"))
-      (let [tile (widgets/create "diff" WALL-REPO (after-space (widgets/str first)))
-            other (widgets/create "diff" WALL-REPO (after-space (widgets/str second)))]
+      (let [tile
+              (widgets/create "diff"
+                              WALL-REPO
+                              (after-space (widgets/str first)))
+            other
+              (widgets/create "diff"
+                              WALL-REPO
+                              (after-space (widgets/str second)))]
         ; Same source as each other: already compiled for the first, booted
         ; together for the second.
         (widgets/reload! tile)
@@ -1049,32 +1056,30 @@
 ;;; The source of the guide's widget NAME: the ```coil block after
 ;;; "<!-- widget: NAME -->" in docs/widgets.md.
 (defn guide-widget [(guide String) (name String)] (-> String)
-  (let [(mut marker) (StrBuf::new (alloc/malloc-allocator))]
+  (let [(mut marker) (StringBuilder::new (alloc/malloc-allocator))]
     (push-str! (mut marker) "<!-- widget: ")
     (push-str! (mut marker) name)
     (push-str! (mut marker) " -->\n```coil\n")
-    (let [m (str marker)
-          (mut at) -1]
-      (for [i 0 (+ (- (len guide) (len m)) 1)]
-        (when (and (< (load at) 0) (= (String::sub guide i (+ i (len m))) m))
-          (set! at (+ i (len m)))))
-      (assert (>= (load at) 0))
-      (let [rest (String::sub guide (load at) (len guide))
-            (mut end) -1]
-        (for [i 0 (- (len rest) 3)]
-          (when (and (< (load end) 0) (= (String::sub rest i (+ i 4)) "\n```"))
-            (set! end (+ i 1))))
-        (assert (> (load end) 0))
-        (String::sub rest 0 (load end))))))
+    (let [m (as-str marker)
+          at
+            (match (String::find guide m) (Some [i] (+ i (len m))) (None [] -1))]
+      (assert (>= at 0))
+      (let [rest (String::sub guide at (len guide))
+            end
+              (match (String::find rest "\n```")
+                (Some [i] (+ i 1))
+                (None [] -1))]
+        (assert (> end 0))
+        (String::sub rest 0 end)))))
 
 (defn write-guide-widget! [(guide String) (name String)] (-> void)
-  (let [(mut path) (StrBuf::new (alloc/malloc-allocator))]
+  (let [(mut path) (StringBuilder::new (alloc/malloc-allocator))]
     (push-str! (mut path) "build/widget-tests/")
     (push-str! (mut path) name)
     (push-str! (mut path) ".coil")
     (assert (try (let [_
                          (try-or! (fs/write-file (alloc/malloc-allocator)
-                                                 (str path)
+                                                 (as-str path)
                                                  (guide-widget guide name))
                                   false)]
                    true)))))
@@ -1128,32 +1133,32 @@
 
 ;;; ---- the run widget ---------------------------------------------------------------
 
-(extern setenv :cc (cc/C) [(ptr i8) (ptr i8) i32] (-> i32))
+(extern setenv :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) i32] (-> i32))
 
-(extern getcwd :cc (cc/C) [(ptr i8) u64] (-> (ptr i8)))
+(extern getcwd :cc (cc/NativeCc::C) [(ptr i8) u64] (-> (ptr i8)))
 
-(extern chmod :cc (cc/C) [(ptr i8) u16] (-> i32))
+(extern chmod :cc (cc/NativeCc::C) [(ptr i8) u16] (-> i32))
 
 ;;; A stand-in for the person's shell, so these tests don't depend on their startup
 ;;; files: it writes how it was started to ARGS, then runs the command it was given.
 ;;; The command runs in /tmp, so both paths are absolute.
 (defn fake-shell-dir [] (-> String)
-  (let [(mut b) (StrBuf::new (alloc/malloc-allocator))
+  (let [(mut b) (StringBuilder::new (alloc/malloc-allocator))
         (mut here) (zeroed (array i8 1024))]
     (getcwd (p/cast (ptr i8) (mut here)) (: 1024 u64))
     (push-str! (mut b) (cs/from-cstr (p/cast (ptr i8) (mut here))))
     (push-str! (mut b) "/build/widget-tests")
-    (str b)))
+    (as-str b)))
 
 (defn fake-shell-args [] (-> String)
-  (let [(mut b) (StrBuf::new (alloc/malloc-allocator))]
+  (let [(mut b) (StringBuilder::new (alloc/malloc-allocator))]
     (push-str! (mut b) (fake-shell-dir))
     (push-str! (mut b) "/fake-shell-args")
-    (str b)))
+    (as-str b)))
 
 (defn use-fake-shell! [] (-> void)
-  (let [(mut shell) (StrBuf::new (alloc/malloc-allocator))
-        (mut script) (StrBuf::new (alloc/malloc-allocator))]
+  (let [(mut shell) (StringBuilder::new (alloc/malloc-allocator))
+        (mut script) (StringBuilder::new (alloc/malloc-allocator))]
     (push-str! (mut shell) (fake-shell-dir))
     (push-str! (mut shell) "/fake-shell")
     (push-str! (mut script) "#!/bin/sh\nprintf '%s ' \"$@\" > '")
@@ -1161,11 +1166,11 @@
     (push-str! (mut script) "'\nshift 3\nexec /bin/sh -c \"$1\"\n")
     (assert (try (let [_
                          (try-or! (fs/write-file (alloc/malloc-allocator)
-                                                 (str shell)
-                                                 (str script))
+                                                 (as-str shell)
+                                                 (as-str script))
                                   false)]
                    true)))
-    (let [path (cs/to-cstr (alloc/malloc-allocator) (str shell))]
+    (let [path (cs/to-cstr (alloc/malloc-allocator) (as-str shell))]
       (chmod path (: 493 u16))
       (setenv c"SHELL" path 1))
     (do)))

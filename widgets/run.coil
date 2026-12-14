@@ -1,8 +1,8 @@
 (module widgets.run)
 (import "coil.alloc" :as alloc)
-(import "coil.os" :as os)
+(import "coil.libc" :as libc)
 (import "coil.primitive" :as p)
-(import "coil.str" :as str)
+(import "coil.string" :as str)
 (import "coil.arraylist" :use *)
 (import "coil.serde" :use *)
 (import "coil.serde.derive" :use *)
@@ -195,7 +195,7 @@
 
 ;;; The person's shell, from $SHELL, or zsh, macOS's default, without one.
 (defn user-shell [] (-> String)
-  (let [value (os/getenv c"SHELL")]
+  (let [value (libc/getenv c"SHELL")]
     (if (or (= (p/cast i64 value) 0) (= (load value) (: 0 i8)))
         "/bin/zsh"
         (str/from-cstr value))))

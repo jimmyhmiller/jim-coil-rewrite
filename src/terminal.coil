@@ -857,17 +857,17 @@
 
 ;;; ---- keyboard layout ----
 
-(extern TISCopyCurrentKeyboardInputSource :cc (cc/C) [] (-> (ptr i8)))
+(extern TISCopyCurrentKeyboardInputSource :cc (cc/NativeCc::C) [] (-> (ptr i8)))
 
 (extern TISGetInputSourceProperty
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8)]
         (-> (ptr i8)))
 
-(extern CFRelease :cc (cc/C) [(ptr i8)] (-> void))
+(extern CFRelease :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern dlsym :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern dlsym :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
 
 (const RTLD-DEFAULT -2)
 
@@ -1198,7 +1198,7 @@
 ;;; What is dropped arrives as the text a shell needs, as Ghostty's own app does it:
 ;;; files as escaped paths, so an agent or command in the terminal can open them.
 
-(extern NSTemporaryDirectory :cc (cc/C) [] (-> (ptr i8)))
+(extern NSTemporaryDirectory :cc (cc/NativeCc::C) [] (-> (ptr i8)))
 
 ;;; The view dropped onto since last asked, so the canvas can focus its pane.
 (defn dropped-cell [] (-> (ptr (ptr i8)))

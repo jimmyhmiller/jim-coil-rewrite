@@ -131,111 +131,147 @@
 ;;; ghostty_clipboard_request_e
 (const CLIPBOARD-REQUEST-PASTE (: 0 i32))
 
-(extern ghostty_init :cc (cc/C) [u64 (ptr (ptr i8))] (-> i32))
+(extern ghostty_init :cc (cc/NativeCc::C) [u64 (ptr (ptr i8))] (-> i32))
 
-(extern ghostty_config_new :cc (cc/C) [] (-> (ptr i8)))
+(extern ghostty_config_new :cc (cc/NativeCc::C) [] (-> (ptr i8)))
 
-(extern ghostty_config_free :cc (cc/C) [(ptr i8)] (-> void))
+(extern ghostty_config_free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern ghostty_config_load_file :cc (cc/C) [(ptr i8) (ptr i8)] (-> void))
+(extern ghostty_config_load_file
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8)]
+        (-> void))
 
-(extern ghostty_config_finalize :cc (cc/C) [(ptr i8)] (-> void))
+(extern ghostty_config_finalize :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern ghostty_app_new :cc (cc/C) [(ptr Runtime) (ptr i8)] (-> (ptr i8)))
+(extern ghostty_app_new
+        :cc
+        (cc/NativeCc::C)
+        [(ptr Runtime) (ptr i8)]
+        (-> (ptr i8)))
 
-(extern ghostty_app_free :cc (cc/C) [(ptr i8)] (-> void))
+(extern ghostty_app_free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern ghostty_app_tick :cc (cc/C) [(ptr i8)] (-> void))
+(extern ghostty_app_tick :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern ghostty_app_set_focus :cc (cc/C) [(ptr i8) bool] (-> void))
+(extern ghostty_app_set_focus :cc (cc/NativeCc::C) [(ptr i8) bool] (-> void))
 
-(extern ghostty_surface_config_new :cc (cc/C) [] (-> SurfaceConfig))
+(extern ghostty_surface_config_new :cc (cc/NativeCc::C) [] (-> SurfaceConfig))
 
 (extern ghostty_surface_new
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr SurfaceConfig)]
         (-> (ptr i8)))
 
-(extern ghostty_surface_free :cc (cc/C) [(ptr i8)] (-> void))
+(extern ghostty_surface_free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern ghostty_surface_set_size :cc (cc/C) [(ptr i8) u32 u32] (-> void))
+(extern ghostty_surface_set_size
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) u32 u32]
+        (-> void))
 
 (extern ghostty_surface_set_content_scale
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) f64 f64]
         (-> void))
 
-(extern ghostty_surface_set_focus :cc (cc/C) [(ptr i8) bool] (-> void))
+(extern ghostty_surface_set_focus
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) bool]
+        (-> void))
 
-(extern ghostty_surface_set_occlusion :cc (cc/C) [(ptr i8) bool] (-> void))
+(extern ghostty_surface_set_occlusion
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) bool]
+        (-> void))
 
-(extern ghostty_surface_key :cc (cc/C) [(ptr i8) Key] (-> bool))
+(extern ghostty_surface_key :cc (cc/NativeCc::C) [(ptr i8) Key] (-> bool))
 
 (extern ghostty_surface_key_translation_mods
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) i32]
         (-> i32))
 
 (extern ghostty_surface_key_is_binding
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) Key (ptr i32)]
         (-> bool))
 
-(extern ghostty_surface_text :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> void))
+(extern ghostty_surface_text
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) u64]
+        (-> void))
 
-(extern ghostty_surface_revisable :cc (cc/C) [(ptr i8)] (-> bool))
+(extern ghostty_surface_revisable :cc (cc/NativeCc::C) [(ptr i8)] (-> bool))
 
-(extern ghostty_surface_preedit :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> void))
+(extern ghostty_surface_preedit
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) u64]
+        (-> void))
 
-(extern ghostty_surface_mouse_pos :cc (cc/C) [(ptr i8) f64 f64 i32] (-> void))
+(extern ghostty_surface_mouse_pos
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) f64 f64 i32]
+        (-> void))
 
 (extern ghostty_surface_mouse_button
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) i32 i32 i32]
         (-> bool))
 
 (extern ghostty_surface_mouse_scroll
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) f64 f64 i32]
         (-> void))
 
 (extern ghostty_surface_ime_point
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr f64) (ptr f64) (ptr f64) (ptr f64)]
         (-> void))
 
 (extern ghostty_surface_binding_action
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8) u64]
         (-> bool))
 
 (extern ghostty_surface_complete_clipboard_request
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr ClipboardComplete) (ptr i8)]
         (-> void))
 
 (extern ghostty_surface_deny_clipboard_request
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8)]
         (-> void))
 
-(extern ghostty_surface_process_exited :cc (cc/C) [(ptr i8)] (-> bool))
+(extern ghostty_surface_process_exited
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8)]
+        (-> bool))
 
-(extern ghostty_surface_userdata :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern ghostty_surface_userdata :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
 (extern ghostty_surface_new_session
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr SurfaceConfig) i32 u32 u32]
         (-> (ptr i8)))
 
@@ -261,25 +297,25 @@
 
 (extern ghostty_surface_image_at_mouse
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr ImageBox)]
         (-> bool))
 
 (extern ghostty_surface_image_box
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) u32 (ptr ImageBox)]
         (-> bool))
 
 (extern ghostty_surface_image_pixels
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) u32 u64 (ptr ImagePixels)]
         (-> bool))
 
 (extern ghostty_surface_image_pixels_free
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr ImagePixels)]
         (-> void))
 
@@ -292,14 +328,18 @@
 
 (extern ghostty_surface_read_text
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) TextSelection (ptr Text)]
         (-> bool))
 
-(extern ghostty_surface_free_text :cc (cc/C) [(ptr i8) (ptr Text)] (-> void))
+(extern ghostty_surface_free_text
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr Text)]
+        (-> void))
 
 (extern ghostty_surface_text_around_image
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr ImageBox) u32 u32 (ptr Text)]
         (-> bool))

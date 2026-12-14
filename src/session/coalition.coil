@@ -14,13 +14,17 @@
 
 ;;; Registers this process with LaunchServices to give it a process serial number. Being
 ;;; outside any bundle's Contents/MacOS, it registers as a background-only app of its own.
-(extern GetCurrentProcess :cc (cc/C) [(ptr ProcessSerialNumber)] (-> i32))
+(extern GetCurrentProcess
+        :cc
+        (cc/NativeCc::C)
+        [(ptr ProcessSerialNumber)]
+        (-> i32))
 
-(extern read :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
+(extern read :cc (cc/NativeCc::C) [i32 (ptr i8) isize] (-> isize))
 
-(extern write :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
+(extern write :cc (cc/NativeCc::C) [i32 (ptr i8) isize] (-> isize))
 
-(extern close :cc (cc/C) [i32] (-> i32))
+(extern close :cc (cc/NativeCc::C) [i32] (-> i32))
 
 (const EINTR 4)
 

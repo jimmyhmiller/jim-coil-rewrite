@@ -7,7 +7,7 @@
 (import "coil.os" :as os)
 (import "coil.primitive" :as p)
 (import "coil.slice" :use *)
-(import "coil.str" :as str)
+(import "coil.string" :as str)
 (import "jim.jimc.git" :as git)
 (import "jim.jimc.line" :use *)
 (import "jim.jimc.review" :as review)
@@ -18,9 +18,9 @@
 ;;; into one JSON request on the app's socket and prints the JSON reply. What a command
 ;;; means is the app's business, in src/main.coil; this only knows how to spell it.
 
-(extern getenv :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern getenv :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern getcwd :cc (cc/C) [(ptr i8) u64] (-> (ptr i8)))
+(extern getcwd :cc (cc/NativeCc::C) [(ptr i8) u64] (-> (ptr i8)))
 
 (const USAGE-EXIT 2)
 

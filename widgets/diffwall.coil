@@ -25,7 +25,7 @@
 ;;; the threads in files, and tells the tiles which changed, so a hundred tiles
 ;;; never mean a hundred git processes. The wall stays current: changed files update in place, new ones get a tile in the shortest
 ;;; column, and tiles of files with nothing left to review close.
-(extern mkdir :cc (cc/C) [(ptr i8) u16] (-> i32))
+(extern mkdir :cc (cc/NativeCc::C) [(ptr i8) u16] (-> i32))
 
 ;;; One tile: what it shows, its file's numbers, and where the wall last put it.
 ;;; Someone may have moved it since; a live update leaves it where it is.
@@ -884,7 +884,8 @@
     (do)))
 
 (defn now-ms [] (-> i64)
-  (try (let [v (try-or! (time/wall-now-ms) 0)] v)))
+  (let [t (time/SystemTime::now)]
+    (+ (* (.sec t) 1000) (/ (.nsec t) 1000000))))
 
 (defn fresh-state [(spec (ptr wall/Spec))] (-> State)
   (State

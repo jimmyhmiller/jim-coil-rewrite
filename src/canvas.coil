@@ -573,9 +573,9 @@
 
 (extern class_getMethodImplementation
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8)]
-        (-> (fnptr (cc/C) [(ptr i8) (ptr i8) Point] (ptr i8))))
+        (-> (fnptr (cc/NativeCc::C) [(ptr i8) (ptr i8) Point] (ptr i8))))
 
 ;;; NSView's hitTest:, except that a pinned pane isn't there for the pointer, which
 ;;; reaches whatever is behind it, unless it is over its terminal or over something its

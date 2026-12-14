@@ -30,55 +30,79 @@
    (m43 f64)
    (m44 f64)])
 
-(extern CATransform3DMakeTranslation :cc (cc/C) [f64 f64 f64] (-> Transform))
+(extern CATransform3DMakeTranslation
+        :cc
+        (cc/NativeCc::C)
+        [f64 f64 f64]
+        (-> Transform))
 
 (extern CATransform3DRotate
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [Transform f64 f64 f64 f64]
         (-> Transform))
 
-(extern CATransform3DMakeScale :cc (cc/C) [f64 f64 f64] (-> Transform))
+(extern CATransform3DMakeScale
+        :cc
+        (cc/NativeCc::C)
+        [f64 f64 f64]
+        (-> Transform))
 
-(extern CATransform3DScale :cc (cc/C) [Transform f64 f64 f64] (-> Transform))
+(extern CATransform3DScale
+        :cc
+        (cc/NativeCc::C)
+        [Transform f64 f64 f64]
+        (-> Transform))
 
-(extern CATransform3DConcat :cc (cc/C) [Transform Transform] (-> Transform))
+(extern CATransform3DConcat
+        :cc
+        (cc/NativeCc::C)
+        [Transform Transform]
+        (-> Transform))
 
-(extern CATransform3DInvert :cc (cc/C) [Transform] (-> Transform))
+(extern CATransform3DInvert :cc (cc/NativeCc::C) [Transform] (-> Transform))
 
-(extern CACurrentMediaTime :cc (cc/C) [] (-> f64))
+(extern CACurrentMediaTime :cc (cc/NativeCc::C) [] (-> f64))
 
-(extern objc_allocateClassPair :cc (cc/C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+(extern objc_allocateClassPair
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) u64]
+        (-> (ptr i8)))
 
-(extern objc_registerClassPair :cc (cc/C) [(ptr i8)] (-> void))
+(extern objc_registerClassPair :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
 (extern class_addMethod
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8) (ptr i8) (ptr i8)]
         (-> bool))
 
-(extern class_addProtocol :cc (cc/C) [(ptr i8) (ptr i8)] (-> i8))
+(extern class_addProtocol :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i8))
 
-(extern objc_getProtocol :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern objc_getProtocol :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
 (extern objc_setAssociatedObject
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [(ptr i8) (ptr i8) (ptr i8) u64]
         (-> void))
 
-(extern objc_getAssociatedObject :cc (cc/C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+(extern objc_getAssociatedObject
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8)]
+        (-> (ptr i8)))
 
-(extern strlen :cc (cc/C) [(ptr i8)] (-> u64))
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> u64))
 
-(extern strcmp :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern strcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern printf :cc (cc/C) [(ptr i8) ...] (-> i32))
+(extern printf :cc (cc/NativeCc::C) [(ptr i8) ...] (-> i32))
 
-(extern getenv :cc (cc/C) [(ptr i8)] (-> (ptr i8)))
+(extern getenv :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
 
-(extern setenv :cc (cc/C) [(ptr i8) (ptr i8) i32] (-> i32))
+(extern setenv :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) i32] (-> i32))
 
 (defn nil [] (-> (ptr i8))
   (p/cast (ptr i8) 0))
@@ -212,7 +236,7 @@
 
 (extern CATransform3DTranslate
         :cc
-        (cc/C)
+        (cc/NativeCc::C)
         [Transform f64 f64 f64]
         (-> Transform))
 

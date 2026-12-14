@@ -125,7 +125,8 @@
         :else "."))
 
 (defn now-ms [] (-> i64)
-  (try (let [v (try-or! (time/wall-now-ms) 0)] v)))
+  (let [t (time/SystemTime::now)]
+    (+ (* (.sec t) 1000) (/ (.nsec t) 1000000))))
 
 (defn tile? [(s (ptr Diff))] (-> bool)
   (= (.source (.state s)) TILE))

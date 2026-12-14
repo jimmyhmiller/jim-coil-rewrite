@@ -4,7 +4,7 @@
 (import "coil.slice" :use *)
 (import "coil.atomic" :as atomic)
 (import "coil.thread" :as thread)
-(import "coil.os" :as os)
+(import "coil.libc" :as libc)
 
 ;;; Calls into widget code that come back to Jim when the widget crashes, instead
 ;;; of ending the process.
@@ -72,40 +72,44 @@
 ;;; CLOCK_UPTIME_RAW
 (const UPTIME-CLOCK 8)
 
-(extern sigaction :cc (cc/C) [i32 (ptr i8) (ptr i8)] (-> i32))
+(extern sigaction :cc (cc/NativeCc::C) [i32 (ptr i8) (ptr i8)] (-> i32))
 
-(extern sigaltstack :cc (cc/C) [(ptr i8) (ptr i8)] (-> i32))
+(extern sigaltstack :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
-(extern sigsetjmp :cc (cc/C) [(ptr u8) i32] (-> i32))
+(extern sigsetjmp :cc (cc/NativeCc::C) [(ptr u8) i32] (-> i32))
 
-(extern siglongjmp :cc (cc/C) [(ptr u8) i32] (-> void))
+(extern siglongjmp :cc (cc/NativeCc::C) [(ptr u8) i32] (-> void))
 
-(extern raise :cc (cc/C) [i32] (-> i32))
+(extern raise :cc (cc/NativeCc::C) [i32] (-> i32))
 
-(extern pthread_self :cc (cc/C) [] (-> (ptr i8)))
+(extern pthread_self :cc (cc/NativeCc::C) [] (-> (ptr i8)))
 
 (defn self-thread [] (-> i64)
   (p/cast i64 (pthread_self)))
 
-(extern pthread_kill :cc (cc/C) [(ptr i8) i32] (-> i32))
+(extern pthread_kill :cc (cc/NativeCc::C) [(ptr i8) i32] (-> i32))
 
-(extern usleep :cc (cc/C) [u32] (-> i32))
+(extern usleep :cc (cc/NativeCc::C) [u32] (-> i32))
 
-(extern clock_gettime_nsec_np :cc (cc/C) [u32] (-> u64))
+(extern clock_gettime_nsec_np :cc (cc/NativeCc::C) [u32] (-> u64))
 
-(extern malloc :cc (cc/C) [isize] (-> (ptr i8)))
+(extern malloc :cc (cc/NativeCc::C) [isize] (-> (ptr i8)))
 
-(extern write :cc (cc/C) [i32 (ptr i8) isize] (-> isize))
+(extern write :cc (cc/NativeCc::C) [i32 (ptr i8) isize] (-> isize))
 
-(extern close :cc (cc/C) [i32] (-> i32))
+(extern close :cc (cc/NativeCc::C) [i32] (-> i32))
 
-(extern _dyld_register_func_for_add_image :cc (cc/C) [(ptr i8)] (-> void))
+(extern _dyld_register_func_for_add_image
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8)]
+        (-> void))
 
-(extern _dyld_image_count :cc (cc/C) [] (-> u32))
+(extern _dyld_image_count :cc (cc/NativeCc::C) [] (-> u32))
 
-(extern _dyld_get_image_header :cc (cc/C) [u32] (-> (ptr u8)))
+(extern _dyld_get_image_header :cc (cc/NativeCc::C) [u32] (-> (ptr u8)))
 
-(extern _dyld_get_image_vmaddr_slide :cc (cc/C) [u32] (-> i64))
+(extern _dyld_get_image_vmaddr_slide :cc (cc/NativeCc::C) [u32] (-> i64))
 
 ;;; ---- state -------------------------------------------------------------------
 
@@ -324,9 +328,9 @@
         path (p/cast (ptr u8) (field st marker))]
     (when (and (!= (p/cast i64 g) 0) (!= (load path) (: 0 u8)))
       (let [fd
-              (os/open (p/cast (ptr i8) path)
-                       (p/cast i32 MARKER-FLAGS)
-                       (: 384 i32))]
+              (libc/open (p/cast (ptr i8) path)
+                         (p/cast i32 MARKER-FLAGS)
+                         (: 384 i32))]
         (when (>= fd (: 0 i32))
           (write fd
                  (p/cast (ptr i8) (.name g))
@@ -351,13 +355,13 @@
         address (p/cast i64 handler)]
     (cond
       (and (!= (& flags (p/cast i32 SA-SIGINFO)) (: 0 i32)) (!= address 0))
-      (call-ptr (p/cast (fnptr (cc/C) [i32 (ptr u8) (ptr u8)] void)
+      (call-ptr (p/cast (fnptr (cc/NativeCc::C) [i32 (ptr u8) (ptr u8)] void)
                         handler)
                 sig
                 info
                 context)
       (and (= (& flags (p/cast i32 SA-SIGINFO)) (: 0 i32)) (> address 1))
-      (call-ptr (p/cast (fnptr (cc/C) [i32] void) handler) sig)
+      (call-ptr (p/cast (fnptr (cc/NativeCc::C) [i32] void) handler) sig)
       :else
       (do
         ; Restore the default. A fault then happens again as the instruction
@@ -497,7 +501,7 @@
         (do
           ; the signal handler reads CELL: G is current only once ENV holds the jump
           (p/volatile-store! cell g)
-          (call-ptr (p/cast (fnptr (cc/C) [(ptr i8)] void) f) arg)
+          (call-ptr (p/cast (fnptr (cc/NativeCc::C) [(ptr i8)] void) f) arg)
           0))))
 
 ;;; Run F, a C function taking one pointer, with ARG, on behalf of the widget NAME.

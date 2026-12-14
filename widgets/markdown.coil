@@ -82,7 +82,7 @@
   (let [(mut count) 0
         (mut i) 0]
     (while (<= (+ (load i) (len marker)) (len s))
-      (if (= (String::sub s (load i) (+ (load i) (len marker))) marker)
+      (if (String::starts-with-at? s (load i) marker)
           (do
             (set! count (+ (load count) 1))
             (set! i (+ (load i) (len marker))))
@@ -92,8 +92,7 @@
         (do
           (set! i 0)
           (while (< (load i) (len s))
-            (if (and (<= (+ (load i) (len marker)) (len s))
-                     (= (String::sub s (load i) (+ (load i) (len marker))) marker))
+            (if (String::starts-with-at? s (load i) marker)
                 (set! i (+ (load i) (len marker)))
                 (do
                   (text/push-byte! out (get s (load i)))
