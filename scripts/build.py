@@ -18,6 +18,11 @@ subprocess.run([sys.executable, 'scripts/widget_cache.py'], cwd=ROOT, check=True
 # Jim's icon (assets/PROVENANCE).
 (APP / 'Contents/Resources').mkdir(exist_ok=True)
 shutil.copy2(ROOT / 'assets/icon.icns', APP / 'Contents/Resources/icon.icns')
+# Jim's shell integration, beside Ghostty's resources, where the session service looks
+# for it (src/session/server.coil). The release copies build/ghostty/share whole.
+SHELL_INTEGRATION = ROOT / 'build/ghostty/share/jim'
+shutil.rmtree(SHELL_INTEGRATION, ignore_errors=True)
+shutil.copytree(ROOT / 'shell-integration', SHELL_INTEGRATION)
 with (APP / 'Contents/Info.plist').open('wb') as f:
     plistlib.dump({'CFBundleIdentifier': 'dev.jim.coil', 'CFBundleName': 'Jim Coil',
         'CFBundleExecutable': 'jim-coil', 'CFBundleIconFile': 'icon', 'CFBundlePackageType': 'APPL',

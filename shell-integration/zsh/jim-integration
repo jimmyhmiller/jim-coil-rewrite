@@ -1,0 +1,107 @@
+# Jim's integration for an interactive zsh, read by .zshenv beside this file.
+
+# ssh: give the remote end a TERM it knows.
+#
+# Jim's terminals set TERM=xterm-ghostty, and ssh passes TERM on. A host without that
+# terminfo entry cannot drive the terminal: zsh there cannot move the cursor, so a
+# backspace leaves the deleted characters on screen. Before an interactive session, this
+# installs the entry on the host, in ~/.terminfo with tic, and keeps xterm-ghostty. When
+# that fails it sends TERM=xterm-256color instead, which almost every host knows.
+#
+# Hosts that have the entry are remembered, with the entry's checksum, in
+# ~/Library/Application Support/JimCoil/ssh-terminfo, so each is set up once.
+function ssh() {
+    'builtin' 'emulate' -L zsh
+    if [[ "$TERM" != xterm-ghostty ]]; then
+        'builtin' 'command' ssh "$@"
+        return
+    fi
+
+    # Read the command line as ssh does: options, then the destination, then a remote
+    # command. `connect` is the options and the destination, without -t, which the
+    # install must not have: its input is the terminfo source, not a terminal.
+    local -a connect
+    local arg flags kept dest="" plain=1 i=1 j c
+    while (( i <= $# )); do
+        arg="${@[i]}"
+        if [[ "$arg" == -- ]]; then
+            (( i++ ))
+            break
+        fi
+        [[ "$arg" == -?* ]] || break
+        flags="${arg[2,-1]}"
+        kept="-"
+        for (( j = 1; j <= $#flags; j++ )); do
+            c="${flags[j]}"
+            if [[ "$c" == [BbcDEeFIiJLlmOoPpQRSWw] ]]; then
+                # Takes a value: the rest of this word, or the next one.
+                # -O, -Q and -W open no terminal session.
+                [[ "$c" == [OQW] ]] && plain=0
+                kept+="${flags[j,-1]}"
+                connect+=("$kept")
+                kept=""
+                if (( j == $#flags )); then
+                    (( i++ ))
+                    (( i <= $# )) && connect+=("${@[i]}")
+                fi
+                break
+            fi
+            # -G, -V, -N, -T and -f open no terminal session either.
+            [[ "$c" == [GVNTf] ]] && plain=0
+            [[ "$c" == t ]] || kept+="$c"
+        done
+        [[ -n "$kept" && "$kept" != - ]] && connect+=("$kept")
+        (( i++ ))
+    done
+    (( i <= $# )) && dest="${@[i]}"
+    connect+=(-- "$dest")
+
+    if (( ! plain )) || [[ -z "$dest" || ! -t 0 || ! -t 1 ]]; then
+        TERM=xterm-256color 'builtin' 'command' ssh "$@"
+        return
+    fi
+
+    local term=xterm-256color source="" sum="" key="" user="" host="" port="" line
+    local cache="$HOME/Library/Application Support/JimCoil/ssh-terminfo"
+    if ! source="$('builtin' 'command' infocmp -x xterm-ghostty 2>/dev/null)"; then
+        print -ru2 -- "jim: no local xterm-ghostty terminfo to install; using TERM=xterm-256color"
+    else
+        sum="${$(print -rn -- "$source" | 'builtin' 'command' cksum)%% *}"
+        for line in "${(@f)$('builtin' 'command' ssh -G "${connect[@]}" 2>/dev/null)}"; do
+            case "$line" in
+                (user\ *) user="${line#user }" ;;
+                (hostname\ *) host="${line#hostname }" ;;
+                (port\ *) port="${line#port }" ;;
+            esac
+        done
+        if [[ -z "$user" || -z "$host" ]]; then
+            print -ru2 -- "jim: ssh -G did not name the host for $dest; using TERM=xterm-256color"
+        else
+            key="$user@$host"
+            if [[ -n "$port" && "$port" != 22 ]]; then
+                [[ "$host" == *:* ]] && key="$user@[$host]:$port" || key="$key:$port"
+            fi
+            local -a known
+            [[ -r "$cache" ]] && known=("${(@f)$(<"$cache")}")
+            if (( ${known[(Ie)$sum $key]} )); then
+                term=xterm-ghostty
+            else
+                print -ru2 -- "jim: installing xterm-ghostty terminfo on $key..."
+                if print -rn -- "$source" | 'builtin' 'command' ssh -T "${connect[@]}" \
+                    'command -v tic >/dev/null 2>&1 || exit 1
+mkdir -p ~/.terminfo 2>/dev/null && tic -x - 2>/dev/null && exit 0
+exit 1' >/dev/null 2>&1; then
+                    term=xterm-ghostty
+                    # One line a host: drop an entry for an older terminfo.
+                    known=("${(@)known:#* $key}")
+                    known+=("$sum $key")
+                    'builtin' 'command' mkdir -p -- "${cache:h}" &&
+                        print -rl -- "${(@)known:#}" >| "$cache"
+                else
+                    print -ru2 -- "jim: could not install xterm-ghostty terminfo on $key; using TERM=xterm-256color"
+                fi
+            fi
+        fi
+    fi
+    TERM="$term" 'builtin' 'command' ssh "$@"
+}

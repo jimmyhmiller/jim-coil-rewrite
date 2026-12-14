@@ -132,6 +132,19 @@ once replay ends, so a running TUI is not resized unless the size really changed
 Replay is exact for the retained stream, not a model snapshot. Reboot recovery and
 graphics referencing vanished files require further work.
 
+## The shell's TERM over ssh
+
+The service starts each shell with `TERM=xterm-ghostty` and `TERMINFO` pointing at the
+pinned Ghostty's terminfo. ssh passes TERM on, and a host without that entry cannot drive
+the terminal: zsh there cannot move the cursor, so a backspace leaves the deleted text on
+screen. For a zsh, the service points `ZDOTDIR` at Jim's integration
+(`shell-integration/zsh`, which the build copies to `build/ghostty/share/jim/zsh`); its
+`.zshenv` puts `ZDOTDIR` back, keeping a user's own in `JIM_ZSH_ZDOTDIR` meanwhile, reads
+the user's `.zshenv`, and gives an interactive shell an `ssh` function. Before an
+interactive session that function installs the entry on the host with `tic` into
+`~/.terminfo`, remembering the host in `~/Library/Application Support/JimCoil/ssh-terminfo`,
+or sends `TERM=xterm-256color` when the install fails. Other shells start without it.
+
 ## Asking for attention
 
 A terminal asks for attention by ringing the bell or by sending a desktop notification,
