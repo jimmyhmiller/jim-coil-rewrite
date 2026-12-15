@@ -107,7 +107,7 @@
             (if (< open 0)
                 (do (text/push-str! out r) (break))
                 (let [(mut lb) -1]
-                  (for [k 0 open]
+                  (for [k (range 0 open)]
                     (when (= (get r k) (: 91 u8)) (set! lb k) 0))
                   (if (< (load lb) 0)
                       (do
@@ -192,7 +192,7 @@
                    (= c0 (: 95 u8))))
       (set! ok false)
       0)
-    (for [i 0 (len t)]
+    (for [i (range 0 (len t))]
       (let [c (get t i)]
         (cond (= c c0) (set! count (+ (load count) 1))
               (= c (: 32 u8)) 0
@@ -202,7 +202,7 @@
 (defn table-separator? [(s String)] (-> bool)
   (let [t (text/trim s)
         (mut ok) (and (> (len t) 0) (text/contains? t "-"))]
-    (for [i 0 (len t)]
+    (for [i (range 0 (len t))]
       (let [c (p/cast i64 (get t i))]
         (when (not (or (= c 124) (= c 58) (= c 45) (= c 32))) (set! ok false) 0)))
     (load ok)))
@@ -237,7 +237,7 @@
         t (if (text/ends-with? t1 "|") (String::sub t1 0 (- (len t1) 1)) t1)
         (mut start) 0]
     (clear! (mut cells))
-    (for [i 0 (+ (len t) 1)]
+    (for [i (range 0 (+ (len t) 1))]
       (when (or (= i (len t)) (= (get t i) (: 124 u8)))
         (let [at (len (load out))]
           (clean-inline (text/trim (String::sub t (load start) i)) out)
@@ -300,13 +300,13 @@
     (set! columns (len cells))
     (table! ui (load columns) 0.0)
     (border! ui 0x2c323c)
-    (for [row first last]
+    (for [row (range first last)]
       (when (!= row (+ first 1))
         (clear! (mut out))
         (row-cells (text/span-text doc (get (load lines) row))
                    (mut out)
                    (mut cells))
-        (for [c 0 (load columns)]
+        (for [c (range 0 (load columns))]
           (vstack! ui 0.0 0.0)
           (pad! ui 5.0 10.0 5.0 10.0)
           (bg! ui

@@ -106,7 +106,7 @@
 
 (defn one-of? [(word String) (words (slice String))] (-> bool)
   (let [(mut found) false]
-    (for [i 0 (len words)]
+    (for [i (range 0 (len words))]
       (when (= word (get words i)) (set! found true) 0))
     (load found)))
 
@@ -452,7 +452,7 @@
 
 (defn all-caps? [(w String)] (-> bool)
   (let [(mut ok) (> (len w) 1)]
-    (for [i 0 (len w)]
+    (for [i (range 0 (len w))]
       (let [c (p/cast i64 (get w i))]
         (when (not (or (upper? c) (digit? c) (= c 95))) (set! ok false) 0)))
     (load ok)))

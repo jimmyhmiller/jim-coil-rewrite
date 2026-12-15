@@ -16,7 +16,7 @@
 (defn find [(records (ptr i8)) (wanted i64)] (-> (ptr i8))
   (let [(mut result) (nil)]
     (do
-      (for [i 0 (s/count records)]
+      (for [i (range 0 (s/count records))]
         (if (= (id (s/at records i)) wanted) (set! result (s/at records i)) 0))
       (load result))))
 
@@ -50,7 +50,7 @@
             (hidden? pr selected))
         (do
           (s/put! pr c"active" (s/number 0.0))
-          (for [i 0 (s/count (list root))]
+          (for [i (range 0 (s/count (list root)))]
             (let [candidate (id (s/at (list root) i))]
               (if (and (= (active root) 0) (not (hidden? pr candidate)))
                   (select! root candidate)
@@ -88,7 +88,7 @@
               c"directory"
               (msg (ptr i8) (ns c"~") (sel c"stringByExpandingTildeInPath") []))
       (s/add! (list root) record)
-      (for [i 0 (s/count (profiles root))]
+      (for [i (range 0 (s/count (profiles root)))]
         (let [pr (s/at (profiles root) i)]
           (if (!= (id pr) (id (profile root)))
               (s/add! (s/get pr c"hidden") (s/number (p/cast f64 next)))
@@ -102,7 +102,7 @@
         old (profile root)
         hidden (s/array)]
     (do
-      (for [i 0 (s/count (s/get old c"hidden"))]
+      (for [i (range 0 (s/count (s/get old c"hidden")))]
         (s/add! hidden (s/at (s/get old c"hidden") i)))
       (s/put! record c"id" (s/number (p/cast f64 next)))
       (s/put! record c"name" name)
@@ -131,7 +131,7 @@
            (sel c"removeObject:")
            [(ptr i8)]
            (find (list root) wanted))
-      (for [i 0 (s/count (profiles root))]
+      (for [i (range 0 (s/count (profiles root)))]
         (let [pr (s/at (profiles root) i)]
           (do
             (msg i64
@@ -180,9 +180,9 @@
                (s/numeric? root c"next_id"))
         seen (s/array)]
     (do
-      (for [group 0 2]
+      (for [group (range 0 2)]
         (let [records (if (= group 0) (list root) (profiles root))]
-          (for [i 0 (s/count records)]
+          (for [i (range 0 (s/count records))]
             (let [r (s/at records i)
                   number (s/get r c"id")]
               (do
@@ -217,7 +217,7 @@
         (do
           (if (> (s/count old) 0)
               (do
-                (for [i 0 (s/count old)]
+                (for [i (range 0 (s/count old))]
                   (let [record
                           (new-project! root
                                         (ns (cond
@@ -236,7 +236,7 @@
   (let [(mut at) 0
         (mut found) 0]
     (do
-      (for [i 0 (s/count (list root))]
+      (for [i (range 0 (s/count (list root)))]
         (let [record (s/at (list root) i)]
           (if (not (hidden? (profile root) (id record)))
               (do

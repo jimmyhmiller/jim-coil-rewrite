@@ -28,7 +28,7 @@
 (defn listed? [(list String) (word String)] (-> bool)
   (let [(mut start) 0
         (mut found) false]
-    (for [i 0 (+ (len list) 1)]
+    (for [i (range 0 (+ (len list) 1))]
       (when (or (= i (len list)) (= (get list i) (: 32 u8)))
         (when (= (String::sub list (load start) i) word) (set! found true))
         (set! start (+ i 1))))
@@ -81,7 +81,7 @@
 
 (defn flag-at [(line (ptr Parsed)) (name String)] (-> i64)
   (let [(mut found) -1]
-    (for [i 0 (len (.flags line))]
+    (for [i (range 0 (len (.flags line)))]
       (when (= (.name (get (.flags line) i)) name) (set! found i)))
     (load found)))
 
@@ -104,7 +104,7 @@
               (String::sub text 1 (len text))
               text)
         (mut ok) (and (> (len digits) 0) (<= (len digits) 15))]
-    (for [i 0 (len digits)]
+    (for [i (range 0 (len digits))]
       (when (or (< (get digits i) (: 48 u8)) (> (get digits i) (: 57 u8)))
         (set! ok false)))
     (load ok)))
@@ -112,7 +112,7 @@
 (defn integer-of [(text String)] (-> i64)
   (let [negative (and (> (len text) 0) (= (get text 0) (: 45 u8)))
         (mut value) 0]
-    (for [i (if negative 1 0) (len text)]
+    (for [i (range (if negative 1 0) (len text))]
       (set! value
             (+ (* (load value) 10) (p/cast i64 (- (get text i) (: 48 u8))))))
     (if negative (- 0 (load value)) (load value))))

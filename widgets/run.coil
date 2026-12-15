@@ -130,10 +130,10 @@
       (let [at (get (.starts r) (load cut))
             rest (- (len (.log r)) at)
             lines (- (len (.starts r)) (load cut))]
-        (for [i 0 rest]
+        (for [i (range 0 rest)]
           (set! (mut (.log r)) i (get (.log r) (+ at i))))
         (set! (.len (field r log)) rest)
-        (for [i 0 lines]
+        (for [i (range 0 lines)]
           (set! (mut (.starts r)) i (- (get (.starts r) (+ (load cut) i)) at)))
         (set! (.len (field r starts)) lines)
         (set! (.dropped r) (+ (.dropped r) (load cut)))))
@@ -152,7 +152,7 @@
 ;;; carriage return rewriting its line, a backspace taking back a character, tabs as
 ;;; spaces.
 (defn append-output! [(r (ptr Run)) (bytes String)] (-> void)
-  (for [i 0 (len bytes)]
+  (for [i (range 0 (len bytes))]
     (let [b (get bytes i)
           v (cast i64 b)
           state (.escape r)]

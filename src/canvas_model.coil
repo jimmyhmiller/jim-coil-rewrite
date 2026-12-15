@@ -255,7 +255,7 @@
             want-col (p/cast f64 (% cell cols))
             (mut best) -1
             (mut best-d) 0.0]
-        (for [i 0 (* cols (.rows grid))]
+        (for [i (range 0 (* cols (.rows grid)))]
           (when (not (get taken i))
             (let [dr (- (p/cast f64 (/ i cols)) want-row)
                   dc (- (p/cast f64 (% i cols)) want-col)
@@ -282,13 +282,13 @@
         (mut low-y) 0.0
         (mut high-x) 0.0
         (mut high-y) 0.0]
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (let [c (get centers i)]
         (when (or (= i 0) (< (.x c) (load low-x))) (set! low-x (.x c)))
         (when (or (= i 0) (< (.y c) (load low-y))) (set! low-y (.y c)))
         (when (or (= i 0) (> (.x c) (load high-x))) (set! high-x (.x c)))
         (when (or (= i 0) (> (.y c) (load high-y))) (set! high-y (.y c)))))
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (let [c (get centers i)]
         (push! (mut cells) -1)
         (push! (mut wanted)
@@ -297,11 +297,11 @@
                                (max (- (load high-x) (load low-x)) 1.0))
                             (/ (- (.y c) (load low-y))
                                (max (- (load high-y) (load low-y)) 1.0))))))
-    (for [i 0 (* (.cols grid) (.rows grid))]
+    (for [i (range 0 (* (.cols grid) (.rows grid)))]
       (push! (mut taken) false))
-    (for [k 0 n]
+    (for [k (range 0 n)]
       (let [(mut next) -1]
-        (for [i 0 n]
+        (for [i (range 0 n)]
           (when (and (< (get cells i) 0)
                      (or (< (load next) 0)
                          (< (get wanted i) (get wanted (load next)))))

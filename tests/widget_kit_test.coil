@@ -52,9 +52,7 @@ Binary files a/img.png and b/img.png differ
     (let [f (d/file (mut m) 0)
           changed (d/line (mut m) (+ (.lines-at f) 3))
           (mut kinds) 0]
-      (for [k
-            (.runs-at changed)
-            (+ (.runs-at changed) (.runs-len changed))]
+      (for [k (range (.runs-at changed) (+ (.runs-at changed) (.runs-len changed)))]
         (let [r (d/run (mut m) k)
               t (d/text-at (mut m) (.at r) (.len r))]
           (when (and (= (.kind r) hl/KEYWORD) (= t "let"))
@@ -125,9 +123,9 @@ Binary files a/img.png and b/img.png differ
                       "--- a/x.md\n+++ b/x.md\n@@ -1,0 +1,2 @@\n+## Widgets\n+A widget\n")
     (d/highlight-all! (mut m))
     (let [f (d/file (mut m) 0)]
-      (for [k (.lines-at f) (+ (.lines-at f) (.lines-len f))]
+      (for [k (range (.lines-at f) (+ (.lines-at f) (.lines-len f)))]
         (let [l (d/line (mut m) k)]
-          (for [j (.runs-at l) (+ (.runs-at l) (.runs-len l))]
+          (for [j (range (.runs-at l) (+ (.runs-at l) (.runs-len l)))]
             (let [r (d/run (mut m) j)]
               (assert (>= (.at r) (.at l)))
               (assert (<= (+ (.at r) (.len r)) (+ (.at l) (.len l)))))))))

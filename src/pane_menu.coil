@@ -131,7 +131,7 @@
     (when (> (len destinations) 0)
       (let [sub (menu)
             parent (item! m (ns c"Move to project") NONE)]
-        (for [i 0 (len destinations)]
+        (for [i (range 0 (len destinations))]
           (let [d (get destinations i)]
             (push! (mut (.destinations st)) (.project d))
             (item! sub (.name d) (+ MOVE-TAG i))))

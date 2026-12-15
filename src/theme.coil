@@ -124,7 +124,7 @@
 ;;; The line of TEXT that byte OFFSET is on, counting from 1.
 (defn line-of [(text String) (offset i64)] (-> i64)
   (let [(mut line) 1]
-    (for [i 0 (if (< offset (len text)) offset (len text))]
+    (for [i (range 0 (if (< offset (len text)) offset (len text)))]
       (when (= (get text i) (: 10 u8)) (set! line (+ (load line) 1)) 0))
     (load line)))
 

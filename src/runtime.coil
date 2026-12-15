@@ -102,7 +102,7 @@
                from
                (nil))
         (mut ok) (make-dir! to)]
-    (for [i 0 (p/cast i64 (msg u64 entries (sel c"count") []))]
+    (for [i (range 0 (p/cast i64 (msg u64 entries (sel c"count") [])))]
       (let [entry
               (msg (ptr i8)
                    entries

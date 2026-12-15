@@ -107,7 +107,7 @@
         (mut consecutive) 0
         (mut valid) true]
     (do
-      (for [qi 0 (p/cast i64 qn)]
+      (for [qi (range 0 (p/cast i64 qn))]
         (let [ch (msg u16 q (sel c"characterAtIndex:") [u64] (p/cast u64 qi))
               (mut found) false]
           (do

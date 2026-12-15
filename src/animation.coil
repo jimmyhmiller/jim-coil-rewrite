@@ -82,7 +82,7 @@
         (mut t) x
         (mut use-bisection) false]
     (do
-      (for [i 0 8]
+      (for [i (range 0 8)]
         (let [error
                 (- (bezier-coordinate (load t)
                                       (.x1 easing)
@@ -102,7 +102,7 @@
           (let [(mut low) 0.0
                 (mut high) 1.0]
             (do
-              (for [i 0 24]
+              (for [i (range 0 24)]
                 (let [middle (* (+ (load low) (load high)) 0.5)
                       estimate
                         (bezier-coordinate middle

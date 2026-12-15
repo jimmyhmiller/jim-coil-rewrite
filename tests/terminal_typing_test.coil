@@ -55,7 +55,7 @@
   (let [(mut frame) (zeroed (array u8 13))
         bytes (p/cast (ptr u8) (mut frame))
         magic (p/cast u32 transport/MAGIC)]
-    (for [i 0 4]
+    (for [i (range 0 4)]
       (set! (index bytes i) (p/cast u8 (>> magic (p/cast u32 (* 8 (- 3 i)))))))
     (set! (index bytes 7) (p/cast u8 transport/JIM-READY))
     (set! (index bytes 11) (: 1 u8))

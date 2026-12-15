@@ -19,7 +19,7 @@
     (do
       (set! (.count h) 0)
       (set! (.next h) 0)
-      (for [i 0 19] (model/push! (mut h) (sample 16.0)))
+      (for [i (range 0 19)] (model/push! (mut h) (sample 16.0)))
       (model/push! (mut h) (sample 40.0))
       (let [s (model/summarize (mut h))]
         (assert (near? (.p95 s) 16.0))
@@ -36,7 +36,7 @@
       (set! (.count h) 0)
       (set! (.next h) 0)
       (model/push! (mut h) (sample 500.0))
-      (for [i 0 120] (model/push! (mut h) (sample 10.0)))
+      (for [i (range 0 120)] (model/push! (mut h) (sample 10.0)))
       (assert (= (.count h) 120))
       (let [s (model/summarize (mut h))] (assert (near? (.maximum s) 10.0)))
       (let [s (model/summarize (mut h))] (assert (near? (.hz s) 100.0))))))

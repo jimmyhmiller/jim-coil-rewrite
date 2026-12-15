@@ -71,7 +71,7 @@
   (if (= (.runs-len l) 0)
       (mono-text! ui (if (> (.len l) 0) (diff/line-text m l) " ") 12.5 INK)
       (do
-        (for [k (.runs-at l) (+ (.runs-at l) (.runs-len l))]
+        (for [k (range (.runs-at l) (+ (.runs-at l) (.runs-len l)))]
           (let [r (diff/run m k)]
             (mono-text! ui
                         (diff/text-at m (.at r) (.len r))

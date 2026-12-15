@@ -267,7 +267,7 @@
   (let [frame (rect 10.0 20.0 100.0 50.0)
         target (rect 300.0 200.0 50.0 25.0)]
     ; Whether the layer is positioned by its corner or by its center.
-    (for position [(Point :x 10.0 :y 20.0) (Point :x 60.0 :y 45.0)]
+    (for [position [(Point :x 10.0 :y 20.0) (Point :x 60.0 :y 45.0)]]
       (let [t (canvas/carry frame position target 12.0)
             low (carried t position 10.0 20.0)
             high (carried t position 110.0 70.0)]
@@ -312,8 +312,8 @@
                                (Point :x 1000.0 :y 1000.0)]
                               grid)]
     ; Every pane gets a cell of its own.
-    (for [i 0 4]
-      (for [j 0 4]
+    (for [i (range 0 4)]
+      (for [j (range 0 4)]
         (when (!= i j) (assert (!= (get cells i) (get cells j))))))
     (assert (= (get cells 3) 3))
     (free! (mut cells))))

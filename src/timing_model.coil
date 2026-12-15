@@ -41,7 +41,7 @@
         (mut ghostty) 0.0
         (mut overlay) 0.0]
     (do
-      (for [i 0 (.count h)]
+      (for [i (range 0 (.count h))]
         (let [s (load (index (field h samples) i))
               (mut at) i]
           (do

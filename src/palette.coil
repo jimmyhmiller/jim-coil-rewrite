@@ -104,7 +104,7 @@
 (defn render! [] (-> void)
   (let [s (state)]
     (do
-      (for [i 0 10]
+      (for [i (range 0 10)]
         (let [b (load (index (field s buttons) i))
               at (+ i (.offset s))]
           (do
@@ -152,7 +152,7 @@
           (set! (.selected s) 0)
           (set! (.offset s) 0)
           (set! (.scroll-rest s) 0.0)
-          (for [id 0 (actions/count)]
+          (for [id (range 0 (actions/count))]
             (let [score (actions/match-score query id)]
               (if (>= score 0)
                   (let [(mut at) (.count s)]
@@ -297,7 +297,7 @@
     (show!)
     (set! (.prompt (state)) id)
     (set! (.count (state)) 0)
-    (for [i 0 10]
+    (for [i (range 0 10)]
       (msg i64
            (load (index (field (state) buttons) i))
            (sel c"setHidden:")
@@ -428,7 +428,7 @@
            (ns c"Type an action…"))
       (msg i64 (.search s) (sel c"setDelegate:") [(ptr i8)] (.target s))
       (msg i64 root (sel c"addSubview:") [(ptr i8)] (.search s))
-      (for [i 0 10]
+      (for [i (range 0 10)]
         (let [b (controls/button c"" (.target s) (sel c"choose:"))]
           (do
             (set! (index (field s buttons) i) b)

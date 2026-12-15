@@ -182,7 +182,7 @@
     (let [s (remote/listen! (place-path (mut place)))
           client (transport/session-connect (place-path (mut place)))
           (mut big) (ArrayList::new [u8] (alloc/malloc-allocator))]
-      (for [i 0 (+ wire/MAX-REQUEST 2)] (push! (mut big) (: 120 u8)))
+      (for [i (range 0 (+ wire/MAX-REQUEST 2))] (push! (mut big) (: 120 u8)))
       ;; The server hangs up mid-send, once it has seen enough to refuse, and this
       ;; thread must keep pumping it while the socket is full.
       (remote/nonblocking! client)
@@ -216,7 +216,7 @@
     (let [s (remote/listen! (place-path (mut place)))
           client (transport/session-connect (place-path (mut place)))
           (mut big) (ArrayList::new [u8] (alloc/malloc-allocator))]
-      (for [i 0 3000000] (push! (mut big) (: 121 u8)))
+      (for [i (range 0 3000000)] (push! (mut big) (: 121 u8)))
       (send! client "{}\n")
       (remote/answer! s (pumped-request s) (cast String (slice big)))
       (let [(mut reply) (reply-of s client)]

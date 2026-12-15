@@ -16,14 +16,14 @@
 (defn find-id [(r (ptr widgets/Runtime)) (id String)] (-> i64)
   (let [ui (field r ui)
         (mut found) -1]
-    (for [i 0 (len (.nodes (.ui r)))]
+    (for [i (range 0 (len (.nodes (.ui r))))]
       (when (= (api/node-id ui (api/node ui i)) id) (set! found i)))
     (load found)))
 
 (defn has-text? [(r (ptr widgets/Runtime)) (text String)] (-> bool)
   (let [ui (field r ui)
         (mut found) false]
-    (for [i 0 (len (.nodes (.ui r)))]
+    (for [i (range 0 (len (.nodes (.ui r))))]
       (let [n (api/node ui i)]
         (when (and (= (.kind n) api/TEXT) (= (api/node-text ui n) text))
           (set! found true))))
@@ -238,7 +238,7 @@
 
 (defn contains? [(s String) (needle String)] (-> bool)
   (let [(mut found) false]
-    (for [i 0 (+ (- (len s) (len needle)) 1)]
+    (for [i (range 0 (+ (- (len s) (len needle)) 1))]
       (when (= (String::sub s i (+ i (len needle))) needle) (set! found true)))
     (load found)))
 
@@ -502,7 +502,7 @@
 (defn shortcut! [(r (ptr widgets/Runtime)) (key i64) (id String)] (-> void)
   (let [u (field r ui)
         (mut found) false]
-    (for [i 0 (len (.shortcuts (.ui r)))]
+    (for [i (range 0 (len (.shortcuts (.ui r))))]
       (let [sc (get (.shortcuts (.ui r)) i)]
         (when (and (= (.key sc) key) (= (api/shortcut-id u sc) id))
           (set! found true))))
@@ -711,7 +711,7 @@
       (usleep (: 5000 u32))
       (let [q (widgets/requests r)]
         (set! found 0)
-        (for [i 0 (len (.items q))]
+        (for [i (range 0 (len (.items q)))]
           (when (= (.kind (get (.items q) i)) kind)
             (set! found (+ (load found) 1))))))
     (load found)))
@@ -721,7 +721,7 @@
   (let [q (widgets/requests r)
         (mut seen) 0
         (mut out) ""]
-    (for [i 0 (len (.items q))]
+    (for [i (range 0 (len (.items q)))]
       (let [item (get (.items q) i)]
         (when (= (.kind item) kind)
           (when (= (load seen) n) (set! out (api/request-text q item)))
@@ -731,13 +731,13 @@
 (defn request-count [(r (ptr widgets/Runtime)) (kind i64)] (-> i64)
   (let [q (widgets/requests r)
         (mut seen) 0]
-    (for [i 0 (len (.items q))]
+    (for [i (range 0 (len (.items q)))]
       (when (= (.kind (get (.items q) i)) kind) (set! seen (+ (load seen) 1))))
     (load seen)))
 
 (defn after-space [(s String)] (-> String)
   (let [(mut at) 0]
-    (for [i 0 (len s)]
+    (for [i (range 0 (len s))]
       (when (and (= (load at) 0) (= (get s i) (: 32 u8))) (set! at (+ i 1))))
     (String::sub s (load at) (len s))))
 
@@ -751,7 +751,7 @@
       (usleep (: 5000 u32))
       (when (widgets/render! r 800.0 600.0 0.0)
         (let [ui (widgets/ui-of r)]
-          (for [i 0 (len (.nodes (load ui)))]
+          (for [i (range 0 (len (.nodes (load ui))))]
             (let [n (api/node ui i)]
               (when (and (= (.kind n) api/TEXT)
                          (contains-text? (api/node-text ui n) needle))
@@ -771,7 +771,7 @@
       (widgets/service-poll!)
       (widgets/tick! wall 0.016)
       (let [q (widgets/requests wall)]
-        (for [i 0 (len (.items q))]
+        (for [i (range 0 (len (.items q)))]
           (let [item (get (.items q) i)]
             (when (= (.kind item) api/EMIT)
               (widgets/message! tile
@@ -790,7 +790,7 @@
   (let [(mut found) false]
     (when (widgets/render! r 800.0 600.0 0.0)
       (let [ui (widgets/ui-of r)]
-        (for [i 0 (len (.nodes (load ui)))]
+        (for [i (range 0 (len (.nodes (load ui))))]
           (let [n (api/node ui i)]
             (when (and (= (.kind n) api/TEXT)
                        (contains-text? (api/node-text ui n) needle))
@@ -815,7 +815,7 @@
           (mut second) (text-copy (nth-request wall api/OPEN-WIDGET-AT 1))
           q (widgets/requests wall)
           (mut placed-tile) 0.0]
-      (for [i 0 (len (.items q))]
+      (for [i (range 0 (len (.items q)))]
         (let [item (get (.items q) i)]
           (when (= (.kind item) api/OPEN-WIDGET-AT)
             (assert (>= (.w item) 320.0))
@@ -934,7 +934,7 @@
 (defn boot [(saved (ptr Snapshot)) (out (ptr (dyn Widget)))] (-> void)
   (let [how (get-text saved \"jim.args\" \"\")
         c (alloc/box! (alloc/malloc-allocator) Crasher (Crasher :how (zeroed (array u8 32)) :len (len how) :n (get-i64 saved \"n\" 0) :host (host saved) :task 0))]
-    (for [i 0 (len how)] (set! (index (p/cast (ptr u8) (field c how)) i) (get how i)))
+    (for [i (range 0 (len how))] (set! (index (p/cast (ptr u8) (field c how)) i) (get how i)))
     (when (= how \"boot\") (set! (.n c) (load (p/cast (ptr i64) 0))) 0)
     (set! out c)))
 ")

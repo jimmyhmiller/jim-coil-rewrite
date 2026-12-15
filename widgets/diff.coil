@@ -135,7 +135,7 @@
 (defn word [(s String) (n i64)] (-> String)
   (let [(mut spans) (ArrayList::new [String] (alloc/malloc-allocator))
         (mut start) -1]
-    (for [i 0 (+ (len s) 1)]
+    (for [i (range 0 (+ (len s) 1))]
       (let [space (or (= i (len s)) (= (get s i) (: 32 u8)))]
         (cond (and space (>= (load start) 0))
                 (do
@@ -325,7 +325,7 @@
           (clear! (mut (.strings s)))
           (clear! (mut (.threads s)))
           (clear! (mut (.replies s)))
-          (for [k 0 (json/count (mut r) list)]
+          (for [k (range 0 (json/count (mut r) list))]
             (let [t (json/nth (mut r) list k)
                   file-at (keep! s (mut r) t "file")
                   file-len (kept-len s file-at)
@@ -339,7 +339,7 @@
                        "resolved")
                   rs (json/get (mut r) t "replies")
                   replies-at (len (.replies s))]
-              (for [j 0 (json/count (mut r) rs)]
+              (for [j (range 0 (json/count (mut r) rs))]
                 (let [rep (json/nth (mut r) rs j)
                       a-at (keep! s (mut r) rep "author")
                       a-len (kept-len s a-at)
@@ -434,7 +434,7 @@
 (defn toggle-thread! [(s (ptr Diff)) (id i64)] (-> void)
   (let [(mut resolved) false
         (mut n) (ArrayList::new [u8] (alloc/malloc-allocator))]
-    (for [k 0 (len (.threads s))]
+    (for [k (range 0 (len (.threads s)))]
       (let [t (elem (field s threads) k)]
         (when (= (.id t) id) (set! resolved (.resolved t)) 0)))
     (text/push-i64! (mut n) id)
@@ -524,7 +524,7 @@
                   (out (ptr (ArrayList i64)))] (-> void)
   (clear! (mut out))
   (when (!= (.tag l) d/HUNK)
-    (for [k 0 (len (.threads s))]
+    (for [k (range 0 (len (.threads s)))]
       (let [t (elem (field s threads) k)]
         (when (and (= (.line t) (line-number l))
                    (= (string-at s (.file-at t) (.file-len t)) path))
@@ -562,7 +562,7 @@
            (if (.resolved t) gv/MUTED gv/INK)
            false)
     (wrap! ui)
-    (for [j (.replies-at t) (+ (.replies-at t) (.replies-len t))]
+    (for [j (range (.replies-at t) (+ (.replies-at t) (.replies-len t)))]
       (let [r (elem (field s replies) j)
             who (string-at s (.author-at r) (.author-len r))]
         (hstack! ui 6.0 0.0)
@@ -606,7 +606,7 @@
         l (d/line m i)
         (mut h) gv/ROW-H]
     (threads-on s path l on)
-    (for [k 0 (len (load on))]
+    (for [k (range 0 (len (load on)))]
       (set! h (+ (load h) (thread-height s (get (load on) k)))))
     (when (= (.draft s) i) (set! h (+ (load h) 110.0)) 0)
     (load h)))
@@ -627,7 +627,7 @@
           (threads-on s path l on)
           (vstack! ui 0.0 0.0)
           (gv/line-row! ui m l (text/str id) (= (.draft s) i))
-          (for [k 0 (len (load on))]
+          (for [k (range 0 (len (load on)))]
             (thread-card! s ui (get (load on) k) now))
           (when (= (.draft s) i) (draft-editor! s ui) 0)
           (end! ui)
@@ -640,11 +640,11 @@
         (mut dels) (ArrayList::new [i64] (alloc/malloc-allocator))
         (mut adds) (ArrayList::new [i64] (alloc/malloc-allocator))]
     (clear! (mut (.pairs s)))
-    (for [i (.lines-at f) (+ (+ (.lines-at f) (.lines-len f)) 1)]
+    (for [i (range (.lines-at f) (+ (+ (.lines-at f) (.lines-len f)) 1))]
       (let [end (= i (+ (.lines-at f) (.lines-len f)))
             tag (if end d/HUNK (.tag (d/line m i)))]
         (when (or (= tag d/HUNK) (= tag d/CONTEXT))
-          (for [k 0 (if (> (len dels) (len adds)) (len dels) (len adds))]
+          (for [k (range 0 (if (> (len dels) (len adds)) (len dels) (len adds)))]
             (push! (mut (.pairs s))
                    (Pair
                      :left (if (< k (len dels)) (get dels k) NONE)
@@ -704,7 +704,7 @@
         (mut y) 0.0
         (mut skipped) 0.0]
     (vstack! ui 0.0 0.0)
-    (for [k 0 count]
+    (for [k (range 0 count)]
       (let [i (+ (.lines-at f) k)
             h (if split gv/ROW-H (row-height s i path (mut on)))]
         (if (or (< (+ (load y) h) view-top) (> (load y) view-bottom))
@@ -752,7 +752,7 @@
     (text! ui "Changed files (" 11.0 gv/MUTED true)
     (append-i64! ui (d/file-count m))
     (append! ui ")")
-    (for [i 0 (d/file-count m)] (file-row! s ui i))
+    (for [i (range 0 (d/file-count m))] (file-row! s ui i))
     (end! ui)))
 
 (defn file-block! [(s (ptr Diff)) (ui (ptr Ui))] (-> void)
@@ -810,7 +810,7 @@
   (let [m (field s model)
         f (current-file s)
         (mut found) 0]
-    (for [k (.lines-at f) (+ (.lines-at f) (.lines-len f))]
+    (for [k (range (.lines-at f) (+ (.lines-at f) (.lines-len f)))]
       (let [l (d/line m k)]
         (when (and (= (load found) 0)
                    (or (= (.tag l) d/ADD) (= (.tag l) d/DEL)))

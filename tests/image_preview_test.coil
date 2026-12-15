@@ -80,8 +80,8 @@
 
 ;;; W by H pixels of a horizontal gradient, or its mirror image.
 (defn gradient! [(data (ptr u8)) (w i64) (h i64) (mirrored bool)] (-> void)
-  (for [y 0 h]
-    (for [x 0 w]
+  (for [y (range 0 h)]
+    (for [x (range 0 w)]
       (let [at (* 4 (+ x (* y w)))
             across (if mirrored (- (- w 1) x) x)
             value (p/cast u8 (/ (* across 255) (- w 1)))]

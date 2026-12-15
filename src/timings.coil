@@ -103,7 +103,7 @@
            (sel c"setDisableActions:")
            [i8]
            (: 1 i8))
-      (for [i 0 120]
+      (for [i (range 0 120)]
         (let [at (% (+ (.next h) i) 120)
               sample (load (index (field h samples) at))
               bar (load (index (field s bars) i))
@@ -115,7 +115,7 @@
                  (sel c"setFrame:")
                  [Rect]
                  (rect x 230.0 4.0 (* 95.0 (/ (.interval sample) ceiling))))
-            (for [j 0 5]
+            (for [j (range 0 5)]
               (let [segment (load (index (field s segments) (+ (* i 5) j)))
                     height
                       (* 95.0
@@ -293,10 +293,10 @@
              (rect 20.0 6.0 615.0 20.0)
              10.0
              true)
-      (for [i 0 120]
+      (for [i (range 0 120)]
         (do
           (set! (index (field s bars) i) (new-layer root 0.4 0.78 0.96))
-          (for [j 0 5]
+          (for [j (range 0 5)]
             (set! (index (field s segments) (+ (* i 5) j))
                   (new-layer root
                              (cond

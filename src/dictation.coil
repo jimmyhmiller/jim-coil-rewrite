@@ -490,7 +490,7 @@
     (let [size (+ 6 (* 4 count))
           action (malloc (p/cast u64 (+ size 1)))]
       (memcpy action c"text:" (: 5 u64))
-      (for [i 0 count]
+      (for [i (range 0 count)]
         (memcpy (index action (+ 5 (* i 4))) c"\\x7f" (: 4 u64)))
       (set! (index action (+ 5 (* count 4))) (: 0 i8))
       (g/ghostty_surface_binding_action surface
@@ -582,7 +582,7 @@
         false
         (do
           (set! (.capturing (shared)) true)
-          (for [i 0 4]
+          (for [i (range 0 4)]
             (let [(mut buffer) (zeroed (ptr i8))]
               (AudioQueueAllocateBuffer (load queue)
                                         (p/cast u32 BUFFER-BYTES)

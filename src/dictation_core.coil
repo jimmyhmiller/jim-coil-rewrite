@@ -184,7 +184,7 @@
   (if (<= count 0)
       (: 0.0 f32)
       (let [(mut sum) (: 0.0 f32)]
-        (for [i 0 count]
+        (for [i (range 0 count)]
           (let [sample (load (index samples i))]
             (set! sum (+ (load sum) (* sample sample)))))
         (let [rms (math/sqrt (/ (load sum) (p/cast f32 count)))
@@ -254,7 +254,7 @@
 
 (defn block-rms [(data (ptr f32))] (-> f32)
   (let [(mut sum) (: 0.0 f32)]
-    (for [i 0 BLOCK]
+    (for [i (range 0 BLOCK)]
       (let [sample (load (index data i))]
         (set! sum (+ (load sum) (* sample sample)))))
     (math/sqrt (/ (load sum) (: 800.0 f32)))))
@@ -262,7 +262,7 @@
 (defn quietest-block [(seg (ptr Segmenter)) (from i64) (to i64)] (-> i64)
   (let [rms (.data (field seg rms))
         (mut best) (- to 1)]
-    (for [i from to]
+    (for [i (range from to)]
       (when (< (load (index rms i)) (load (index rms (load best))))
         (set! best i)
         0))
@@ -342,7 +342,7 @@
         out (malloc (p/cast u64 (+ n 1)))
         (mut at) 0
         (mut pending) false]
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (let [c (byte-at text i)]
         (if (space? c)
             (set! pending (> (load at) 0))
@@ -385,7 +385,7 @@
 (defn char-count [(s (ptr i8))] (-> i64)
   (let [(mut count) 0
         n (p/cast i64 (strlen s))]
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (when (not (utf8-continuation? (byte-at s i)))
         (set! count (+ (load count) 1))
         0))
@@ -423,13 +423,13 @@
 ;;; ---- WAV and HTTP ---------------------------------------------------------------
 
 (defn put-u32-le! [(out (ptr i8)) (at i64) (value u32)] (-> i64)
-  (for [i 0 4]
+  (for [i (range 0 4)]
     (set! (index out (+ at i))
           (p/cast i8 (& (>> value (p/cast u32 (* i 8))) (: 255 u32)))))
   0)
 
 (defn put-u16-le! [(out (ptr i8)) (at i64) (value u32)] (-> i64)
-  (for [i 0 2]
+  (for [i (range 0 2)]
     (set! (index out (+ at i))
           (p/cast i8 (& (>> value (p/cast u32 (* i 8))) (: 255 u32)))))
   0)
@@ -452,7 +452,7 @@
     (put-u16-le! out 34 (: 16 u32))
     (memcpy (index out 36) c"data" (: 4 u64))
     (put-u32-le! out 40 (p/cast u32 (* 2 count)))
-    (for [i 0 count]
+    (for [i (range 0 count)]
       (let [sample (load (index samples i))
             clamped
               (cond
@@ -684,7 +684,7 @@
       (let [env
               (p/cast (ptr (ptr i8))
                       (malloc (p/cast u64 (* (+ (load count) 3) 8))))]
-        (for [i 0 (load count)]
+        (for [i (range 0 (load count))]
           (set! (index env i) (load (index environment i))))
         (set! (index env (load count)) c"FERMION_DEVICE=cpu")
         (set! (index env (+ (load count) 1)) c"HF_HUB_OFFLINE=1")
@@ -701,7 +701,7 @@
                                           c"/dev/null"
                                           (p/cast i32 O-RDONLY)
                                           (: 0 u16))
-        (for [fd 1 3]
+        (for [fd (range 1 3)]
           (posix_spawn_file_actions_addopen (mut actions)
                                             (p/cast i32 fd)
                                             (p/cast (ptr i8) (mut log))
@@ -1111,7 +1111,7 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
 ;;; Create PATH and the directories above it.
 (defn make-dirs! [(path (ptr i8))] (-> i64)
   (let [n (p/cast i64 (strlen path))]
-    (for [i 1 (+ n 1)]
+    (for [i (range 1 (+ n 1))]
       (when (or (= i n) (= (byte-at path i) (: 47 u8)))
         (let [c (load (index path i))]
           (set! (index path i) (: 0 i8))
@@ -1186,7 +1186,7 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
       (set! (index env 0) path-line)
       (set! (index env 1) home-line)
       (set! at 2)
-      (for [i 0 (load count)]
+      (for [i (range 0 (load count))]
         (let [entry (load (index environment i))]
           (when (and (!= (strncmp entry c"PATH=" (: 5 u64)) (: 0 i32))
                      (!= (strncmp entry c"PHONON_HOME=" (: 12 u64)) (: 0 i32)))
@@ -1246,7 +1246,7 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
                                                       c"/dev/null"
                                                       (p/cast i32 O-RDONLY)
                                                       (: 0 u16))
-                    (for [fd 1 3]
+                    (for [fd (range 1 3)]
                       (posix_spawn_file_actions_addopen (mut actions)
                                                         (p/cast i32 fd)
                                                         log-text
@@ -1295,7 +1295,7 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
         false
         (let [count (/ RATE 2)
               quiet (p/cast (ptr f32) (malloc (p/cast u64 (* count 4))))]
-          (for [i 0 count]
+          (for [i (range 0 count)]
             (set! (index quiet i)
                   (* (sinf (* (p/cast f32 i) (: 0.37 f32))) (: 0.001 f32))))
           (let [text (post-audio port quiet count 180)

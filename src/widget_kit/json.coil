@@ -77,7 +77,7 @@
       -1
       (let [(mut v) 0
             (mut ok) true]
-        (for [k 0 4]
+        (for [k (range 0 4)]
           (let [d (hex-digit (get s (+ at k)))]
             (if (< d 0) (set! ok false) (set! v (+ (* (load v) 16) d)))))
         (if (load ok) (load v) -1))))

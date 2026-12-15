@@ -41,7 +41,7 @@
     (if (or (= width 0) (> (+ i width) (len s)))
         (if (= width 1) 1 0)
         (let [(mut ok) true]
-          (for [k 1 width]
+          (for [k (range 1 width)]
             (let [b (p/cast i64 (get s (+ i k)))]
               (when (if (= k 1)
                         (or (< b low) (> b high))

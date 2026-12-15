@@ -105,7 +105,7 @@
 ;;; How many times C's terminals have asked for attention since this was last called.
 (defn take-bells! [(c (ptr Canvas))] (-> i64)
   (let [(mut bells) 0]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [v (pane c i)]
         (when (not (widget? v))
           (set! bells (+ (load bells) (terminal/take-bells! (term-of v)))))))
@@ -216,7 +216,7 @@
   (do
     (set! (.focused c) chosen)
     (set! (.dirty c) true)
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [v (pane c i)
             active (= (p/cast i64 v) (p/cast i64 chosen))]
         (paint-header! c v active)))
@@ -234,7 +234,7 @@
 (defn terminal-holding [(c (ptr Canvas)) (view (ptr i8))] (-> (ptr Pane))
   (let [(mut found) (no-pane)]
     (when (!= (p/cast i64 view) 0)
-      (for [i 0 (count c)]
+      (for [i (range 0 (count c))]
         (let [v (pane c i)]
           (when (and (not (widget? v))
                      (!= (msg i8
@@ -258,7 +258,7 @@
 
 (defn pinned-count [(c (ptr Canvas))] (-> i64)
   (let [(mut n) 0]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (when (.pinned (pane c i)) (set! n (+ (load n) 1))))
     (load n)))
 
@@ -271,7 +271,7 @@
 ;;; Where CHOSEN is in the stack, or -1.
 (defn stack-index [(c (ptr Canvas)) (chosen (ptr Pane))] (-> i64)
   (let [(mut found) -1]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (when (= (p/cast i64 (pane c i)) (p/cast i64 chosen)) (set! found i)))
     (load found)))
 
@@ -279,7 +279,7 @@
 (defn unstack! [(c (ptr Canvas)) (chosen (ptr Pane))] (-> void)
   (let [found (stack-index c chosen)]
     (when (>= found 0)
-      (for [i found (- (count c) 1)]
+      (for [i (range found (- (count c) 1))]
         (set! (mut (.panes c)) i (pane c (+ i 1))))
       (pop! [(ptr Pane)] (mut (.panes c)))
       0))
@@ -297,7 +297,7 @@
 
 ;;; Lay the native views in the stack's order.
 (defn restack! [(c (ptr Canvas))] (-> void)
-  (for [i 0 (count c)]
+  (for [i (range 0 (count c))]
     (msg i64
          (.view c)
          (sel c"addSubview:positioned:relativeTo:")
@@ -467,7 +467,7 @@
                  (Point :x 0.5 :y 0.0)
                  (Point :x 0.5 :y 1.0)
                  (.bottom depths))
-      (for [i 0 (count c)]
+      (for [i (range 0 (count c))]
         (let [v (pane c i)
               world (.bounds v)
               ; Exposé leaves pinned panes where they are.
@@ -525,7 +525,7 @@
 (defn apply-theme! [(c (ptr Canvas)) (cfg theme/Theme)] (-> void)
   (do
     (set! (.theme c) cfg)
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (paint-pane! c (pane c i)))
     (project! c)))
 
@@ -553,7 +553,7 @@
                       [])
                  (sel c"retain")
                  []))
-      (for [i 0 4]
+      (for [i (range 0 4)]
         (let [l (msg (ptr i8) (class c"CAGradientLayer") (sel c"layer") [])]
           (do
             (set! (index (field c edges) i) l)
@@ -754,7 +754,7 @@
 ;;; the origin of an empty canvas.
 (defn right-edge [(c (ptr Canvas))] (-> f64)
   (let [(mut edge) 0.0]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [r (.bounds (pane c i))]
         (when (> (+ (.x r) (.w r) 36.0) (load edge))
           (set! edge (+ (.x r) (.w r) 36.0))
@@ -813,14 +813,14 @@
 ;;; The pane with ID, or no-pane.
 (defn pane-with-id [(c (ptr Canvas)) (id i64)] (-> (ptr Pane))
   (let [(mut found) (no-pane)]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (when (= (.id (pane c i)) id) (set! found (pane c i))))
     (load found)))
 
 ;;; The widget pane running SPEC, or no-pane.
 (defn widget-pane [(c (ptr Canvas)) (spec String)] (-> (ptr Pane))
   (let [(mut found) (no-pane)]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [v (pane c i)]
         (when (and (widget? v) (widget-view/spec-is? (.widget v) spec))
           (set! found v)
@@ -881,7 +881,7 @@
         r (widget-view/requests w)
         count (len (.items r))
         (mut placed) false]
-    (for [k 0 count]
+    (for [k (range 0 count)]
       (let [item (get (.items r) k)
             text (api/request-text r item)
             kind (.kind item)]
@@ -1001,7 +1001,7 @@
 ;;; The Ghostty surface of the terminal running session ID, if it's in this canvas.
 (defn surface-of-session [(c (ptr Canvas)) (id (ptr i8))] (-> (ptr i8))
   (let [(mut found) (nil)]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [v (pane c i)]
         (when (and (not (widget? v))
                    (!= (msg i8
@@ -1079,7 +1079,7 @@
 
 (defn topmost-at [(c (ptr Canvas)) (world Point) (pinned bool)] (-> (ptr Pane))
   (let [(mut found) (no-pane)]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [v (pane c i)]
         (when (and (= (.pinned v) pinned) (model/contains? (.bounds v) world))
           (set! found v))))
@@ -1133,7 +1133,7 @@
             (mut right) (+ (.x first) (.w first))
             (mut bottom) (+ (.y first) (.h first))]
         (do
-          (for [i 1 (count c)]
+          (for [i (range 1 (count c))]
             (let [r (.bounds (pane c i))]
               (do
                 (if (< (.x r) (load x)) (set! x (.x r)) 0)
@@ -1444,7 +1444,7 @@
         (mut top) (.y first)
         (mut right) (+ (.x first) (.w first))
         (mut bottom) (+ (.y first) (.h first))]
-    (for [i 1 (count c)]
+    (for [i (range 1 (count c))]
       (let [r (.bounds (pane c i))]
         (when (< (.x r) (load left)) (set! left (.x r)))
         (when (< (.y r) (load top)) (set! top (.y r)))
@@ -1504,7 +1504,7 @@
 
 (defn seen [(c (ptr Canvas))] (-> (al/ArrayList Seen))
   (let [(mut all) (al/ArrayList::new [Seen] (alloc/malloc-allocator))]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [l (layer (.view (pane c i)))
             shown (msg (ptr i8) l (sel c"presentationLayer") [])]
         (push! (mut all)
@@ -1538,7 +1538,7 @@
               (delay f64)
               (lift f64)
               (step f64)] (-> void)
-  (for [i 0 (count c)]
+  (for [i (range 0 (count c))]
     (let [v (pane c i)
           frame (msg Rect (.view v) (sel c"frame") [])
           grow (if (= (p/cast i64 v) (p/cast i64 (.hovered c))) HOVER-LIFT 1.0)
@@ -1584,7 +1584,7 @@
                    (/ (* (.height c) 0.8) (max (.h box) 1.0)))
             cx (+ (.x box) (* (.w box) 0.5))
             cy (+ (.y box) (* (.h box) 0.5))]
-        (for [i 0 (count c)]
+        (for [i (range 0 (count c))]
           (let [v (pane c i)
                 r (.bounds v)]
             (set! (.slot v)
@@ -1609,7 +1609,7 @@
     (set! (.visible c) visible)
     (project! c)
     (when closing
-      (for [i 0 (count c)]
+      (for [i (range 0 (count c))]
         (transform! (layer (.view (pane c i))) (rest (pane c i)) 0.0))))
   (do))
 
@@ -1658,12 +1658,12 @@
         stagger (if (> duration 0.0) EXPOSE-STAGGER 0.0)
         (mut was) (seen c)
         (mut centers) (al/ArrayList::new [Point] (alloc/malloc-allocator))]
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (let [r (model/project display (.bounds (pane c (+ pinned i))))]
         (push! (mut centers)
                (Point :x (+ (.x r) (* 0.5 (.w r))) :y (+ (.y r) (* 0.5 (.h r)))))))
     (let [(mut cells) (model/expose-cells (slice centers) grid)]
-      (for [i 0 n]
+      (for [i (range 0 n)]
         (let [v (pane c (+ pinned i))
               screen (model/project display (.bounds v))]
           (set! (.slot v)
@@ -1725,7 +1725,7 @@
 ;;; The topmost pane whose Exposé slot holds the top-down point PT.
 (defn expose-hit [(c (ptr Canvas)) (pt Point)] (-> (ptr Pane))
   (let [(mut found) (no-pane)]
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [v (pane c i)]
         (when (and (not (.pinned v)) (model/contains? (.slot v) pt))
           (set! found v))))
@@ -1806,7 +1806,7 @@
 
 (defn free! [(c (ptr Canvas))] (-> void)
   (do
-    (for [i 0 (count c)]
+    (for [i (range 0 (count c))]
       (let [v (pane c i)]
         (do
           (free-content! v false)
@@ -1823,7 +1823,7 @@
       (storage/put! dict c"x" (storage/number (.x (.camera c))))
       (storage/put! dict c"y" (storage/number (.y (.camera c))))
       (storage/put! dict c"zoom" (storage/number (.zoom (.camera c))))
-      (for [i 0 (count c)]
+      (for [i (range 0 (count c))]
         (let [v (pane c i)
               r (.bounds v)
               item (storage/dictionary)]
@@ -1869,7 +1869,7 @@
                                               0.2
                                               4.0)))))]
     (do
-      (for [i 0 (storage/count panes)]
+      (for [i (range 0 (storage/count panes))]
         (let [r (storage/at panes i)]
           (if (not (and (theme/bounded? (storage/value r c"x")
                                         -1000000000.0
@@ -1898,7 +1898,7 @@
                   :x (storage/value dict c"x")
                   :y (storage/value dict c"y")
                   :zoom (storage/value dict c"zoom")))
-          (for [i 0 (storage/count panes)]
+          (for [i (range 0 (storage/count panes))]
             (let [r (storage/at panes i)
                   added (count c)]
               (if (not (let [; Layouts saved before drags were kept in reach

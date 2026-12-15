@@ -134,19 +134,19 @@
 
 (defn ring-count [] (-> i64)
   (let [(mut n) 0]
-    (for [i 0 (count)] (when (shown? i) (set! n (+ n 1))))
+    (for [i (range 0 (count))] (when (shown? i) (set! n (+ n 1))))
     (load n)))
 
 ;;; Project I's slot: how many shown projects come before it.
 (defn ring-slot [(i i64)] (-> i64)
   (let [(mut n) 0]
-    (for [k 0 i] (when (shown? k) (set! n (+ n 1))))
+    (for [k (range 0 i)] (when (shown? k) (set! n (+ n 1))))
     (load n)))
 
 ;;; The project in SLOT, or -1 when the ring is empty.
 (defn ring-project [(slot i64)] (-> i64)
   (let [(mut found) -1]
-    (for [i 0 (count)]
+    (for [i (range 0 (count))]
       (when (and (shown? i) (= (ring-slot i) slot)) (set! found i)))
     (load found)))
 
@@ -371,7 +371,7 @@
          (workspace/about (workspace/mirror-transform level (* -0.5 h))
                           (.x center)
                           (.y center)))
-    (for [i 0 (count)]
+    (for [i (range 0 (count))]
       ; Every face of the ring is drawn, turned away or not: the depth test
       ; hides what is behind, and what can be seen past it stays.
       (let [shown (and (shown? i) (or (.wide s) (= i (.selected s))))]
@@ -429,7 +429,7 @@
 (defn visible-index [(index i64) (direction i64)] (-> i64)
   (let [(mut candidate) (workspace/wrap index (count))]
     (do
-      (for [i 0 (count)]
+      (for [i (range 0 (count))]
         (let [r (runtime (load candidate))]
           (if (projects/hidden? (projects/profile (.model (shell))) (.id r))
               (set! candidate
@@ -569,7 +569,7 @@
         at (Point :x (- (.x pt) (* 0.5 (.width s))) :y (- (.y pt) half-h))
         (mut found) -1
         (mut nearest) -1000000000.0]
-    (for [i 0 (count)]
+    (for [i (range 0 (count))]
       (let [place (workspace/face-placement (ring-slot i) faces radius)]
         (when (and (shown? i) (workspace/faces-eye? camera place (focal)))
           (let [depth
@@ -625,7 +625,7 @@
       (frame! (.heading s) (rect (+ rail 32.0) (- height 44.0) 450.0 24.0))
       (frame! (.status s)
               (rect (+ rail 32.0) 10.0 (- width (+ rail 45.0)) 20.0))
-      (for [i 0 (count)]
+      (for [i (range 0 (count))]
         (do
           (frame! (face i) (rect 0.0 0.0 fw fh))
           (frame! (.plate (runtime i)) (rect 0.0 0.0 fw fh))
@@ -641,7 +641,7 @@
                    (.rail-r cfg)
                    (.rail-g cfg)
                    (.rail-b cfg))
-      (for [i 0 (count)] (canvas/apply-theme! (project i) cfg))
+      (for [i (range 0 (count))] (canvas/apply-theme! (project i) cfg))
       (palette/layout!)
       (when (.overview s) (set! (.view-distance s) (overview-distance)) 0)
       (set! (.refit s) true)
@@ -685,7 +685,7 @@
   (let [(mut found) (nil)
         id (dictation/target)]
     (when (!= (p/cast i64 id) 0)
-      (for [i 0 (count)]
+      (for [i (range 0 (count))]
         (let [surface (canvas/surface-of-session (project i) id)]
           (when (!= (p/cast i64 surface) 0) (set! found surface) 0))))
     (load found)))
@@ -722,18 +722,18 @@
 
 (defn save-layout! [] (-> bool)
   (do
-    (for [i 0 (count)]
+    (for [i (range 0 (count))]
       (storage/put! (record i) c"layout" (canvas/snapshot (project i))))
     (let [ok (storage/write! (.model (shell)))]
       (do
-        (if ok (for [i 0 (count)] (set! (.dirty (project i)) false)) 0)
+        (if ok (for [i (range 0 (count))] (set! (.dirty (project i)) false)) 0)
         ok))))
 
 (defn sync-selection! [] (-> void)
   (let [s (shell)]
     (do
       (set! (.selected s) -1)
-      (for [i 0 (count)]
+      (for [i (range 0 (count))]
         (let [r (runtime i)]
           (if (= (.id r) (projects/active (.model s))) (set! (.selected s) i) 0)))
       (set! (.angle s) (ring-angle (.selected s)))
@@ -750,7 +750,7 @@
   (let [s (shell)
         (mut index) -1]
     (do
-      (for [i 0 (count)]
+      (for [i (range 0 (count))]
         (let [r (runtime i)] (if (= (.id r) wanted) (set! index i) 0)))
       (if (>= (load index) 0)
           (let [index (load index)
@@ -767,7 +767,7 @@
                 (show-unread!))
               (canvas/free! (.canvas r))
               (msg i64 (.face r) (sel c"removeFromSuperview") [])
-              (for [i index (- (count) 1)]
+              (for [i (range index (- (count) 1))]
                 (set! (mut (.projects s)) i (runtime (+ i 1))))
               (pop! [ProjectView] (mut (.projects s)))
               (sync-selection!)))
@@ -785,7 +785,7 @@
 
 (defn canvas-of [(wanted i64)] (-> (ptr canvas/Canvas))
   (let [(mut found) (project 0)]
-    (for [i 0 (count)]
+    (for [i (range 0 (count))]
       (when (= (.id (runtime i)) wanted) (set! found (project i)) 0))
     (load found)))
 
@@ -839,7 +839,7 @@
                 (al/ArrayList::new [pane-menu/Destination]
                                    (alloc/malloc-allocator))]
           ; The projects the profile shows, like every other switcher.
-          (for [i 0 (count)]
+          (for [i (range 0 (count))]
             (when (and (!= i (.selected s)) (shown? i))
               (push! (mut destinations)
                      (pane-menu/Destination
@@ -925,7 +925,7 @@
         active (projects/active (.model s))
         looking (!= (msg i8 (.app s) (sel c"isActive") []) (: 0 i8))
         (mut changed) false]
-    (for [i 0 (count)]
+    (for [i (range 0 (count))]
       (let [id (.id (runtime i))
             bells (canvas/take-bells! (project i))]
         (when (and (> bells 0) (not (and looking (= id active))))
@@ -937,10 +937,10 @@
 
 ;;; Deepen the sidebar row of each project with a terminal open.
 (defn track-terminals! [] (-> void)
-  (for [i 0 (count)]
+  (for [i (range 0 (count))]
     (let [c (project i)
           (mut present) false]
-      (for [j 0 (canvas/count c)]
+      (for [j (range 0 (canvas/count c))]
         (when (!= (p/cast i64 (canvas/term-of (canvas/pane c j))) 0)
           (set! present true)))
       (sidebar/occupied! (.id (runtime i)) (load present)))))
@@ -963,7 +963,7 @@
           (do))
       (dictation/pump! (.root s) (dictation-surface) now)
       (let [reloaded (widget-view/maintain! now (> now (.maintenance-at s)))]
-        (for [i 0 (count)]
+        (for [i (range 0 (count))]
           (canvas/widgets-serve! (project i))
           (canvas/settle-expose! (project i) now))
         (cond
@@ -979,7 +979,7 @@
             (let [(mut dirty) false
                   (mut dragging) false]
               (do
-                (for [i 0 (count)]
+                (for [i (range 0 (count))]
                   (do
                     (if (.dirty (project i)) (set! dirty true) 0)
                     (if (> (.gesture (project i)) 0) (set! dragging true) 0)))
@@ -989,7 +989,7 @@
                         0)
                     0)))
             (if (= (msg i8 (.app s) (sel c"isActive") []) (: 0 i8))
-                (for [i 0 (count)]
+                (for [i (range 0 (count))]
                   (do
                     (set! (.space-held (project i)) false)
                     (set! (.gesture (project i)) 0)))
@@ -1039,7 +1039,7 @@
     (= id 7)
     (let [enabled (not (.zoom-enabled (current)))]
       (do
-        (for [i 0 (count)]
+        (for [i (range 0 (count))]
           (do
             (set! (.zoom-enabled (project i)) enabled)
             (canvas/project! (project i))))
@@ -1078,7 +1078,7 @@
 (defn project-named? [(name (ptr i8))] (-> bool)
   (let [list (projects/list (.model (shell)))
         (mut found) false]
-    (for [i 0 (storage/count list)]
+    (for [i (range 0 (storage/count list))]
       (when (!= (msg i8
                      (storage/get (storage/at list i) c"name")
                      (sel c"isEqualToString:")
@@ -1137,7 +1137,7 @@
       :else
       (do
         (wall/words! bytes (mut words))
-        (for [i 0 (len words)]
+        (for [i (range 0 (len words))]
           (when (not (text/starts-with? (get words i) "repo="))
             (when (> (len kept) 0) (text/push-str! (mut kept) " ") 0)
             (text/push-str! (mut kept) (get words i))
@@ -1453,12 +1453,12 @@
 (defn project-called [(wanted (ptr i8))] (-> i64)
   (let [(mut found) -1
         (mut named) 0]
-    (for [i 0 (count)]
+    (for [i (range 0 (count))]
       (when (same-string? (storage/get (record i) c"name") wanted)
         (set! found i)
         (set! named (+ (load named) 1))))
     (when (= (load named) 0)
-      (for [i 0 (count)]
+      (for [i (range 0 (count))]
         (when (same-string? (indexed-string c"" (.id (runtime i)) c"") wanted)
           (set! found i))))
     (if (> (load named) 1) -2 (load found))))
@@ -1517,7 +1517,7 @@
 
 (defn index-of-project [(id i64)] (-> i64)
   (let [(mut found) -1]
-    (for [i 0 (count)]
+    (for [i (range 0 (count))]
       (when (= (.id (runtime i)) id) (set! found i)))
     (load found)))
 
@@ -1592,7 +1592,7 @@
 
 (defn remote-list-projects! [(out (ptr (al/ArrayList u8)))] (-> (ptr i8))
   (wire/open-array! out "projects")
-  (for [i 0 (count)]
+  (for [i (range 0 (count))]
     (wire/open-object! out "")
     (push-project-members! out i)
     (wire/close-object! out))
@@ -1687,7 +1687,7 @@
       (let [c (project index)]
         (wire/field-i64! out "project" (.id (runtime index)))
         (wire/open-array! out "panes")
-        (for [i 0 (canvas/count c)]
+        (for [i (range 0 (canvas/count c))]
           (push-pane! out "" c (canvas/pane c i)))
         (wire/close-array! out)))
     (load problem)))
@@ -1871,7 +1871,7 @@
                [(ptr i8)]
                (sel c"compare:"))]
     (wire/open-array! out "widgets")
-    (for [i 0 (storage/count names)]
+    (for [i (range 0 (storage/count names))]
       (let [file (storage/at names i)]
         (when (!= (msg i8 file (sel c"hasSuffix:") [(ptr i8)] (ns c".coil"))
                   (: 0 i8))
@@ -1957,7 +1957,7 @@
 
 (defn remote-list-actions! [(out (ptr (al/ArrayList u8)))] (-> (ptr i8))
   (wire/open-array! out "actions")
-  (for [i 0 (actions/count)]
+  (for [i (range 0 (actions/count))]
     (wire/open-object! out "")
     (wire/field-i64! out "id" i)
     (push-string-field! out "title" (ns (actions/title i)))
@@ -1971,7 +1971,7 @@
 ;;; The action whose title is NAME, ignoring case, or -1.
 (defn action-called [(name (ptr i8))] (-> i64)
   (let [(mut found) -1]
-    (for [i 0 (actions/count)]
+    (for [i (range 0 (actions/count))]
       (when (and (< (load found) 0)
                  (= (msg i64
                          (ns (actions/title i))
@@ -2101,7 +2101,7 @@
       ;; Space belongs to the keyboard, so releases must reach every project,
       ;; including when the user switches projects or enters the cube.
       (if (and (or (= kind 10) (= kind 11)) (= key (: 49 u16)))
-          (for [i 0 (count)]
+          (for [i (range 0 (count))]
             (set! (.space-held (project i)) (= kind 10)))
           0)
       (cond
@@ -2129,7 +2129,7 @@
           (if (palette/open?)
               (palette/dismiss!)
               (do
-                (for [i 0 (count)]
+                (for [i (range 0 (count))]
                   (do
                     (set! (.space-held (project i)) false)
                     (set! (.gesture (project i)) 0)))
@@ -2286,7 +2286,7 @@
                    (storage/kind? (projects/list saved) c"NSArray"))
               (and (= version 2.0) (projects/valid? saved)))]
     (do
-      (for [i 0 (storage/count (projects/list saved))]
+      (for [i (range 0 (storage/count (projects/list saved)))]
         (let [entry (storage/at (projects/list saved) i)
               layout (if (= version 1.0) entry (storage/get entry c"layout"))]
           (if (and (!= (p/cast i64 layout) 0) (not (canvas/restorable? layout)))
@@ -2370,7 +2370,7 @@
                [])
         x (+ (.x r) (/ (.w r) 2.0))
         y (+ (.y r) (/ (.h r) 2.0))]
-    (for [i 0 (storage/count screens)]
+    (for [i (range 0 (storage/count screens))]
       (let [screen (storage/at screens i)
             f (msg Rect screen (sel c"frame") [])]
         (when (and (>= x (.x f))
@@ -2627,7 +2627,7 @@
               false
               (let [(mut ok) true]
                 (do
-                  (for [i 0 (storage/count (projects/list (.model s)))]
+                  (for [i (range 0 (storage/count (projects/list (.model s))))]
                     (if (not (add-project-view! (storage/at (projects/list (.model s))
                                                             i)))
                         (set! ok false)
@@ -2803,7 +2803,7 @@
             (palette/free!)
             (timings/free!)
             (sidebar/free!)
-            (for [i 0 (count)] (canvas/free! (project i)))
+            (for [i (range 0 (count))] (canvas/free! (project i)))
             (free! (mut (.projects s)))
             (release (.model s))
             (terminal/stop!)

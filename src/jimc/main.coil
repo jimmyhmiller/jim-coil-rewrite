@@ -129,7 +129,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
   (let [(mut start) 0
         (mut field) 0
         (mut ok) true]
-    (for [i 0 (+ (len text) 1)]
+    (for [i (range 0 (+ (len text) 1))]
       (when (or (= i (len text)) (= (get text i) (: 44 u8)))
         (let [number (String::sub text (load start) i)]
           (if (and (integer? number) (< (load field) 4))
@@ -239,7 +239,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
           (= verb "move")
             (let [count (word-count l)
                   (mut numbers) true]
-              (for [i 1 count]
+              (for [i (range 1 count)]
                 (when (not (integer? (word l i))) (set! numbers false)))
               (if (or (not (load numbers)) (and (!= count 3) (!= count 5)))
                   "pane move takes ID X Y, or ID X Y W H"
@@ -314,7 +314,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
                      (line (ptr Parsed))
                      (first i64)] (-> void)
   (let [(mut joined) (ArrayList::new [u8] (alloc/malloc-allocator))]
-    (for [i first (word-count line)]
+    (for [i (range first (word-count line))]
       (when (> i first) (wire/push-byte! (mut joined) (: 32 u8)))
       (wire/push-str! (mut joined) (word line i)))
     (wire/field-string! out key (cast String (slice joined)))
@@ -342,7 +342,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
 ;;; Whether a word of the spec chooses the repository.
 (defn names-repo? [(line (ptr Parsed))] (-> bool)
   (let [(mut found) false]
-    (for [i 0 (word-count line)]
+    (for [i (range 0 (word-count line))]
       (let [w (word line i)]
         (when (and (>= (len w) 5) (= (String::sub w 0 5) "repo="))
           (set! found true))))

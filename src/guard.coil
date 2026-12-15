@@ -169,7 +169,7 @@
   (let [st (state)
         me (self-thread)
         (mut found) (p/cast (ptr Slot) 0)]
-    (for [i 0 MAX-THREADS]
+    (for [i (range 0 MAX-THREADS)]
       (let [s (index (p/cast (ptr Slot) (field st slots)) i)]
         (when (and (= (p/cast i64 (load found)) 0)
                    (= (atomic/read (field s thread)) me))
@@ -185,7 +185,7 @@
         (let [st (state)
               me (self-thread)
               (mut claimed) (p/cast (ptr Slot) 0)]
-          (for [i 0 MAX-THREADS]
+          (for [i (range 0 MAX-THREADS)]
             (let [s (index (p/cast (ptr Slot) (field st slots)) i)]
               (when (and (= (p/cast i64 (load claimed)) 0)
                          (= (atomic/cas (field s thread) 0 me) 0))
@@ -236,7 +236,7 @@
     (when (= (read-u32 header) MH-MAGIC-64)
       (let [count (read-u32 (index header 16))
             (mut at) (index header 32)]
-        (for [i 0 count]
+        (for [i (range 0 count)]
           (let [command (load at)]
             (when (and (= (read-u32 command) LC-SEGMENT-64)
                        (= (load (index command 8)) (: 95 u8))
@@ -272,7 +272,7 @@
 
 (defn in-ranges? [(ranges (ptr Range)) (n i64) (pc i64)] (-> bool)
   (let [(mut found) false]
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (let [r (load (index ranges i))]
         (when (and (>= pc (.start r)) (< pc (.end r))) (set! found true) 0)))
     (load found)))
@@ -293,7 +293,7 @@
 (defn widget-image! [(address i64)] (-> bool)
   (let [st (state)
         (mut found) false]
-    (for [i 0 (p/cast i64 (_dyld_image_count))]
+    (for [i (range 0 (p/cast i64 (_dyld_image_count)))]
       (let [r
               (text-range (_dyld_get_image_header (p/cast u32 i))
                           (_dyld_get_image_vmaddr_slide (p/cast u32 i)))
@@ -455,7 +455,7 @@
           (set! (.main st) (self-thread))
           (set! (.next-call st) 1)
           (let [n (if (< (len marker) MARKER-MAX) (len marker) (- MARKER-MAX 1))]
-            (for [i 0 n]
+            (for [i (range 0 n)]
               (set! (index (p/cast (ptr u8) (field st marker)) i)
                     (get marker i)))
             (set! (index (p/cast (ptr u8) (field st marker)) n) (: 0 u8)))
@@ -464,7 +464,7 @@
                                                      (fnptr-of image-added)))
           ; The allocator is the image whose code holds malloc.
           (let [at (p/cast i64 (p/cast (ptr i8) (fnptr-of malloc)))]
-            (for [i 0 (p/cast i64 (_dyld_image_count))]
+            (for [i (range 0 (p/cast i64 (_dyld_image_count)))]
               (let [r
                       (text-range (_dyld_get_image_header (p/cast u32 i))
                                   (_dyld_get_image_vmaddr_slide (p/cast u32 i)))]

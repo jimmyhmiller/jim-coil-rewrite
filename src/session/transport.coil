@@ -808,7 +808,7 @@
                            (< (p/cast u64 wrote) capacity))))))))))
 
 (defn close-ends! [(ends (ptr i32))] (-> i64)
-  (for [i 0 2]
+  (for [i (range 0 2)]
     (when (>= (load (index ends i)) (: 0 i32))
       (close (load (index ends i)))
       (set! (index ends i) (: -1 i32))))

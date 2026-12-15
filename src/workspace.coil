@@ -183,7 +183,7 @@
         (mut y) (* (.angle t) degrees)
         (mut v) (/ (* (.speed t) degrees) 75.0)
         (mut resting) false]
-    (for [k 0 steps]
+    (for [k (range 0 steps)]
       (when (not (load resting))
         (set! y (+ (load y) (* (load v) chunk)))
         (when (> (abs (load y)) 100.0)
@@ -220,9 +220,9 @@
                                1.0
                                0.0)
         (mut lowest) (- 0.0 half-h)]
-    (for [i 0 count]
+    (for [i (range 0 count)]
       (let [place (face-placement i count radius)]
-        (for [corner 0 4]
+        (for [corner (range 0 4)]
           (let [y
                   (.y (apply turn
                              (apply place

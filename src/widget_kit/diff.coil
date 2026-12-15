@@ -130,7 +130,7 @@
 (defn totals [(m (ptr Model))] (-> Pair)
   (let [(mut adds) 0
         (mut dels) 0]
-    (for [i 0 (file-count m)]
+    (for [i (range 0 (file-count m))]
       (let [f (file m i)]
         (set! adds (+ (load adds) (.adds f)))
         (set! dels (+ (load dels) (.dels f)))))
@@ -365,7 +365,7 @@
   (let [f (file m i)
         (mut old-lx) (hl/lexer (path m f))
         (mut new-lx) (hl/lexer (path m f))]
-    (for [k (.lines-at f) (+ (.lines-at f) (.lines-len f))]
+    (for [k (range (.lines-at f) (+ (.lines-at f) (.lines-len f)))]
       (let [l (line m k)
             tag (.tag l)]
         (when (!= tag HUNK)
@@ -386,5 +386,5 @@
     (do)))
 
 (defn highlight-all! [(m (ptr Model))] (-> void)
-  (for [i 0 (file-count m)] (highlight-file! m i))
+  (for [i (range 0 (file-count m))] (highlight-file! m i))
   (do))

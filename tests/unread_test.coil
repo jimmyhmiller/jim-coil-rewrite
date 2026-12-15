@@ -33,7 +33,7 @@
   (assert (same? (unread/row-text 100) c"99+")))
 
 (deftest a-row-tag-names-its-project-and-part
-  (for [part 0 sidebar/ROW-PARTS]
+  (for [part (range 0 sidebar/ROW-PARTS)]
     (let [tag (sidebar/row-tag 41 part)]
       (assert (= (sidebar/tag-id tag) 41))
       (assert (= (sidebar/tag-part tag) part)))))

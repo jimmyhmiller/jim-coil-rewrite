@@ -661,7 +661,7 @@
         wanted
           (g/ghostty_surface_key_translation_mods (.surface t) (mods-of flags))
         (mut out) flags]
-    (for [i 0 4]
+    (for [i (range 0 4)]
       (let [flag
               (cond
                 (= i 0) SHIFT-FLAG
@@ -934,7 +934,7 @@
           (cond
             (and before (> n (: 0 u64)))
             (do
-              (for [i 0 (p/cast i64 n)]
+              (for [i (range 0 (p/cast i64 n))]
                 (let [text
                         (msg (ptr i8)
                              texts
@@ -949,7 +949,7 @@
                 0)
               (do))
             (> n (: 0 u64))
-            (for [i 0 (p/cast i64 n)]
+            (for [i (range 0 (p/cast i64 n))]
               (let [text
                       (msg (ptr i8)
                            texts
@@ -1246,7 +1246,7 @@
            c"?"
            c"\t"]
         (mut out) path]
-    (for [i 0 22]
+    (for [i (range 0 22)]
       (let [special (ns (get specials i))]
         (set! out (replace-all (load out) special (append (ns c"\\") special)))))
     (load out)))
@@ -1277,7 +1277,7 @@
                classes
                options)
         (mut text) (ns c"")]
-    (for [i 0 (msg i64 urls (sel c"count") [])]
+    (for [i (range 0 (msg i64 urls (sel c"count") []))]
       (set! text
             (append (load text)
                     (append (shell-escaped (msg (ptr i8)
@@ -1374,7 +1374,7 @@
 
 (defn register-drops! [(view (ptr i8))] (-> void)
   (let [types (new c"NSMutableArray")]
-    (for [i 0 4]
+    (for [i (range 0 4)]
       (msg i64
            types
            (sel c"addObject:")
@@ -1745,7 +1745,7 @@
 ;;; Whether NAMES, COUNT C strings, include NAME.
 (defn listed? [(names (ptr (ptr i8))) (count i64) (name (ptr i8))] (-> bool)
   (let [(mut found) false]
-    (for [i 0 count]
+    (for [i (range 0 count)]
       (when (= (strcmp (load (index names i)) name) (: 0 i32))
         (set! found true)))
     (load found)))
@@ -1772,7 +1772,7 @@
               (al/ArrayList::new [g/ClipboardContent] (alloc/malloc-allocator))
             (mut available)
               (al/ArrayList::new [(ptr i8)] (alloc/malloc-allocator))]
-        (for [i 0 (p/cast i64 count)]
+        (for [i (range 0 (p/cast i64 count))]
           (let [mime (load (index mimes i))
                 type (pasteboard-type mime)]
             (when (and (!= (p/cast i64 type) 0) (not (listed? mimes i mime)))
@@ -1790,7 +1790,7 @@
                            :len (msg u64 data (sel c"length") []))))))))
         (when list
           (let [types (msg (ptr i8) pb (sel c"types") [])]
-            (for [i 0 (p/cast i64 (msg u64 types (sel c"count") []))]
+            (for [i (range 0 (p/cast i64 (msg u64 types (sel c"count") [])))]
               (let [mime
                       (mime-of (msg (ptr i8)
                                     types
@@ -1854,7 +1854,7 @@
     (let [pb
             (msg (ptr i8) (class c"NSPasteboard") (sel c"generalPasteboard") [])]
       (msg i64 pb (sel c"clearContents") [])
-      (for [i 0 (p/cast i64 count)]
+      (for [i (range 0 (p/cast i64 count))]
         (let [c (index contents i)
               type (pasteboard-type (.mime c))]
           (when (!= (p/cast i64 type) 0)

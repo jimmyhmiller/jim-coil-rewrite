@@ -92,7 +92,7 @@
   (run [(self (ptr Sum))]
     (-> void)
     (let [(mut t) 0]
-      (for [i 0 (.n self)] (set! t (+ (load t) i)))
+      (for [i (range 0 (.n self))] (set! t (+ (load t) i)))
       (set! (.total self) (load t))
       (do))))
 

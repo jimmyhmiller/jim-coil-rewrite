@@ -126,7 +126,7 @@
               (mut change) (ArrayList::new [u8] (alloc/malloc-allocator))
               (mut body) (ArrayList::new [u8] (alloc/malloc-allocator))]
           (d/clear! m)
-          (for [k 0 (json/count (mut r) files)]
+          (for [k (range 0 (json/count (mut r) files))]
             (let [f (json/nth (mut r) files k)
                   hunks (json/get (mut r) f "hunks")]
               (clear! (mut path))
@@ -140,14 +140,14 @@
                              (text/str path)
                              (text/str change)
                              (json/field-bool (mut r) f "binary" false))
-              (for [h 0 (json/count (mut r) hunks)]
+              (for [h (range 0 (json/count (mut r) hunks))]
                 (let [hk (json/nth (mut r) hunks h)
                       lines (json/get (mut r) hk "lines")]
                   (clear! (mut body))
                   (json/field-into! (mut r) hk "header" (mut body) "@@")
                   (let [starts (d/hunk-starts (text/str body))]
                     (d/add-hunk! m (text/str body) (.a starts) (.b starts)))
-                  (for [n 0 (json/count (mut r) lines)]
+                  (for [n (range 0 (json/count (mut r) lines))]
                     (let [l (json/nth (mut r) lines n)
                           (mut kind)
                             (ArrayList::new [u8] (alloc/malloc-allocator))]
@@ -179,7 +179,7 @@
 
 (defn find-entry [(s (ptr Stage)) (path String)] (-> i64)
   (let [(mut found) NONE]
-    (for [i 0 (len (.entries s))]
+    (for [i (range 0 (len (.entries s)))]
       (when (= (entry-path s (elem (field s entries) i)) path)
         (set! found i)
         0))
@@ -191,7 +191,7 @@
   (clear! (mut (.names s)))
   (let [u (field s unstaged)
         st (field s staged)]
-    (for [i 0 (d/file-count u)]
+    (for [i (range 0 (d/file-count u))]
       (let [path (d/path u (d/file u i))
             at (len (.names s))]
         (text/push-str! (field s names) path)
@@ -201,7 +201,7 @@
                  :path-len (len path)
                  :unstaged i
                  :staged NONE))))
-    (for [i 0 (d/file-count st)]
+    (for [i (range 0 (d/file-count st))]
       (let [path (d/path st (d/file st i))
             existing (find-entry s path)]
         (if (>= existing 0)
@@ -440,7 +440,7 @@
         (mut id) (ArrayList::new [u8] (alloc/malloc-allocator))]
     ; Rows sit flush against each other, like the diff pane's.
     (vstack! ui 0.0 0.0)
-    (for [i (.lines-at f) (+ (.lines-at f) (.lines-len f))]
+    (for [i (range (.lines-at f) (+ (.lines-at f) (.lines-len f)))]
       (let [l (d/line m i)]
         (if (= (.tag l) d/HUNK)
             (do
@@ -563,7 +563,7 @@
           (text! ui "Files (" 11.0 gv/MUTED true)
           (append-i64! ui (len (.entries self)))
           (append! ui ")")
-          (for [i 0 (len (.entries self))] (file-row! self ui i))
+          (for [i (range 0 (len (.entries self)))] (file-row! self ui i))
           (end! ui)
           (file-body! self ui)
           (end! ui)))

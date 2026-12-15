@@ -93,7 +93,7 @@
                                   (p/cast i64 (strlen path-var))))
               (mut start) 0
               (mut found) ""]
-          (for [i 0 (+ (len entries) 1)]
+          (for [i (range 0 (+ (len entries) 1))]
             (when (and (= (len (load found)) 0)
                        (or (= i (len entries))
                            (= (get entries i) (: 58 u8))))
@@ -204,7 +204,7 @@
 
 (defn valid-name? [(name String)] (-> bool)
   (let [(mut ok) (> (len name) 0)]
-    (for [i 0 (len name)]
+    (for [i (range 0 (len name))]
       (let [c (p/cast i64 (get name i))]
         (when (not (or (and (>= c 97) (<= c 122))
                        (and (>= c 48) (<= c 57))
@@ -498,7 +498,7 @@
                0)))
       (let [(mut job) (get (.jobs s) 0)]
         ; Jobs run in submission order, so a session's reset precedes its next compile.
-        (for [i 1 (len (.jobs s))]
+        (for [i (range 1 (len (.jobs s)))]
           (set! (elem (field s jobs) (- i 1)) (get (.jobs s) i)))
         (set! (.len (field s jobs)) (- (len (.jobs s)) 1))
         (unlock! s)
@@ -571,7 +571,7 @@
 (defn source-of [(path String)] (-> (ptr Source))
   (let [all (sources)
         (mut found) (p/cast (ptr Source) 0)]
-    (for [i 0 (len (load all))]
+    (for [i (range 0 (len (load all)))]
       (when (= (str (.path (get (load all) i))) path)
         (set! found (get (load all) i))
         0))
@@ -700,7 +700,7 @@
         (set! (.current src) (p/cast (ptr Generation) 0))
         (code-release! c)
         0))
-    (for [i 0 (len (.idle src))]
+    (for [i (range 0 (len (.idle src)))]
       (submit! JOB-FREE-CODE (get (.idle src) i) (p/cast (ptr Runtime) 0) ""))
     (clear! (mut (.idle src)))
     (when (= (.pending src) 0)
@@ -716,7 +716,7 @@
 ;;; the next pane of this widget starts from a fresh compile.
 (defn source-leave! [(src (ptr Source)) (r (ptr Runtime))] (-> void)
   (let [(mut k) 0]
-    (for [i 0 (len (.runtimes src))]
+    (for [i (range 0 (len (.runtimes src)))]
       (let [other (get (.runtimes src) i)]
         (when (!= (p/cast i64 other) (p/cast i64 r))
           (set! (elem (field src runtimes) (load k)) other)
@@ -727,7 +727,7 @@
     (set! (.detached src) true)
     (let [all (sources)
           (mut k) 0]
-      (for [i 0 (len (load all))]
+      (for [i (range 0 (len (load all)))]
         (let [other (get (load all) i)]
           (when (!= (p/cast i64 other) (p/cast i64 src))
             (set! (elem all (load k)) other)
@@ -749,7 +749,7 @@
 ;;; their code; release a closing runtime once nothing is left.
 (defn drain-retiring! [(r (ptr Runtime))] (-> void)
   (let [(mut k) 0]
-    (for [i 0 (len (.retiring r))]
+    (for [i (range 0 (len (.retiring r)))]
       (let [e (get (.retiring r) i)]
         (if (services/busy? (.services e))
             (do
@@ -785,7 +785,7 @@
            :services s))
   (let [all (retiring-runtimes)
         (mut listed) false]
-    (for [i 0 (len (load all))]
+    (for [i (range 0 (len (load all)))]
       (when (= (p/cast i64 (get (load all) i)) (p/cast i64 r))
         (set! listed true)
         0))
@@ -794,7 +794,7 @@
 
 ;;; Tell every pane of SRC why its source did not load.
 (defn say-all! [(src (ptr Source)) (message String)] (-> void)
-  (for [i 0 (len (.runtimes src))]
+  (for [i (range 0 (len (.runtimes src)))]
     (let [r (get (.runtimes src) i)]
       (say! r message)
       (set! (.update r) -1)))
@@ -823,7 +823,7 @@
 ;;; FNV-1a, 64-bit, as scripts/widget_cache.py computes it.
 (defn hash-bytes [(h i64) (bytes (slice u8))] (-> i64)
   (let [(mut x) h]
-    (for [i 0 (len bytes)]
+    (for [i (range 0 (len bytes))]
       (set! x (p/imul (^ (load x) (p/cast i64 (get bytes i))) 1099511628211)))
     (load x)))
 
@@ -836,7 +836,7 @@
                 zero)))
 
 (defn sort-names! [(names (ptr (ArrayList String)))] (-> void)
-  (for [i 1 (len (load names))]
+  (for [i (range 1 (len (load names)))]
     (let [(mut k) i]
       (while (and (> (load k) 0)
                   (bytes-less? (get (load names) (load k))
@@ -875,7 +875,7 @@
       (Ok [listed]
           (let [(mut names) listed]
             (sort-names! (mut names))
-            (for [i 0 (len names)]
+            (for [i (range 0 (len names))]
               (let [name (get names i)]
                 (when (and (>= (len name) 5)
                            (= (String::sub name (- (len name) 5) (len name))
@@ -896,7 +896,7 @@
       (Err [_] (set! ok false) 0))
     (clear! (mut out))
     (let [digits "0123456789abcdef"]
-      (for [k 0 16]
+      (for [k (range 0 16)]
         (push! (mut out)
                (get digits (& (>> (load h) (p/cast i64 (* (- 15 k) 4))) 15)))))
     (load ok)))
@@ -905,7 +905,7 @@
 (defn source-name [(src (ptr Source))] (-> String)
   (let [path (source-path src)
         (mut start) 0]
-    (for [i 0 (len path)]
+    (for [i (range 0 (len path))]
       (when (= (get path i) (: 47 u8)) (set! start (+ i 1)) 0))
     (String::sub path (load start) (- (len path) 5))))
 
@@ -1072,7 +1072,7 @@
 
 (defn copy-entries! [(from (ptr api/Snapshot)) (to (ptr api/Snapshot))]
   (-> void)
-  (for [k 0 (len (.entries from))]
+  (for [k (range 0 (len (.entries from)))]
     (let [e (get (.entries from) k)]
       (api/put-entry! to
                       (api/snapshot-slice from (.key-at e) (.key-len e))
@@ -1215,7 +1215,7 @@
         (set! (.shim c) (.shim d))
         (set! (.users c) 1)
         (set! (.current src) c)
-        (for [i 0 (len (.runtimes src))]
+        (for [i (range 0 (len (.runtimes src)))]
           (let [r (get (.runtimes src) i)]
             (set! (.update r) (if (boot! r c) 1 -1))
             (do)))
@@ -1249,17 +1249,17 @@
     (when (.started s)
       (lock! s)
       (let [(mut finished) (ArrayList::new [Done] (alloc/malloc-allocator))]
-        (for [i 0 (len (.done s))] (push! (mut finished) (get (.done s) i)))
+        (for [i (range 0 (len (.done s)))] (push! (mut finished) (get (.done s) i)))
         (clear! (mut (.done s)))
         (set! (.outstanding s) (- (.outstanding s) (len finished)))
         (unlock! s)
-        (for [i 0 (len finished)] (finish! (elem (mut finished) i)))
+        (for [i (range 0 (len finished))] (finish! (elem (mut finished) i)))
         (ArrayList::free! (mut finished)))
       0)
     ; Retire generations whose tasks have finished.
     (let [all (retiring-runtimes)
           (mut k) 0]
-      (for [i 0 (len (load all))]
+      (for [i (range 0 (len (load all)))]
         (let [r (get (load all) i)]
           (drain-retiring! r)
           (when (> (len (.retiring r)) 0)
@@ -1448,7 +1448,7 @@
   (let [all (str (load (held-names)))
         (mut start) 0
         (mut found) false]
-    (for [i 0 (+ (len all) 1)]
+    (for [i (range 0 (+ (len all) 1))]
       (when (or (= i (len all)) (= (get all i) (: 10 u8)))
         (when (= (String::sub all (load start) i) name) (set! found true) 0)
         (set! start (+ i 1))

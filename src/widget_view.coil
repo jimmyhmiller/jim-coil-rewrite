@@ -95,7 +95,7 @@
         high (cond (= b 0xed) 0x9f (= b 0xf4) 0x8f :else 0xbf)
         (mut ok) (and (> need 0) (<= (+ i need) (len bytes)))]
     (when (load ok)
-      (for [k 1 need]
+      (for [k (range 1 need)]
         (let [c (p/cast i64 (get bytes (+ i k)))]
           (when (or (< c (if (= k 1) low 0x80)) (> c (if (= k 1) high 0xbf)))
             (set! ok false)
@@ -154,7 +154,7 @@
   (let [key (+ (* (p/cast i64 (* size 4.0)) 4) (+ (if bold 1 0) (if mono 2 0)))
         cache (font-cache)
         (mut found) (nil)]
-    (for [i 0 (len (load cache))]
+    (for [i (range 0 (len (load cache)))]
       (let [e (get (load cache) i)]
         (when (= (.key e) key) (set! found (.font e)) 0)))
     (if (!= (p/cast i64 (load found)) 0)
@@ -206,7 +206,7 @@
 (defn attrs [(f (ptr i8)) (color i64)] (-> (ptr i8))
   (let [cache (attr-cache)
         (mut found) (nil)]
-    (for [i 0 (len (load cache))]
+    (for [i (range 0 (len (load cache)))]
       (let [e (elem cache i)]
         (when (and (= (p/cast i64 (.font e)) (p/cast i64 f))
                    (= (.color e) color))
@@ -285,7 +285,7 @@
 ;;; FNV-1a over TEXT, mixed with the font and the width to 1/64 point.
 (defn measure-key [(text String) (f (ptr i8)) (width f64)] (-> i64)
   (let [(mut h) -3750763034362895579]
-    (for [i 0 (len text)]
+    (for [i (range 0 (len text))]
       (set! h
             (* (^ (load h) (p/cast i64 (get text i))) 1099511628211)))
     (set! h (* (^ (load h) (p/cast i64 f)) 1099511628211))
@@ -353,8 +353,8 @@
   (let [pool (new c"NSAutoreleasePool")
         sizes
           [10.0 10.5 11.0 11.5 12.0 12.5 13.0 14.0 14.5 15.0 16.0 18.0 21.0 25.0]]
-    (for [i 0 (len sizes)]
-      (for [variant 0 4]
+    (for [i (range 0 (len sizes))]
+      (for [variant (range 0 4)]
         (let [bold (!= (% variant 2) 0)
               mono (>= variant 2)
               f
@@ -583,10 +583,10 @@
         u (ui w)]
     (clear! (mut (.natural w)))
     (clear! (mut (.line-heights w)))
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (push! (mut (.natural w)) 0.0)
       (push! (mut (.line-heights w)) 0.0))
-    (for [k 0 n]
+    (for [k (range 0 n)]
       (let [i (- (- n 1) k)
             node (nd w i)
             kind (.kind node)
@@ -619,7 +619,7 @@
         (mut c) (.first-child node)
         (mut k) 0]
     (clear! (mut out))
-    (for [j 0 columns] (push! (mut out) 0.0))
+    (for [j (range 0 columns)] (push! (mut out) 0.0))
     (while (!= (load c) api/NONE)
       (let [col (% (load k) columns)
             want (+ (natural w (load c)) (margin-x (nd w (load c))))]
@@ -633,7 +633,7 @@
         node (nd w i)
         (mut sum) 0.0]
     (column-widths! w i (mut widths))
-    (for [j 0 (len widths)] (set! sum (+ (load sum) (get widths j))))
+    (for [j (range 0 (len widths))] (set! sum (+ (load sum) (get widths j))))
     (let [gaps (* (.gap node) (p/cast f64 (max-i 0 (- (len widths) 1))))]
       (ArrayList::free! (mut widths))
       (+ (load sum) gaps))))
@@ -770,7 +770,7 @@
         (mut widths) (ArrayList::new [f64] (alloc/malloc-allocator))
         (mut sum) 0.0]
     (column-widths! w i (mut widths))
-    (for [j 0 columns] (set! sum (+ (load sum) (get widths j))))
+    (for [j (range 0 columns)] (set! sum (+ (load sum) (get widths j))))
     (let [gaps (* (.gap node) (p/cast f64 (- columns 1)))
           scale
             (if (and (> (load sum) 0.0) (> (+ (load sum) gaps) inner))
@@ -923,7 +923,7 @@
     (clear! (mut (.sizes w)))
     (clear! (mut (.boxes w)))
     (clear! (mut (.clips w)))
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (push! (mut (.sizes w)) (Size :w 0.0 :h 0.0))
       (push! (mut (.boxes w)) (rect 0.0 0.0 0.0 0.0))
       (push! (mut (.clips w)) (unbounded)))
@@ -935,7 +935,7 @@
         (set! (.content-h w) (+ (.h (size-of w 0)) (margin-y root))))
       0)
     ; Dialogs sit outside the flow, centered in the visible part of the pane.
-    (for [i 0 n]
+    (for [i (range 0 n)]
       (when (= (.kind (nd w i)) api/DIALOG)
         (let [dw (min-f (natural w i) (- (.w bounds) 40.0))]
           (size! w i dw)
@@ -1132,7 +1132,7 @@
 
 (defn find-field [(w (ptr WidgetPane)) (kind i64) (id String)] (-> i64)
   (let [(mut found) -1]
-    (for [i 0 (len (.fields w))]
+    (for [i (range 0 (len (.fields w)))]
       (let [f (elem (field w fields) i)]
         (when (and (= (.kind f) kind) (= (widgets/str (.id f)) id))
           (set! found i)
@@ -1229,10 +1229,10 @@
 ;;; remove the ones the frame no longer has.
 (defn sync-fields! [(w (ptr WidgetPane))] (-> void)
   (let [u (ui w)]
-    (for [i 0 (len (.fields w))]
+    (for [i (range 0 (len (.fields w)))]
       (set! (.seen (elem (field w fields) i)) false))
     (when (.shown w)
-      (for [i 0 (node-count w)]
+      (for [i (range 0 (node-count w))]
         (let [n (nd w i)
               kind (.kind n)]
           (when (or (= kind api/INPUT) (= kind api/TEXTAREA))
@@ -1315,7 +1315,7 @@
             0))))
     ; Drop fields the frame no longer mentions, keeping order for the rest.
     (let [(mut k) 0]
-      (for [i 0 (len (.fields w))]
+      (for [i (range 0 (len (.fields w)))]
         (let [f (get (.fields w) i)]
           (if (.seen f)
               (do
@@ -1501,7 +1501,7 @@
 (extern NSRectClip :cc (cc/NativeCc::C) [Rect] (-> void))
 
 (defn draw-pass! [(w (ptr WidgetPane)) (dialogs bool) (visible Rect)] (-> void)
-  (for [i 0 (node-count w)]
+  (for [i (range 0 (node-count w))]
     (when (= (inside-dialog? w i) dialogs)
       (let [clip (get (.clips w) i)
             shown (intersect (intersect (load (box-of w i)) clip) visible)]
@@ -1599,7 +1599,7 @@
 (defn hit [(w (ptr WidgetPane)) (pt Point)] (-> i64)
   (let [(mut found) api/NONE]
     (when (.shown w)
-      (for [i 0 (node-count w)]
+      (for [i (range 0 (node-count w))]
         (when (and (widgets/active? (.runtime w) i)
                    (contains? (intersect (load (box-of w i))
                                          (get (.clips w) i))
@@ -1817,7 +1817,7 @@
   (let [(mut start) 0
         (mut seen) 0
         (mut found) ""]
-    (for [i 0 (+ (len text) 1)]
+    (for [i (range 0 (+ (len text) 1))]
       (when (or (= i (len text)) (= (get text i) (: 10 u8)))
         (when (= (load seen) n)
           (set! found (String::sub text (load start) i))
@@ -1841,7 +1841,7 @@
   (let [w (p/cast (ptr WidgetPane) info)
         n (p/cast i64 count)
         (mut changed) (ArrayList::new [u8] (alloc/malloc-allocator))]
-    (for [k 0 (if (< n 64) n 64)]
+    (for [k (range 0 (if (< n 64) n 64))]
       (let [c (load (index paths k))]
         (when (> k 0) (push! (mut changed) (: 10 u8)) 0)
         (extend! (mut changed) (p/cast (ptr u8) c) (p/cast i64 (strlen c)))))
@@ -1900,7 +1900,7 @@
               key (p/cast i64 (get chars 0))
               (mut target) api/NONE]
           (when (and (live-pane? w) (.shown w))
-            (for [i 0 (node-count w)]
+            (for [i (range 0 (node-count w))]
               (when (and (= (load target) api/NONE)
                          (= (.key (nd w i)) key)
                          (widgets/active? (.runtime w) i))
@@ -1917,7 +1917,7 @@
             (and (live-pane? w) (.shown w))
             (let [u (ui w)
                   (mut found) -1]
-              (for [i 0 (len (.shortcuts u))]
+              (for [i (range 0 (len (.shortcuts u)))]
                 (when (and (< (load found) 0)
                            (= (.key (get (.shortcuts u) i)) key))
                   (set! found i)
@@ -2130,7 +2130,7 @@
 (defn sync-watches! [(w (ptr WidgetPane))] (-> void)
   (let [u (ui w)
         (mut key) (ArrayList::new [u8] (alloc/malloc-allocator))]
-    (for [i 0 (len (.watches u))]
+    (for [i (range 0 (len (.watches u)))]
       (when (> i 0) (push! (mut key) (: 10 u8)) 0)
       (let [path (api/watch-path u (get (.watches u) i))]
         (extend! (mut key) (data path) (len path))))
@@ -2147,7 +2147,7 @@
                   :retain (nil)
                   :release (nil)
                   :describe (nil))]
-          (for [i 0 (len (.watches u))]
+          (for [i (range 0 (len (.watches u)))]
             (msg i64
                  paths
                  (sel c"addObject:")
@@ -2189,7 +2189,7 @@
   (widgets/service-poll!)
   (let [all (panes)
         (mut result) 0]
-    (for [i 0 (len (load all))]
+    (for [i (range 0 (len (load all)))]
       (let [w (get (load all) i)
             r (.runtime w)]
         (when (and poll (widgets/changed? r)) (widgets/reload! r) 0)
@@ -2212,7 +2212,7 @@
                   (topic String)
                   (payload String)] (-> void)
   (let [all (panes)]
-    (for [i 0 (len (load all))]
+    (for [i (range 0 (len (load all)))]
       (let [w (get (load all) i)]
         (when (!= (p/cast i64 w) (p/cast i64 sender))
           (widgets/message! (.runtime w) topic payload)
@@ -2236,7 +2236,7 @@
     (if (not (widgets/save-state! (.runtime w) (mut s)))
         (do (api/snapshot-free! (mut s)) (nil))
         (let [out (msg (ptr i8) (class c"NSMutableArray") (sel c"array") [])]
-          (for [k 0 (len (.entries s))]
+          (for [k (range 0 (len (.entries s)))]
             (let [e (get (.entries s) k)
                   key (api/snapshot-slice (mut s) (.key-at e) (.key-len e))
                   item
@@ -2284,7 +2284,7 @@
 (defn snapshot-of [(state (ptr i8))] (-> api/Snapshot)
   (let [(mut s) (api/snapshot-new (alloc/malloc-allocator))]
     (when (kind-of? state c"NSArray")
-      (for [k 0 (p/cast i64 (msg u64 state (sel c"count") []))]
+      (for [k (range 0 (p/cast i64 (msg u64 state (sel c"count") [])))]
         (let [item
                 (msg (ptr i8)
                      state
@@ -2327,7 +2327,7 @@
 ;;; SPEC is "NAME ARGS…"; the name ends at the first space.
 (defn spec-name [(spec String)] (-> String)
   (let [(mut end) (len spec)]
-    (for [i 0 (len spec)]
+    (for [i (range 0 (len spec))]
       (when (and (= (load end) (len spec)) (= (get spec i) (: 32 u8)))
         (set! end i)
         0))
@@ -2445,7 +2445,7 @@
 (defn any-animating? [] (-> bool)
   (let [all (panes)
         (mut any) false]
-    (for [i 0 (len (load all))]
+    (for [i (range 0 (len (load all)))]
       (when (animating? (get (load all) i)) (set! any true) 0))
     (load any)))
 
@@ -2463,7 +2463,7 @@
   (let [a (alloc/malloc-allocator)
         all (panes)
         (mut k) 0]
-    (for [i 0 (len (load all))]
+    (for [i (range 0 (len (load all)))]
       (let [other (get (load all) i)]
         (when (!= (p/cast i64 other) (p/cast i64 w))
           (set! (elem all (load k)) other)
@@ -2471,7 +2471,7 @@
           0)))
     (set! (.len all) (load k))
     (stop-watching! w)
-    (for [i 0 (len (.fields w))] (free-field! (elem (field w fields) i)))
+    (for [i (range 0 (len (.fields w)))] (free-field! (elem (field w fields) i)))
     (objc_setAssociatedObject (.view w) (pane-key) (nil) 0)
     (msg i64 (.view w) (sel c"removeFromSuperview") [])
     (release (.view w))

@@ -161,7 +161,7 @@
   (let [children (msg (ptr i8) (.document (state)) (sel c"subviews") [])
         wanted (row-tag id PART-EYE)]
     (do
-      (for [i 0 (s/count children)]
+      (for [i (range 0 (s/count children))]
         (let [child (s/at children i)]
           (if (= (msg i64 child (sel c"tag") []) wanted)
               (do
@@ -258,7 +258,7 @@
 ;;; alone, so a bell ringing elsewhere cannot take the field away while it is being typed in.
 (defn show-counts! [] (-> void)
   (let [children (msg (ptr i8) (.document (state)) (sel c"subviews") [])]
-    (for [i 0 (s/count children)]
+    (for [i (range 0 (s/count children))]
       (let [child (s/at children i)
             tag (msg i64 child (sel c"tag") [])]
         (when (and (>= tag 100) (= (tag-part tag) PART-COUNT))
@@ -276,10 +276,10 @@
         from-top (- (.h old-bounds) (+ (.y clip-bounds) (.h clip-bounds)))]
     (do
       (begin-transition!)
-      (for [i 0 (s/count copy)]
+      (for [i (range 0 (s/count copy))]
         (msg i64 (s/at copy i) (sel c"removeFromSuperview") []))
       (release copy)
-      (for [i 0 (s/count (projects/list root))]
+      (for [i (range 0 (s/count (projects/list root)))]
         (let [record (s/at (projects/list root) i)]
           (if (or (.show-hidden st)
                   (not (projects/hidden? (projects/profile root)
@@ -308,7 +308,7 @@
                (sel c"reflectScrolledClipView:")
                [(ptr i8)]
                clip)
-          (for [i 0 (s/count rows)]
+          (for [i (range 0 (s/count rows))]
             (let [record (s/at rows i)
                   hidden
                     (projects/hidden? (projects/profile root)
@@ -516,10 +516,10 @@
             profiles (projects/profiles root)
             total (s/count profiles)]
         (do
-          (for [i 0 (s/count copy)]
+          (for [i (range 0 (s/count copy))]
             (msg i64 (s/at copy i) (sel c"removeFromSuperview") []))
           (release copy)
-          (for [i 0 total]
+          (for [i (range 0 total)]
             (let [profile (s/at profiles i)
                   bar
                     (view (.indicators st)

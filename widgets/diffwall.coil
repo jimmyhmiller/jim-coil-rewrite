@@ -98,7 +98,7 @@
 (defn add-untracked! [(b (ptr Build))] (-> void)
   (let [list (text/str (.untracked b))
         (mut start) 0]
-    (for [i 0 (len list)]
+    (for [i (range 0 (len list))]
       (when (= (get list i) (: 0 u8))
         (let [rel (String::sub list (load start) i)
               (mut path) (text/owned (text/str (.root b)))]
@@ -123,7 +123,7 @@
 ;;; The slot of KEY, handing out a new number the first time it is seen.
 (defn number-of! [(b (ptr Build)) (key String)] (-> i64)
   (let [(mut found) -1]
-    (for [i 0 (len (.known-keys b))]
+    (for [i (range 0 (len (.known-keys b)))]
       (when (= (text/str (get (.known-keys b) i)) key)
         (set! found (get (.known-numbers b) i))
         0))
@@ -168,7 +168,7 @@
           count (len (.tiles self))]
       (when (> count limit)
         (set! (.skipped self) (- count limit))
-        (for [i limit count] (wall/tile-free! (elem (mut (.tiles self)) i)))
+        (for [i (range limit count)] (wall/tile-free! (elem (mut (.tiles self)) i)))
         (set! (.len (.tiles self)) limit)
         0)
       (do))
@@ -180,7 +180,7 @@
       (make-dir! (text/str dir))
       (free! (mut dir))
       (free! (mut parent)))
-    (for [i 0 (len (.tiles self))]
+    (for [i (range 0 (len (.tiles self)))]
       (let [t (elem (mut (.tiles self)) i)
             n (number-of! self (text/str (.key t)))
             (mut path) (ArrayList::new [u8] (alloc/malloc-allocator))]
@@ -254,7 +254,7 @@
 (defn tiles-text! [(s (ptr Wall))] (-> void)
   (let [out (field (field s state) tiles)]
     (clear! (mut out))
-    (for [i 0 (len (.slots s))]
+    (for [i (range 0 (len (.slots s)))]
       (let [t (elem (mut (.slots s)) i)]
         (push-field! out (.number t))
         (push-field! out (if (.hunk t) 1 0))
@@ -280,11 +280,11 @@
         (mut lines) (ArrayList::new [text/Span] (alloc/malloc-allocator))
         (mut fields) (ArrayList::new [String] (alloc/malloc-allocator))]
     (text/lines! saved (mut lines))
-    (for [k 0 (len lines)]
+    (for [k (range 0 (len lines))]
       (let [line (text/span-text saved (get lines k))
             (mut start) 0]
         (clear! (mut fields))
-        (for [i 0 (+ (len line) 1)]
+        (for [i (range 0 (+ (len line) 1))]
           (when (or (= i (len line)) (= (get line i) (: 9 u8)))
             (push! (mut fields) (String::sub line (load start) i))
             (set! start (+ i 1))
@@ -366,7 +366,7 @@
         (mut keys) (ArrayList::new [(ArrayList u8)] a)
         (mut numbers) (ArrayList::new [i64] a)]
     (set! (.per-hunk spec) (.per-hunk (.state s)))
-    (for [i 0 (len (.slots s))]
+    (for [i (range 0 (len (.slots s)))]
       (let [t (elem (mut (.slots s)) i)]
         (push! (mut keys) (text/owned (text/str (.key t))))
         (push! (mut numbers) (.number t))
@@ -408,7 +408,7 @@
 
 (defn slot-of [(s (ptr Wall)) (number i64)] (-> i64)
   (let [(mut found) -1]
-    (for [i 0 (len (.slots s))]
+    (for [i (range 0 (len (.slots s)))]
       (when (= (.number (elem (mut (.slots s)) i)) number)
         (set! found i)
         0))
@@ -423,7 +423,7 @@
         (mut widest) 0
         (mut stacked) 0.0
         control-h (wall/control-height count)]
-    (for [i 0 count]
+    (for [i (range 0 count)]
       (let [t (elem (mut (.slots s)) i)]
         (when (> (.cols t) (load widest)) (set! widest (.cols t)))
         (set! stacked (+ (load stacked) (wall/tile-height (.rows t)) wall/GAP))))
@@ -438,11 +438,11 @@
       (set! (.columns (.state s)) columns)
       (set! (.laid-out (.state s)) true)
       (move-self! e wall/ORIGIN wall/ORIGIN width control-h)
-      (for [i 0 count]
+      (for [i (range 0 count)]
         (let [t (elem (mut (.slots s)) i)
               b (wall/place! (mut w) (wall/tile-height (.rows t)))
               (mut fresh) false]
-          (for [k 0 (len (load opened))]
+          (for [k (range 0 (len (load opened)))]
             (when (= (get (load opened) k) (.number t)) (set! fresh true)))
           (set! (.x t) (.x b))
           (set! (.y t) (.y b))
@@ -467,7 +467,7 @@
                          (.columns (.state s))
                          (wall/control-height (len (.slots s))))
         (mut spec) (ArrayList::new [u8] (alloc/malloc-allocator))]
-    (for [i 0 (len (.slots s))]
+    (for [i (range 0 (len (.slots s)))]
       (let [t (elem (mut (.slots s)) i)]
         (when (> (.w t) 0.0)
           (wall/wall-note! (mut w)
@@ -477,7 +477,7 @@
                              :w (.w t)
                              :h (.h t)))
           0)))
-    (for [k 0 (len (load opened))]
+    (for [k (range 0 (len (load opened)))]
       (let [at (slot-of s (get (load opened) k))]
         (when (>= at 0)
           (let [t (elem (mut (.slots s)) at)
@@ -508,7 +508,7 @@
     (if (> (len (.problem b)) 0)
         (text/set-str! (mut (.error s)) (text/str (.problem b)))
         (clear! (mut (.error s))))
-    (for [i 0 (len (.tiles b))]
+    (for [i (range 0 (len (.tiles b)))]
       (let [t (elem (mut (.tiles b)) i)
             n (get (.numbers b) i)
             at (slot-of s n)]
@@ -547,10 +547,10 @@
                        :h 0.0))
               0))))
     ; Tiles of what is no longer in the diff close.
-    (for [i 0 (len (.slots s))]
+    (for [i (range 0 (len (.slots s)))]
       (let [old (elem (mut (.slots s)) i)
             (mut kept) false]
-        (for [k 0 (len (.numbers b))]
+        (for [k (range 0 (len (.numbers b)))]
           (when (= (get (.numbers b) k) (.number old)) (set! kept true)))
         (when (not (load kept))
           (tile-spec! s old (mut spec))
@@ -571,7 +571,7 @@
     (when (> (len (.changed b)) 0)
       (let [(mut notice) (ArrayList::new [u8] a)]
         (text/push-i64! (mut notice) (.id (.state s)))
-        (for [i 0 (len (.changed b))]
+        (for [i (range 0 (len (.changed b)))]
           (text/push-str! (mut notice) " ")
           (text/push-i64! (mut notice) (get (.changed b) i)))
         (emit! e (wall/changed-topic) (text/str notice))
@@ -679,7 +679,7 @@
 (defn tally! [(s (ptr Wall)) (ui (ptr Ui))] (-> void)
   (let [(mut adds) 0
         (mut dels) 0]
-    (for [i 0 (len (.slots s))]
+    (for [i (range 0 (len (.slots s)))]
       (let [t (elem (mut (.slots s)) i)]
         (set! adds (+ (load adds) (.adds t)))
         (set! dels (+ (load dels) (.dels t)))))
@@ -791,7 +791,7 @@
                 0)
               (divider! ui)
               (vstack! ui 0.0 0.0)
-              (for [i 0 (len (.slots self))] (index-row! self ui i))
+              (for [i (range 0 (len (.slots self)))] (index-row! self ui i))
               (end! ui)))
     (end! ui))
   (event [(self (ptr Wall)) (e (ptr Event))]
@@ -865,7 +865,7 @@
     (free! (mut (.args self)))
     (free! (mut (.dir self)))
     (free! (mut (.root self)))
-    (for [i 0 (len (.slots self))] (slot-free! (elem (mut (.slots self)) i)))
+    (for [i (range 0 (len (.slots self)))] (slot-free! (elem (mut (.slots self)) i)))
     (free! (mut (.slots self)))
     (free! (mut (.status self)))
     (free! (mut (.error self)))

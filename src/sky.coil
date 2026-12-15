@@ -90,7 +90,7 @@
                (sel c"animationWithKeyPath:")
                [(ptr i8)]
                (ns c"opacity"))]
-    (for [k 0 (+ TWINKLE-STEPS 1)]
+    (for [k (range 0 (+ TWINKLE-STEPS 1))]
       (let [t
               (* (/ (p/cast f64 k) (p/cast f64 TWINKLE-STEPS))
                  6.283185307179586)]
@@ -162,7 +162,7 @@
     (push! floor-stops (number 0.93))
     (push! floor-stops (number 1.0))
     (vertical! floor floor-colors floor-stops)
-    (for [i 0 STAR-COUNT]
+    (for [i (range 0 STAR-COUNT)]
       (let [star (plain-layer stars)
             size (+ 1.0 (* 1.2 (noise (+ (* i 5) 2))))]
         (msg i64
@@ -217,7 +217,7 @@
                         (* top 0.85)))
     (layer-frame! (.stars sky) (rect 0.0 horizon w top))
     (let [stars (msg (ptr i8) (.stars sky) (sel c"sublayers") [])]
-      (for [i 0 STAR-COUNT]
+      (for [i (range 0 STAR-COUNT)]
         (let [star
                 (msg (ptr i8)
                      stars

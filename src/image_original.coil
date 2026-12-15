@@ -184,7 +184,7 @@
                [u64]
                (p/cast u64 (+ length 1)))
         scratch (msg (ptr i8) buffer (sel c"mutableBytes") [])]
-    (for [i 0 length]
+    (for [i (range 0 length)]
       (when (and (< (msg i64 out (sel c"count") []) MAX-CANDIDATES)
                  (path-start? text i))
         (collect-from! text i scratch out)))
@@ -194,9 +194,9 @@
 ;;; same pixels premultiplied, as Core Graphics draws them.
 (defn difference [(thumbnail (ptr i8)) (drawn (ptr i8)) (pixels i64)] (-> f64)
   (let [(mut total) (: 0 i64)]
-    (for [i 0 pixels]
+    (for [i (range 0 pixels)]
       (let [alpha (& (byte-at thumbnail (+ (* i 4) 3)) 255)]
-        (for [channel 0 3]
+        (for [channel (range 0 3)]
           (let [at (+ (* i 4) channel)
                 plain (& (byte-at thumbnail at) 255)
                 expected (/ (* plain alpha) 255)
@@ -274,7 +274,7 @@
 (defn find [(text (ptr i8)) (w i64) (h i64) (thumbnail (ptr i8))] (-> (ptr i8))
   (let [paths (candidates text)
         (mut found) (nil)]
-    (for [i 0 (msg i64 paths (sel c"count") [])]
+    (for [i (range 0 (msg i64 paths (sel c"count") []))]
       (when (nil? (load found))
         (let [path (msg (ptr i8) paths (sel c"objectAtIndex:") [i64] i)]
           (when (original? path w h thumbnail)

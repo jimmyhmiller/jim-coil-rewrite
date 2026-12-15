@@ -63,7 +63,7 @@
   (let [(mut spans) (ArrayList::new [text/Span] (alloc/malloc-allocator))
         (mut found) false]
     (text/lines! paths (mut spans))
-    (for [i 0 (len spans)]
+    (for [i (range 0 (len spans))]
       (when (text/starts-with? (text/span-text paths (get spans i)) prefix)
         (set! found true)
         0))

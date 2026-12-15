@@ -142,7 +142,7 @@
       (clear! (mut (.branches s)))
       (text/set-str! (field s default-branch) "main")
       (let [(mut saw-main) false]
-        (for [k 0 (json/count (mut r) list)]
+        (for [k (range 0 (json/count (mut r) list))]
           (let [b (json/nth (mut r) list k)
                 name-at (keep! s (mut r) b "name")
                 name-len (kept s name-at)
@@ -174,7 +174,7 @@
         list (reply-list s (mut r) "worktrees")]
     (when (>= list 0)
       (clear! (mut (.worktrees s)))
-      (for [k 0 (json/count (mut r) list)]
+      (for [k (range 0 (json/count (mut r) list))]
         (let [w (json/nth (mut r) list k)
               path-at (keep! s (mut r) w "path")
               path-len (kept s path-at)
@@ -565,13 +565,13 @@
           (button! ui "new_branch" "+ Branch")
           (end! ui)
           (let [now (now-ms)]
-            (for [i 0 (len (.branches self))] (branch-row! self ui i now)))
+            (for [i (range 0 (len (.branches self)))] (branch-row! self ui i now)))
           (do))
         (do
           (hstack! ui 6.0 0.0)
           (button! ui "wt_new" "+ Worktree")
           (end! ui)
-          (for [i 0 (len (.worktrees self))] (worktree-row! self ui i))
+          (for [i (range 0 (len (.worktrees self)))] (worktree-row! self ui i))
           (do)))
     (dialog-view! self ui)
     (end! ui))
@@ -614,7 +614,7 @@
         (proc/running? (job self JOB-WRITE))))
   (destroy! [(self (ptr Branches))]
     (-> void)
-    (for [k 0 4] (proc/free! (job self k)))
+    (for [k (range 0 4)] (proc/free! (job self k)))
     (free! (mut (.repo self)))
     (free! (mut (.status self)))
     (free! (mut (.strings self)))
@@ -652,7 +652,7 @@
                         :wt-path (ArrayList::new [u8] a)
                         :wt-branch (ArrayList::new [u8] a)
                         :outside (live/refresher)))]
-    (for [k 0 4] (set! (job s k) (proc/job-new (host saved))))
+    (for [k (range 0 4)] (set! (job s k) (proc/job-new (host saved))))
     (refresh! s)
     s))
 
