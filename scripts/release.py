@@ -34,6 +34,8 @@ import plistlib
 import shutil
 import subprocess
 
+import macos
+
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / 'build/dist'
 APP = DIST / 'JimCoil.app'
@@ -115,16 +117,6 @@ def bundle_libraries(binaries, frameworks):
             stderr=subprocess.DEVNULL)
         add_rpath(target, '@loader_path')
     return list(copied.values())
-
-
-def minimum_macos(binary):
-    lines = output('otool', '-l', str(binary)).splitlines()
-    for i, line in enumerate(lines):
-        if line.strip() == 'cmd LC_BUILD_VERSION':
-            for follow in lines[i:i + 6]:
-                if follow.strip().startswith('minos'):
-                    return follow.split()[1]
-    raise SystemExit('No LC_BUILD_VERSION in ' + str(binary))
 
 
 def main():
@@ -210,7 +202,7 @@ def main():
         plistlib.dump({'CFBundleIdentifier': 'dev.jim.coil.release', 'CFBundleName': 'Jim Coil',
             'CFBundleExecutable': 'jim-coil', 'CFBundleIconFile': 'icon', 'CFBundlePackageType': 'APPL',
             'CFBundleShortVersionString': version, 'CFBundleVersion': version,
-            'LSMinimumSystemVersion': minimum_macos(app_binary),
+            'LSMinimumSystemVersion': macos.MINIMUM,
             'NSHighResolutionCapable': True,
             'NSMicrophoneUsageDescription': 'Jim transcribes your speech into the focused terminal when you start dictation.', 'NSPrincipalClass': 'NSApplication'}, f)
 
@@ -225,6 +217,11 @@ def main():
             stray = dependencies(path)
             if stray:
                 raise SystemExit(str(path) + ' links ' + ', '.join(stray))
+
+    # It has to open on every Mac it says it does, not only on ones like this.
+    problems, _ = macos.check(APP)
+    if problems:
+        raise SystemExit('The release would not run on macOS ' + macos.MINIMUM + ':\n  ' + '\n  '.join(problems))
 
     # Only what this script changed is signed again; jimc keeps the signature it was
     # built with. The service shares the app's identity: macOS applies the app's privacy

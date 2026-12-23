@@ -7,8 +7,12 @@ import shutil
 import subprocess
 import sys
 
+import macos
+
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'build/JimCoil.app'
+# Read by the linker, for everything built below.
+os.environ['MACOSX_DEPLOYMENT_TARGET'] = macos.MINIMUM
 (APP / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
 # --jit=native repeats Coil.toml's `jit`, which coil 451caf843 ignores, linking LLVM.
 subprocess.run(['coil', 'build', '--jit=native', '-o', 'build/jim-next'], cwd=ROOT, check=True)  # also builds build/jim-session and build/bin/jimc

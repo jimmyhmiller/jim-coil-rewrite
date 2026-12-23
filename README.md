@@ -47,6 +47,10 @@ does at run time needs a compiler.
   widget imports, `src/`, `widgets/`, `config/`, `jimc`, and
   Ghostty's resources. `Contents/MacOS` holds `jim-session` beside the app.
 
+A release runs on macOS 26.5 and later, whichever macOS built it. `scripts/macos.py` sets
+that minimum for every build, and `release.py` refuses an app with a binary that needs a
+newer one or that names an API introduced later.
+
 The release never writes into its bundle. On first launch, and whenever the
 release changes, it copies its root to
 `~/Library/Application Support/JimCoil/root` and works there

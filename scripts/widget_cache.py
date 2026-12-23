@@ -20,11 +20,15 @@ import shutil
 import subprocess
 import sys
 
+import macos
+
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / 'build/widget-cache'
 FNV_OFFSET = 0xcbf29ce484222325
 FNV_PRIME = 0x100000001b3
 MASK = (1 << 64) - 1
+# Read by the linker.
+os.environ['MACOSX_DEPLOYMENT_TARGET'] = macos.MINIMUM
 
 
 def hash_bytes(h, data):
@@ -54,7 +58,8 @@ def key(source):
 
 def compiler_identity():
     """The coil on PATH: its version line and a digest of the binary, so a
-    reinstall at the same commit still counts as a different compiler."""
+    reinstall at the same commit still counts as a different compiler. With it, the
+    macOS built for, which also makes a different library."""
     found = shutil.which('coil')
     if found is None:
         raise SystemExit('widget_cache.py: no coil on PATH')
@@ -62,7 +67,7 @@ def compiler_identity():
     version = subprocess.run(['coil', '--version'], capture_output=True, text=True,
                              check=True).stdout.strip()
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    return version + '\n' + digest
+    return version + '\n' + digest + '\nmacOS ' + macos.MINIMUM
 
 
 def current(path, wanted):
