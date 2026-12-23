@@ -132,6 +132,34 @@ once replay ends, so a running TUI is not resized unless the size really changed
 Replay is exact for the retained stream, not a model snapshot. Reboot recovery and
 graphics referencing vanished files require further work.
 
+## Remote terminals
+
+A remote terminal is an ordinary session whose service runs
+`shell-integration/zsh/jim-remote HOST NAME DIR` in place of a shell. The script runs
+`ssh HOST keep-running connect NAME` again whenever it ends, so the network, sleep and a quit
+of Jim need nothing from the app. After a reboot the service is gone too, and restoring the
+pane starts another with the same host and name, saved in the layout.
+
+`keep-running connect` starts the session if it isn't running, and says by its exit code why
+it ended: 0, the session is over; 3, another client took it. Neither is retried without a
+Return: retrying the first would start a session nobody asked for, and the second would have
+two terminals taking it from each other. ssh's own failures are retried with a growing wait of
+up to ten seconds, except a refused key or host key, which would get the address banned. A
+dead network is noticed within 15 seconds (`ServerAliveInterval`). On reconnecting,
+keep-running clears the terminal and sends its history, filtered of bells, notifications,
+clipboard writes and queries.
+
+`canvas/send-away!` and `bring-back!` swap a pane's terminal through `replace-terminal!`. The
+local shell's session id stays in `left-behind`, and its service keeps running until the pane
+is brought back or closed. A remote terminal ignores the working directory its shell reports,
+which is one on the host.
+
+The `remote` widget starts `shell-integration/remote/watch-sessions`, which keeps one ssh open
+running `sessions.py` on the host. That prints the sessions when they change, the script
+replaces a feed file, and the widget watches the file, so an idle list costs no frames here.
+A session's Claude Code is found from `~/.claude/sessions/PID.json` by walking up from its
+process to a keep-running one. It reads `/proc`, so the host must run Linux.
+
 ## The shell's TERM over ssh
 
 The service starts each shell with `TERM=xterm-ghostty` and `TERMINFO` pointing at the
@@ -225,8 +253,8 @@ pane other than the focused one leaves focus alone, since either can happen mid-
 
 ## Widgets built ahead of time
 
-The JIT takes most of a second to compile a widget, and every launch used to compile
-every widget on screen, one at a time, behind "Loading widget…". Instead,
+Compiling every visible widget at launch used to make panes wait behind
+"Loading widget…" while the JIT compiled them one at a time. Now
 `scripts/widget_cache.py` builds each widget into `build/widget-cache/NAME.dylib`. It
 runs from `scripts/build.py`, so `dev-restart.sh` and releases have it. Each library is
 the widget followed by `src/widget_shim.txt`, compiled with `coil.safety` and linked with
@@ -238,12 +266,17 @@ the widget followed by `src/widget_shim.txt`, compiled with `coil.safety` and li
 - `widget_api.coil`;
 - every widget-kit file.
 
-When `compile!` reads a source, `use-precompiled!` hashes the same inputs from disk. If
-the key matches, it loads the library with `dlopen` on the main thread and boots the
-panes at once, so a pane never waits behind another widget's compile. A widget edited
-since it was built doesn't match and goes to the JIT as before. The guard counts a
-widget library's code as widget code (`guard/widget-image!`), so the watchdog can still
-stop it. A loaded library stays loaded.
+Jim embeds the shim and the API with `include-str`. At load time, `use-precompiled!`
+hashes those embedded sources with the widget and kit files on disk. If the key
+matches, it loads the library with `dlopen` on the main thread and boots the panes
+at once. The guard counts a widget library's code as widget code
+(`guard/widget-image!`), so the watchdog can still stop it. A loaded library stays
+loaded.
+
+On a cache miss, the worker enables `coil.safety` and submits the embedded
+`jim.widget-api` module to the JIT before compiling the widget and shim. Imports
+from the widget and its kit modules resolve to that session's copy. This keeps the
+layouts shared with Jim consistent even if the checkout's API changes or disappears.
 
 ## Widgets that crash
 

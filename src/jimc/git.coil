@@ -55,11 +55,12 @@ P defaults to the repository holding this directory.
 (const UNTRACKED 4)
 
 (defn change-name [(change i64)] (-> String)
-  (cond (= change ADDED) "added"
-        (= change REMOVED) "removed"
-        (= change RENAMED) "renamed"
-        (= change UNTRACKED) "untracked"
-        :else "modified"))
+  (cond
+    (= change ADDED) "added"
+    (= change REMOVED) "removed"
+    (= change RENAMED) "renamed"
+    (= change UNTRACKED) "untracked"
+    :else "modified"))
 
 ;;; Three lines of context, as git shows.
 (const CONTEXT-LINES 3)
@@ -81,26 +82,27 @@ P defaults to the repository holding this directory.
         (for [i (range 0 (len lines))]
           (let [line (get lines i)
                 last (- (len out) 1)]
-            (cond (starts-with? line "worktree ")
-                    (push! (mut out)
-                           (Worktree
-                             :path (String::sub line 9 (len line))
-                             :branch ""
-                             :head ""
-                             :main (= (len out) 0)
-                             :locked false))
-                  (< last 0) (do)
-                  (starts-with? line "HEAD ")
-                    (set! (.head (elem out last)) (String::sub line 5 (len line)))
-                  (starts-with? line "branch ")
-                    (let [branch (String::sub line 7 (len line))]
-                      (set! (.branch (elem out last))
-                            (if (starts-with? branch "refs/heads/")
-                                (String::sub branch 11 (len branch))
-                                branch)))
-                  (or (= line "locked") (starts-with? line "locked "))
-                    (set! (.locked (elem out last)) true)
-                  :else (do)))))
+            (cond
+              (starts-with? line "worktree ")
+              (push! (mut out)
+                     (Worktree
+                       :path (String::sub line 9 (len line))
+                       :branch ""
+                       :head ""
+                       :main (= (len out) 0)
+                       :locked false))
+              (< last 0) (do)
+              (starts-with? line "HEAD ")
+              (set! (.head (elem out last)) (String::sub line 5 (len line)))
+              (starts-with? line "branch ")
+              (let [branch (String::sub line 7 (len line))]
+                (set! (.branch (elem out last))
+                      (if (starts-with? branch "refs/heads/")
+                          (String::sub branch 11 (len branch))
+                          branch)))
+              (or (= line "locked") (starts-with? line "locked "))
+              (set! (.locked (elem out last)) true)
+              :else (do)))))
       0)
     out))
 
@@ -190,19 +192,20 @@ P defaults to the repository holding this directory.
                       ; A rename's original path is the next field.
                       (when (or (= x (: 82 u8)) (= x (: 67 u8)))
                         (set! i (+ (load i) 1)))
-                      (cond (and (= x (: 63 u8)) (= y (: 63 u8)))
-                              (set! untracked (+ (load untracked) 1))
-                            (or (= x (: 85 u8))
-                                (= y (: 85 u8))
-                                (and (= x (: 65 u8)) (= y (: 65 u8)))
-                                (and (= x (: 68 u8)) (= y (: 68 u8))))
-                              (set! conflicted (+ (load conflicted) 1))
-                            :else
-                              (do
-                                (when (!= x (: 32 u8))
-                                  (set! staged (+ (load staged) 1)))
-                                (when (!= y (: 32 u8))
-                                  (set! unstaged (+ (load unstaged) 1))))))))
+                      (cond
+                        (and (= x (: 63 u8)) (= y (: 63 u8)))
+                        (set! untracked (+ (load untracked) 1))
+                        (or (= x (: 85 u8))
+                            (= y (: 85 u8))
+                            (and (= x (: 65 u8)) (= y (: 65 u8)))
+                            (and (= x (: 68 u8)) (= y (: 68 u8))))
+                        (set! conflicted (+ (load conflicted) 1))
+                        :else
+                        (do
+                          (when (!= x (: 32 u8))
+                            (set! staged (+ (load staged) 1)))
+                          (when (!= y (: 32 u8))
+                            (set! unstaged (+ (load unstaged) 1))))))))
                 (set! i (+ (load i) 1))))
             0))
         (wire/open-object! out "state")
@@ -326,37 +329,38 @@ P defaults to the repository holding this directory.
 (defn log! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
   (let [root (resolve-repo line r)
         limit (if (flag? line "--limit") (flag-value line "--limit") "20")]
-    (cond (failed? r) (do)
-          (not (integer? limit)) (fail! r (join3 "bad --limit: " limit ""))
-          :else
-            (let [(mut args) (ArrayList::new [String] (heap))
-                  out (field r out)]
-              (push! (mut args) "log")
-              (push! (mut args) "--format=%H%x1f%s%x1f%an%x1f%at")
-              (push! (mut args) (join3 "-n" limit ""))
-              (when (flag? line "--path")
-                (push! (mut args) "--")
-                (push! (mut args) (flag-value line "--path")))
-              (let [ran (git (cast String root) true (slice args))]
-                (if (not (.ok ran))
-                    (fail! r (.err ran))
-                    (do
-                      (wire/open-array! out "commits")
-                      (let [lines (split-on (.out ran) (: 10 u8))]
-                        (for [i (range 0 (len lines))]
-                          (let [parts (split-on (get lines i) (: 31 u8))]
-                            (when (>= (len parts) 4)
-                              (wire/open-object! out "")
-                              (wire/field-string! out "sha" (get parts 0))
-                              (wire/field-string! out "subject" (get parts 1))
-                              (wire/field-string! out "author" (get parts 2))
-                              (wire/field-i64! out
-                                               "ts_ms"
-                                               (* (leading-integer (get parts 3))
-                                                  1000))
-                              (wire/close-object! out)
-                              0))))
-                      (wire/close-array! out))))))))
+    (cond
+      (failed? r) (do)
+      (not (integer? limit)) (fail! r (join3 "bad --limit: " limit ""))
+      :else
+      (let [(mut args) (ArrayList::new [String] (heap))
+            out (field r out)]
+        (push! (mut args) "log")
+        (push! (mut args) "--format=%H%x1f%s%x1f%an%x1f%at")
+        (push! (mut args) (join3 "-n" limit ""))
+        (when (flag? line "--path")
+          (push! (mut args) "--")
+          (push! (mut args) (flag-value line "--path")))
+        (let [ran (git (cast String root) true (slice args))]
+          (if (not (.ok ran))
+              (fail! r (.err ran))
+              (do
+                (wire/open-array! out "commits")
+                (let [lines (split-on (.out ran) (: 10 u8))]
+                  (for [i (range 0 (len lines))]
+                    (let [parts (split-on (get lines i) (: 31 u8))]
+                      (when (>= (len parts) 4)
+                        (wire/open-object! out "")
+                        (wire/field-string! out "sha" (get parts 0))
+                        (wire/field-string! out "subject" (get parts 1))
+                        (wire/field-string! out "author" (get parts 2))
+                        (wire/field-i64! out
+                                         "ts_ms"
+                                         (* (leading-integer (get parts 3))
+                                            1000))
+                        (wire/close-object! out)
+                        0))))
+                (wire/close-array! out))))))))
 
 ;;; ---- diffs ----------------------------------------------------------------------
 
@@ -423,29 +427,31 @@ P defaults to the repository holding this directory.
         (mut i) 0]
     (while (< (load i) (len parts))
       (let [code (get (get parts (load i)) 0)]
-        (cond (or (= code (: 82 u8)) (= code (: 67 u8)))
-                (do
-                  (when (< (+ (load i) 2) (len parts))
-                    (push! (mut out)
-                           (Named
-                             :change RENAMED
-                             :old-path (get parts (+ (load i) 1))
-                             :path (get parts (+ (load i) 2))))
-                    0)
-                  (set! i (+ (load i) 3)))
-              :else
-                (do
-                  (when (< (+ (load i) 1) (len parts))
-                    (push! (mut out)
-                           (Named
-                             :change
-                               (cond (= code (: 65 u8)) ADDED
-                                     (= code (: 68 u8)) REMOVED
-                                     :else MODIFIED)
-                             :old-path ""
-                             :path (get parts (+ (load i) 1))))
-                    0)
-                  (set! i (+ (load i) 2))))))
+        (cond
+          (or (= code (: 82 u8)) (= code (: 67 u8)))
+          (do
+            (when (< (+ (load i) 2) (len parts))
+              (push! (mut out)
+                     (Named
+                       :change RENAMED
+                       :old-path (get parts (+ (load i) 1))
+                       :path (get parts (+ (load i) 2))))
+              0)
+            (set! i (+ (load i) 3)))
+          :else
+          (do
+            (when (< (+ (load i) 1) (len parts))
+              (push! (mut out)
+                     (Named
+                       :change
+                         (cond
+                           (= code (: 65 u8)) ADDED
+                           (= code (: 68 u8)) REMOVED
+                           :else MODIFIED)
+                       :old-path ""
+                       :path (get parts (+ (load i) 1))))
+              0)
+            (set! i (+ (load i) 2))))))
     out))
 
 (defstruct DiffSet [(files (ArrayList FileDiff)) (ok bool) (error String)])
@@ -509,11 +515,12 @@ P defaults to the repository holding this directory.
                           deleted (or (= x (: 68 u8)) (= y (: 68 u8)))
                           added (or (= x (: 65 u8)) untracked)
                           change
-                            (cond untracked UNTRACKED
-                                  added ADDED
-                                  deleted REMOVED
-                                  renamed RENAMED
-                                  :else MODIFIED)
+                            (cond
+                              untracked UNTRACKED
+                              added ADDED
+                              deleted REMOVED
+                              renamed RENAMED
+                              :else MODIFIED)
                           old
                             (if added
                                 ""
@@ -721,9 +728,10 @@ P defaults to the repository holding this directory.
                 (wire/open-object! out "")
                 (wire/field-string! out
                                     "kind"
-                                    (cond (= (.kind l) td/ADDED) "added"
-                                          (= (.kind l) td/REMOVED) "removed"
-                                          :else "context"))
+                                    (cond
+                                      (= (.kind l) td/ADDED) "added"
+                                      (= (.kind l) td/REMOVED) "removed"
+                                      :else "context"))
                 (line-number! out "old" (.old l))
                 (line-number! out "new" (.new l))
                 (wire/field-string! out "text" (.text l))
@@ -749,28 +757,29 @@ P defaults to the repository holding this directory.
         mode (if (flag? line "--mode") (flag-value line "--mode") "working")]
     (when (not (failed? r))
       (let [(mut set)
-              (cond (= mode "working") (working-diff (cast String root))
-                    (= mode "staged") (staged-diff (cast String root))
-                    (= mode "unstaged") (unstaged-diff (cast String root))
-                    (= mode "range")
-                      (if (flag? line "--base")
-                          (range-diff (cast String root)
-                                      (flag-value line "--base")
-                                      (if (flag? line "--head")
-                                          (flag-value line "--head")
-                                          "HEAD"))
-                          (DiffSet
-                            :files (ArrayList::new [FileDiff] (heap))
-                            :ok false
-                            :error "--mode range needs --base"))
-                    :else
-                      (DiffSet
-                        :files (ArrayList::new [FileDiff] (heap))
-                        :ok false
-                        :error
-                          (join3 "bad --mode '"
-                                 mode
-                                 "' (working|staged|unstaged|range)")))]
+              (cond
+                (= mode "working") (working-diff (cast String root))
+                (= mode "staged") (staged-diff (cast String root))
+                (= mode "unstaged") (unstaged-diff (cast String root))
+                (= mode "range")
+                (if (flag? line "--base")
+                    (range-diff (cast String root)
+                                (flag-value line "--base")
+                                (if (flag? line "--head")
+                                    (flag-value line "--head")
+                                    "HEAD"))
+                    (DiffSet
+                      :files (ArrayList::new [FileDiff] (heap))
+                      :ok false
+                      :error "--mode range needs --base"))
+                :else
+                (DiffSet
+                  :files (ArrayList::new [FileDiff] (heap))
+                  :ok false
+                  :error
+                    (join3 "bad --mode '"
+                           mode
+                           "' (working|staged|unstaged|range)")))]
         (if (.ok set)
             (diff-json! (field r out) (mut set) (not (flag? line "--no-text")))
             (fail! r (.error set)))
@@ -827,16 +836,17 @@ P defaults to the repository holding this directory.
     (when (and (not (failed? r))
                (change! root
                         r
-                        (cond (not (flag? line "--new-branch"))
-                                ["worktree" "add" path branch]
-                              (flag? line "--from")
-                                ["worktree"
-                                 "add"
-                                 "-b"
-                                 branch
-                                 path
-                                 (flag-value line "--from")]
-                              :else ["worktree" "add" "-b" branch path])))
+                        (cond
+                          (not (flag? line "--new-branch"))
+                          ["worktree" "add" path branch]
+                          (flag? line "--from")
+                          ["worktree"
+                           "add"
+                           "-b"
+                           branch
+                           path
+                           (flag-value line "--from")]
+                          :else ["worktree" "add" "-b" branch path])))
       (wire/field-string! (field r out) "path" path)
       (wire/field-string! (field r out) "branch" branch)
       0)
@@ -923,9 +933,10 @@ P defaults to the repository holding this directory.
     (for [i (range 0 (.count h))]
       (let [l (td/hunk-line d h i)]
         (wire/push-byte! (mut out)
-                         (cond (= (.kind l) td/ADDED) (: 43 u8)
-                               (= (.kind l) td/REMOVED) (: 45 u8)
-                               :else (: 32 u8)))
+                         (cond
+                           (= (.kind l) td/ADDED) (: 43 u8)
+                           (= (.kind l) td/REMOVED) (: 45 u8)
+                           :else (: 32 u8)))
         (wire/push-str! (mut out) (.text l))
         (wire/push-byte! (mut out) (: 10 u8))
         (when (or (and (!= (.kind l) td/ADDED)
@@ -944,40 +955,45 @@ P defaults to the repository holding this directory.
         file (required line r "--file")
         header (required line r "--hunk-header")]
     (when (not (failed? r))
-      (let [(mut set) (if stage (unstaged-diff (cast String root)) (staged-diff (cast String root)))
+      (let [(mut set)
+              (if stage
+                  (unstaged-diff (cast String root))
+                  (staged-diff (cast String root)))
             (mut at) -1]
         (for [i (range 0 (len (.files set)))]
           (when (= (.path (get (.files set) i)) file) (set! at i)))
-        (cond (not (.ok set)) (fail! r (.error set))
-              (< (load at) 0) (fail! r "stale")
-              :else
-                (let [f (elem (field set files) (load at))
-                      reason
-                        (cond (.binary f) "binary"
-                              (= (.change f) RENAMED) "renamed"
-                              (= (.change f) UNTRACKED) "untracked"
-                              :else "")]
-                  (if (> (len reason) 0)
-                      (fail! r
-                             (join3 (join3 "hunk-level staging not supported for "
-                                           reason
-                                           " files; use ")
-                                    (if stage "stage-file" "unstage-file")
-                                    (join3 " --file " file "")))
-                      (let [d (field f diff)
-                            (mut found) -1]
-                        (for [i (range 0 (len (.hunks d)))]
-                          (when (= (hunk-header d (get (.hunks d) i)) header)
-                            (set! found i)))
-                        (if (< (load found) 0)
-                            (fail! r "stale")
-                            (apply-hunk! root
-                                         r
-                                         f
-                                         (get (.hunks d) (load found))
-                                         stage
-                                         file
-                                         header))))))
+        (cond
+          (not (.ok set)) (fail! r (.error set))
+          (< (load at) 0) (fail! r "stale")
+          :else
+          (let [f (elem (field set files) (load at))
+                reason
+                  (cond
+                    (.binary f) "binary"
+                    (= (.change f) RENAMED) "renamed"
+                    (= (.change f) UNTRACKED) "untracked"
+                    :else "")]
+            (if (> (len reason) 0)
+                (fail! r
+                       (join3 (join3 "hunk-level staging not supported for "
+                                     reason
+                                     " files; use ")
+                              (if stage "stage-file" "unstage-file")
+                              (join3 " --file " file "")))
+                (let [d (field f diff)
+                      (mut found) -1]
+                  (for [i (range 0 (len (.hunks d)))]
+                    (when (= (hunk-header d (get (.hunks d) i)) header)
+                      (set! found i)))
+                  (if (< (load found) 0)
+                      (fail! r "stale")
+                      (apply-hunk! root
+                                   r
+                                   f
+                                   (get (.hunks d) (load found))
+                                   stage
+                                   file
+                                   header))))))
         0))
     (do)))
 
@@ -1014,18 +1030,19 @@ P defaults to the repository holding this directory.
                      (push! (mut check) patch-path)
                      (push! (mut args) patch-path)
                      (let [checked (git (cast String root) false (slice check))]
-                       (cond (not (.ok checked))
-                               (do
-                                 (fail! r "stale")
-                                 (set! (.detail r) (.err checked)))
-                             (change! root r (slice args))
-                               (do
-                                 (wire/field-string! (field r out) "file" file)
-                                 (wire/field-string! (field r out)
-                                                     "hunk"
-                                                     header)
-                                 (wire/field-bool! (field r out) "staged" stage))
-                             :else (do))))
+                       (cond
+                         (not (.ok checked))
+                         (do
+                           (fail! r "stale")
+                           (set! (.detail r) (.err checked)))
+                         (change! root r (slice args))
+                         (do
+                           (wire/field-string! (field r out) "file" file)
+                           (wire/field-string! (field r out)
+                                               "hunk"
+                                               header)
+                           (wire/field-bool! (field r out) "staged" stage))
+                         :else (do))))
                    (temp/remove! patch-path)
                    0)))))
     (do)))
@@ -1038,7 +1055,10 @@ P defaults to the repository holding this directory.
 
 ;;; `jimc git VERB …`: the flags each verb takes, then the verb.
 (defn run! [(verb (slice u8))] (-> i64)
-  (if (or (= (cast String verb) "") (= (cast String verb) "help") (= (cast String verb) "--help") (= (cast String verb) "-h"))
+  (if (or (= (cast String verb) "")
+          (= (cast String verb) "help")
+          (= (cast String verb) "--help")
+          (= (cast String verb) "-h"))
       (if (= (cast String verb) "") (usage!) (do (print! (: 1 i32) USAGE) 0))
       (let [(mut line)
               (parse-from 3
@@ -1047,29 +1067,30 @@ P defaults to the repository holding this directory.
             l (p/cast (ptr Parsed) (mut line))
             (mut r) (reply-new)
             reply (p/cast (ptr Reply) (mut r))]
-        (cond (> (len (.problem line)) 0) (fail! reply (.problem line))
-              (> (word-count l) 0)
-                (fail! reply
-                       (join3 "git "
-                              (cast String verb)
-                              " takes no words, only flags: see jimc git help"))
-              (= (cast String verb) "status") (status! l reply)
-              (= (cast String verb) "branches") (branches! l reply)
-              (= (cast String verb) "worktrees") (worktrees! l reply)
-              (= (cast String verb) "log") (log! l reply)
-              (= (cast String verb) "diff") (diff! l reply)
-              (= (cast String verb) "checkout") (checkout! l reply)
-              (= (cast String verb) "branch-new") (branch-new! l reply)
-              (= (cast String verb) "worktree-add") (worktree-add! l reply)
-              (= (cast String verb) "worktree-rm") (worktree-rm! l reply)
-              (= (cast String verb) "fetch") (fetch! l reply)
-              (= (cast String verb) "stage-hunk") (hunk! l reply true)
-              (= (cast String verb) "unstage-hunk") (hunk! l reply false)
-              (= (cast String verb) "stage-file") (whole-file! l reply true)
-              (= (cast String verb) "unstage-file") (whole-file! l reply false)
-              :else
-                (fail! reply
-                       (join3 "unknown subcommand '"
-                              (cast String verb)
-                              "' (see jimc git help)")))
+        (cond
+          (> (len (.problem line)) 0) (fail! reply (.problem line))
+          (> (word-count l) 0)
+          (fail! reply
+                 (join3 "git "
+                        (cast String verb)
+                        " takes no words, only flags: see jimc git help"))
+          (= (cast String verb) "status") (status! l reply)
+          (= (cast String verb) "branches") (branches! l reply)
+          (= (cast String verb) "worktrees") (worktrees! l reply)
+          (= (cast String verb) "log") (log! l reply)
+          (= (cast String verb) "diff") (diff! l reply)
+          (= (cast String verb) "checkout") (checkout! l reply)
+          (= (cast String verb) "branch-new") (branch-new! l reply)
+          (= (cast String verb) "worktree-add") (worktree-add! l reply)
+          (= (cast String verb) "worktree-rm") (worktree-rm! l reply)
+          (= (cast String verb) "fetch") (fetch! l reply)
+          (= (cast String verb) "stage-hunk") (hunk! l reply true)
+          (= (cast String verb) "unstage-hunk") (hunk! l reply false)
+          (= (cast String verb) "stage-file") (whole-file! l reply true)
+          (= (cast String verb) "unstage-file") (whole-file! l reply false)
+          :else
+          (fail! reply
+                 (join3 "unknown subcommand '"
+                        (cast String verb)
+                        "' (see jimc git help)")))
         (finish! reply))))

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Keep FEED holding HOST's keep-running sessions, as JSON, for as long as process OWNER
+# runs. FEED is replaced only when they change, so a widget can watch the file instead of
+# asking over and over.
+#
+#   watch-sessions HOST FEED OWNER
+#
+# While HOST can't be reached FEED says so, and this keeps trying.
+host=$1 feed=$2 owner=$3
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+delay=2
+
+put() {
+    printf '%s\n' "$1" > "$feed.new" && mv -f "$feed.new" "$feed"
+}
+
+# A Jim that crashed can't stop this. It leads its own process group.
+(while kill -0 "$owner" 2>/dev/null; do sleep 5; done; kill -TERM 0) &
+
+errors=$(mktemp -t jim-sessions) || exit 1
+trap 'rm -f "$errors"; exit 0' HUP INT TERM
+
+while :; do
+    # -T: only data comes back. BatchMode: nothing here could answer a question.
+    ssh -T -o BatchMode=yes -o ConnectTimeout=10 \
+        -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+        -o ControlMaster=no -o ControlPath=none \
+        "$host" 'exec python3 -u -' < "$here/sessions.py" 2> "$errors" |
+        while IFS= read -r line; do
+            [ -z "$line" ] || put "$line"
+        done
+    # As a JSON string: the characters that would end or break one are dropped.
+    reason=$(grep -v '^debug' "$errors" | tail -n 1 | tr -d '\000-\037"\\')
+    put "{\"ok\":false,\"error\":\"${reason:-the connection closed}\"}"
+    # A refused key stays refused, and asking often gets an address banned.
+    if grep -qE 'Permission denied|Host key verification failed' "$errors"; then
+        delay=300
+    fi
+    # In the background, so a signal is not kept waiting for it.
+    sleep "$delay" & wait $!
+    [ "$delay" -ge 10 ] || delay=$((delay * 2))
+done

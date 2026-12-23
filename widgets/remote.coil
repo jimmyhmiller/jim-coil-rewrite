@@ -1,0 +1,443 @@
+(module widgets.remote)
+(import "coil.alloc" :as alloc)
+(import "coil.arraylist" :use *)
+(import "coil.fs" :as fs)
+(import "coil.libc" :as libc)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+(import "coil.string" :as str)
+(import "jim.widget-api" :use *)
+(import "jim.widget-kit.text" :as text)
+(import "jim.widget-kit.json" :as json)
+(import "jim.widget-kit.proc" :as proc)
+(import "jim.widget-kit.host" :as host)
+(import "jim.widget-kit.git-view" :as gv)
+
+;;; The keep-running sessions on the host config/remote names. One running Claude Code
+;;; goes by the name Claude gave its conversation. Clicking a session shows it in a
+;;; terminal: the one on this canvas that has it, or a new one.
+;;;
+;;; Opening it: "remote", or "remote HOST" for another host.
+;;;
+;;; build/ghostty/share/jim/remote/watch-sessions keeps a file of the sessions for as
+;;; long as the pane is open, and this watches the file, so an idle list costs no ticks.
+;;; "remote feed=DIR" reads DIR/feed.json that something else writes, for the tests.
+(const WATCHER "build/ghostty/share/jim/remote/watch-sessions")
+
+(defstruct Session
+  [(name (ArrayList u8))
+   (program (ArrayList u8))
+   (directory (ArrayList u8))
+   (age (ArrayList u8))
+   (title (ArrayList u8))
+   (status (ArrayList u8))
+   (claude bool)])
+
+(defstruct Remote
+  [(args (ArrayList u8))
+   ;; Empty when config/remote names none.
+   (host (ArrayList u8))
+   (watcher proc/Job)
+   ;; The directory the feed is in, which is this pane's own.
+   (feed (ArrayList u8))
+   (owns-feed bool)
+   (heard bool)
+   ;; Why the host can't be read, or empty.
+   (problem (ArrayList u8))
+   (sessions (ArrayList Session))
+   ;; The session End was pressed for, until that is confirmed or dropped.
+   (ending (ArrayList u8))
+   (ender proc/Job)
+   ;; What a new session will be called, as typed.
+   (fresh (ArrayList u8))])
+
+(defn empty-text [] (-> (ArrayList u8))
+  (ArrayList::new [u8] (alloc/malloc-allocator)))
+
+(defn free-session! [(s (ptr Session))] (-> void)
+  (free! (mut (.name s)))
+  (free! (mut (.program s)))
+  (free! (mut (.directory s)))
+  (free! (mut (.age s)))
+  (free! (mut (.title s)))
+  (free! (mut (.status s))))
+
+(defn clear-sessions! [(r (ptr Remote))] (-> void)
+  (for [i (range 0 (len (.sessions r)))]
+    (free-session! (elem (field r sessions) i)))
+  (clear! (mut (.sessions r))))
+
+(defn member [(reply (ptr json/Reply)) (object i64) (key String)]
+  (-> (ArrayList u8))
+  (let [(mut out) (empty-text)]
+    (json/field-into! reply object key (mut out) "")
+    out))
+
+;;; ---- the feed -----------------------------------------------------------------------
+
+;;; Take in SOURCE, a line watch-sessions wrote. When the host is out of reach, the
+;;; sessions last heard of stay on show, under the reason.
+(defn take-feed! [(r (ptr Remote)) (source String)] (-> void)
+  (let [(mut reply) (json/parse source)
+        root (json/root (mut reply))]
+    (set! (.heard r) true)
+    (clear! (mut (.problem r)))
+    (if (json/ok? (mut reply))
+        (let [list (json/get (mut reply) root "sessions")]
+          (clear-sessions! r)
+          (for [i (range 0 (json/count (mut reply) list))]
+            (let [s (json/nth (mut reply) list i)]
+              (push! (mut (.sessions r))
+                     (Session
+                       :name (member (mut reply) s "name")
+                       :program (member (mut reply) s "program")
+                       :directory (member (mut reply) s "directory")
+                       :age (member (mut reply) s "age")
+                       :title (member (mut reply) s "title")
+                       :status (member (mut reply) s "status")
+                       :claude (json/field-bool (mut reply) s "claude" false))))))
+        (json/error-into! (mut reply) (field r problem)))
+    (json/free! (mut reply))))
+
+(defn feed-path [(r (ptr Remote)) (out (ptr (ArrayList u8)))] (-> void)
+  (text/push-str! out (text/str (.feed r)))
+  (text/push-str! out "/feed.json"))
+
+(defn read-feed! [(r (ptr Remote))] (-> void)
+  (let [(mut path) (empty-text)]
+    (feed-path r (mut path))
+    (match (fs/read-file (alloc/malloc-allocator) (text/str path))
+      ; Not written yet.
+      (Err [_] (do))
+      (Ok [bytes]
+          (take-feed! r (cast String bytes))
+          (alloc/free [u8] (alloc/malloc-allocator) bytes)
+          (do)))
+    (free! (mut path))))
+
+(defn watch-host! [(r (ptr Remote))] (-> void)
+  (when (and (.owns-feed r) (> (len (.host r)) 0))
+    (let [(mut path) (empty-text)
+          (mut owner) (empty-text)]
+      (feed-path r (mut path))
+      (text/push-i64! (mut owner) (p/cast i64 (libc/getpid)))
+      (proc/start! (field r watcher)
+                   ["/bin/sh"
+                    WATCHER
+                    (text/str (.host r))
+                    (text/str path)
+                    (text/str owner)]
+                   "."
+                   0)
+      (free! (mut path))
+      (free! (mut owner)))
+    0)
+  (do))
+
+;;; ---- ending a session ---------------------------------------------------------------
+
+;;; NAME quoted for the host's shell.
+(defn push-quoted! [(out (ptr (ArrayList u8))) (name String)] (-> void)
+  (text/push-str! out "'")
+  (for [i (range 0 (len name))]
+    (if (= (get name i) (: 39 u8))
+        (text/push-str! out "'\\''")
+        (text/push-byte! out (get name i))))
+  (text/push-str! out "'"))
+
+;;; keep-running takes a name's beginning for the name, so once this session is gone,
+;;; `kill` alone could end another whose name starts the same.
+(defn end-session! [(r (ptr Remote))] (-> void)
+  (let [(mut command) (empty-text)
+        name (text/str (.ending r))]
+    (text/push-str! (mut command)
+                    "keep-running list | awk '{print $1}' | grep -qxF -- ")
+    (push-quoted! (mut command) name)
+    (text/push-str! (mut command) " && keep-running kill ")
+    (push-quoted! (mut command) name)
+    (proc/start! (field r ender)
+                 ["ssh"
+                  "-T"
+                  "-o"
+                  "BatchMode=yes"
+                  "-o"
+                  "ConnectTimeout=10"
+                  (text/str (.host r))
+                  (text/str command)]
+                 "."
+                 0)
+    (free! (mut command))))
+
+(defn ended! [(r (ptr Remote))] (-> void)
+  (when (!= (.code (field r ender)) 0)
+    (let [said (text/trim (proc/output (field r ender)))]
+      (clear! (mut (.problem r)))
+      (text/push-str! (field r problem) "could not end ")
+      (text/push-str! (field r problem) (text/str (.ending r)))
+      (when (> (len said) 0)
+        (text/push-str! (field r problem) ": ")
+        (text/push-str! (field r problem) said)
+        0))
+    0)
+  (clear! (mut (.ending r)))
+  (proc/reset! (field r ender)))
+
+;;; ---- drawing ------------------------------------------------------------------------
+
+;;; What session S is called: Claude's name for its conversation, or its own.
+(defn title-of [(s (ptr Session))] (-> String)
+  (if (> (len (.title s)) 0) (text/str (.title s)) (text/str (.name s))))
+
+;;; ID and a number, as an element's id.
+(defn push-id! [(out (ptr (ArrayList u8))) (prefix String) (i i64)] (-> void)
+  (clear! (mut out))
+  (text/push-str! out prefix)
+  (text/push-i64! out i))
+
+(defn detail! [(ui (ptr Ui)) (value String)] (-> void)
+  (when (> (len value) 0) (append! ui " · ") (append! ui value) 0)
+  (do))
+
+(defn session-row! [(r (ptr Remote)) (ui (ptr Ui)) (i i64)] (-> void)
+  (let [s (elem (field r sessions) i)
+        (mut id) (empty-text)
+        name (text/str (.name s))
+        status (text/str (.status s))
+        ending (= (text/str (.ending r)) name)]
+    (hstack! ui 10.0 9.0)
+    (bg! ui gv/CARD)
+    (radius! ui 6.0)
+    (align! ui CENTER)
+    (push-id! (mut id) "open:" i)
+    (clickable! ui (text/str id) false)
+    (vstack! ui 3.0 0.0)
+    (grow! ui 1.0)
+    (text! ui (title-of s) 13.0 gv/INK true)
+    (clip! ui)
+    ; The session's own name leads the second line when the first is Claude's.
+    (text! ui
+           (if (> (len (.title s)) 0) name (text/str (.program s)))
+           11.0
+           gv/MUTED
+           false)
+    (when (and (.claude s) (= (len (.title s)) 0)) (detail! ui "unnamed") 0)
+    (detail! ui (text/str (.directory s)))
+    (detail! ui (text/str (.age s)))
+    (clip! ui)
+    (end! ui)
+    (when (and (.claude s) (> (len status) 0))
+      ; An idle Claude is waiting for its person.
+      (text! ui status 11.0 (if (= status "busy") gv/ACCENT gv/WARN) true)
+      0)
+    (cond
+      (and ending (proc/running? (field r ender)))
+      (text! ui "ending…" 11.0 gv/MUTED false)
+      ending
+      (do
+        (button! ui "end-yes" "End it")
+        (variant! ui DANGER)
+        (button! ui "end-no" "Keep"))
+      (not (proc/running? (field r ender)))
+      (do
+        (push-id! (mut id) "end:" i)
+        (button! ui (text/str id) "End")
+        (variant! ui GHOST))
+      :else (do))
+    (end! ui)
+    (free! (mut id))))
+
+(defn new-row! [(r (ptr Remote)) (ui (ptr Ui))] (-> void)
+  (hstack! ui 8.0 0.0)
+  (input! ui "fresh" (text/str (.fresh r)) "name for a new session")
+  (grow! ui 1.0)
+  (button! ui "new" "New terminal")
+  (variant! ui PRIMARY)
+  (end! ui))
+
+(defn body! [(r (ptr Remote)) (ui (ptr Ui))] (-> void)
+  (if (= (len (.host r)) 0)
+      (do
+        (text! ui
+               "config/remote names no host."
+               12.0
+               gv/ERR
+               false)
+        (wrap! ui))
+      (do
+        (new-row! r ui)
+        (when (> (len (.problem r)) 0)
+          (text! ui (text/str (.problem r)) 11.5 gv/ERR false)
+          (wrap! ui)
+          0)
+        (cond
+          (not (.heard r)) (text! ui "Connecting…" 12.0 gv/MUTED false)
+          (and (= (len (.sessions r)) 0) (= (len (.problem r)) 0))
+          (text! ui "No sessions are running." 12.0 gv/MUTED false)
+          :else (do))
+        (for [i (range 0 (len (.sessions r)))] (session-row! r ui i)))))
+
+;;; ---- the widget ---------------------------------------------------------------------
+
+;;; Whether TYPED can name a session: it is a file name on the host.
+(defn nameable? [(typed String)] (-> bool)
+  (let [(mut ok)
+          (and (> (len typed) 0)
+               (< (len typed) 100)
+               (!= (get typed 0) (: 46 u8))
+               (!= (get typed 0) (: 45 u8)))]
+    (for [i (range 0 (len typed))]
+      (let [b (get typed i)]
+        (when (or (<= b (: 32 u8)) (= b (: 47 u8)) (= b (: 127 u8)))
+          (set! ok false))))
+    (load ok)))
+
+(defn taken? [(r (ptr Remote)) (name String)] (-> bool)
+  (let [(mut found) false]
+    (for [i (range 0 (len (.sessions r)))]
+      (when (= (text/str (.name (elem (field r sessions) i))) name)
+        (set! found true)))
+    (load found)))
+
+;;; Open a terminal in a new session called what was typed, or term-N without that.
+(defn open-new! [(r (ptr Remote)) (e (ptr Event))] (-> void)
+  (let [typed (text/trim (text/str (.fresh r)))
+        (mut name) (empty-text)]
+    (if (> (len typed) 0)
+        (text/push-str! (mut name) typed)
+        (let [(mut n) 1]
+          (push-id! (mut name) "term-" (load n))
+          (while (taken? r (text/str name))
+            (set! n (+ (load n) 1))
+            (push-id! (mut name) "term-" (load n)))))
+    (if (nameable? (text/str name))
+        (do
+          (open-remote! e (text/str (.host r)) (text/str name))
+          (clear! (mut (.fresh r)))
+          (clear! (mut (.problem r))))
+        (text/set-str! (field r problem)
+                       "A session's name can't have spaces or slashes, or start with a dot or dash."))
+    (free! (mut name))))
+
+(impl Widget Remote
+  (render [(self (ptr Remote)) (ui (ptr Ui))]
+    (-> void)
+    (let [(mut title) (empty-text)]
+      (text/push-str! (mut title) "Sessions")
+      (when (> (len (.host self)) 0)
+        (text/push-str! (mut title) " · ")
+        (text/push-str! (mut title) (host/short-name (text/str (.host self))))
+        0)
+      (title! ui (text/str title))
+      (free! (mut title)))
+    (watch! ui (text/str (.feed self)))
+    (vstack! ui 8.0 12.0)
+    (body! self ui)
+    (end! ui))
+  (event [(self (ptr Remote)) (e (ptr Event))]
+    (-> void)
+    (cond
+      (files-changed? e) (read-feed! self)
+      (tick? e)
+      (when (proc/running? (field self ender))
+        (when (proc/poll! (field self ender)) (ended! self)))
+      (changed? e "fresh") (text/set-str! (field self fresh) (.text e))
+      (submitted? e "fresh")
+      (do
+        (text/set-str! (field self fresh) (.text e))
+        (open-new! self e))
+      (clicked? e "new") (open-new! self e)
+      (clicked? e "end-yes")
+      (when (not (proc/running? (field self ender))) (end-session! self))
+      (clicked? e "end-no") (clear! (mut (.ending self)))
+      (id-prefix? e "open:")
+      (let [i (id-number e "open:")]
+        (when (and (>= i 0) (< i (len (.sessions self))))
+          (open-remote! e
+                        (text/str (.host self))
+                        (text/str (.name (elem (field self sessions) i))))))
+      (id-prefix? e "end:")
+      (let [i (id-number e "end:")]
+        (when (and (>= i 0) (< i (len (.sessions self))))
+          (text/set-str! (field self ending)
+                         (text/str (.name (elem (field self sessions) i))))))
+      :else (do)))
+  ; Its arguments are all it is, and Jim keeps those.
+  (save [(self (ptr Remote)) (s (ptr Snapshot))] (-> void)
+    (do))
+  (animating? [(self (ptr Remote))]
+    (-> bool)
+    (proc/running? (field self ender)))
+  (destroy! [(self (ptr Remote))]
+    (-> void)
+    (proc/free! (field self watcher))
+    (proc/free! (field self ender))
+    (when (.owns-feed self)
+      (let [(mut path) (empty-text)]
+        (feed-path self (mut path))
+        (text/push-byte! (mut path) (: 0 u8))
+        (libc/unlink (p/cast (ptr i8) (data (slice path))))
+        (text/set-str! (mut path) (text/str (.feed self)))
+        (text/push-byte! (mut path) (: 0 u8))
+        (libc/rmdir (p/cast (ptr i8) (data (slice path))))
+        (free! (mut path)))
+      0)
+    (clear-sessions! self)
+    (free! (mut (.sessions self)))
+    (free! (mut (.args self)))
+    (free! (mut (.host self)))
+    (free! (mut (.feed self)))
+    (free! (mut (.problem self)))
+    (free! (mut (.ending self)))
+    (free! (mut (.fresh self)))
+    (alloc/destroy [Remote] (alloc/malloc-allocator) self)
+    (do)))
+
+;;; A directory for this pane's feed. False when it can't be made.
+(defn make-feed! [(out (ptr (ArrayList u8)))] (-> bool)
+  (let [base (libc/getenv c"TMPDIR")]
+    (text/push-str! out
+                    (if (= (p/cast i64 base) 0) "/tmp/" (str/from-cstr base)))
+    (text/push-str! out "/jim-sessions.XXXXXX")
+    (text/push-byte! out (: 0 u8))
+    (let [made (libc/mkdtemp (p/cast (ptr i8) (data (slice (load out)))))]
+      (set! (.len out) (- (len (load out)) 1))
+      (!= (p/cast i64 made) 0))))
+
+(defn boot [(saved (ptr Snapshot)) (out (ptr (dyn Widget)))] (-> void)
+  (let [args (text/trim (get-text saved "jim.args" ""))
+        given-feed (text/starts-with? args "feed=")
+        r
+          (alloc/box! (alloc/malloc-allocator)
+                      Remote
+                      (Remote
+                        :args (text/owned args)
+                        :host (empty-text)
+                        :watcher (proc/job-new (host saved))
+                        :feed (empty-text)
+                        :owns-feed (not given-feed)
+                        :heard false
+                        :problem (empty-text)
+                        :sessions
+                          (ArrayList::new [Session] (alloc/malloc-allocator))
+                        :ending (empty-text)
+                        :ender (proc/job-new (host saved))
+                        :fresh (empty-text)))]
+    (cond
+      given-feed
+      (do
+        (text/set-str! (field r host) "tests.example.com")
+        (text/set-str! (field r feed) (text/from args 5))
+        (read-feed! r))
+      :else
+      (do
+        (if (= (len args) 0)
+            (do (host/load! (field r host)) (do))
+            (when (host/usable? args)
+              (text/set-str! (field r host) args)))
+        (when (not (make-feed! (field r feed)))
+          (set! (.owns-feed r) false)
+          (text/set-str! (field r problem)
+                         "Could not make a directory for the list in $TMPDIR."))
+        (watch-host! r)))
+    (set! out r)
+    (do)))

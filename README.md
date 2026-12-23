@@ -78,7 +78,7 @@ Canvas controls:
 | ⌘T / ⌘N / New terminal | Add a terminal pane |
 | ⌘⇧P | Search actions; arrows or pointer select, Return or click runs |
 | ⌘W / pane × | Close focused / selected pane |
-| Right-click (or Control-click) a pane header | Pane menu: Pin to background, Move to project, Close |
+| Right-click (or Control-click) a pane header | Pane menu: Open remote or Bring back to this Mac (terminals), Pin to background, Move to project, Close |
 | Right-click a pinned pane anywhere | Pane menu: Unpin, Move to project, Close |
 | ⌘1–4 | Switch among the first four visible projects |
 | ⌘⇧\ / All workspaces | Toggle cube; drag spins and tilts, scroll zooms, click or Return enters, Esc returns |
@@ -103,6 +103,18 @@ corner on the floor, as Compiz's cube reflection did by default. Every face is d
 shows. The sky and floor are views beside the cube's stage rather than
 inside it: Core Animation depth-tests layers under one perspective, and an
 opaque sky at depth 0 would hide the ring behind it.
+
+**Remote terminals.** **Open remote** in a terminal's pane menu turns it into a terminal on
+the host that `config/remote` names (or, in a checkout, `config/remote.local`, which git
+ignores), in a new [keep-running](https://github.com/jimmyhmiller/keep-running)
+session called after the project. When the connection drops, or Jim or the Mac restarts, the
+terminal finds the session again and shows its latest output; press Return to try at once
+instead of waiting. What you type while disconnected is dropped. The shell the terminal ran
+before keeps running here, and **Bring back to this Mac** returns to it. Closing the pane or
+bringing it back leaves the session running on the host. The `remote` widget lists the host's
+sessions, opens them and ends them. If another terminal attaches to the session, this one says
+so and waits, since keep-running has one client at a time. The host needs a keep-running with the
+`connect` command, and has to accept your ssh key without asking for anything.
 
 **Pinned panes.** A pane pinned to the background sits behind every
 other pane and loses its header and background. Pinning takes the keyboard from it.
@@ -217,6 +229,7 @@ with Coil's JIT and hot-reloads on save. To write one, see
 | `markdown` | `markdown [PATH]` |
 | `editor` | the palette's **Editor: New note** (no file: its text is kept with the layout) or **Editor: Open file…**, or `editor [PATH]`. ⌘S saves (a note asks where), ⌘O opens a file in a new pane |
 | `run` | the palette's **Run: New command runner**, which opens an empty one to type a command into, or `run [name=NAME] [dir=DIR] [start=yes] COMMAND` — Run and Stop, and a log that folds away |
+| `remote` | the palette's **Open remote**, `remote`, or `remote HOST` — the keep-running sessions on `config/remote`'s host, by the name Claude Code gave its conversation where one is running. Click one to open it |
 | `counter` | `counter` |
 | `git` | `git` — status and recent commits |
 
@@ -294,9 +307,9 @@ Widgets never block Jim's main thread for long work:
   only thread that touches the JIT, with its own malloc zone) while the current
   version keeps running and responding. When it is ready, the main thread saves
   the running widget's state, boots the new version from it and switches over;
-  that swap costs one render. Each save compiles once, with Coil's native JIT
-  backend, live in 0.15–0.3 s. A save made during a compile is compiled
-  after it. The old generation retires once any background
+  that swap costs one render. Coil's native JIT compiles the widget once for
+  all its panes. If you save again during compilation, Jim compiles the latest
+  version next. The old generation retires once any background
   tasks it started have finished, then its session is reset, which unmaps its
   code. A compile error or API misuse leaves the previous version running and
   shows the error in the pane.
@@ -356,8 +369,9 @@ uses the snapshot both across reloads and across app restarts: the layout file
 stores each widget pane's spec and its saved state, and on relaunch the widget
 boots from that state.
 
-Editing `src/widget_api.coil` requires rebuilding Jim, and widgets refuse to
-load until then.
+Jim supplies `jim.widget-api` from the running app. Editing the API source or
+switching branches leaves that API in place for both new panes and live reloads.
+New API features become available in the build that includes them.
 
 All panes of a widget share its compiled code, so a second pane opens at once and
 costs only its own state, and a save compiles once however many panes show it. The

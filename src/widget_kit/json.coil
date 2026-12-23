@@ -67,10 +67,11 @@
 
 (defn hex-digit [(b u8)] (-> i64)
   (let [c (p/cast i64 b)]
-    (cond (and (>= c 48) (<= c 57)) (- c 48)
-          (and (>= c 97) (<= c 102)) (+ 10 (- c 97))
-          (and (>= c 65) (<= c 70)) (+ 10 (- c 65))
-          :else -1)))
+    (cond
+      (and (>= c 48) (<= c 57)) (- c 48)
+      (and (>= c 97) (<= c 102)) (+ 10 (- c 97))
+      (and (>= c 65) (<= c 70)) (+ 10 (- c 65))
+      :else -1)))
 
 (defn hex4 [(s String) (at i64)] (-> i64)
   (if (> (+ at 4) (len s))
@@ -83,22 +84,23 @@
         (if (load ok) (load v) -1))))
 
 (defn push-code-point! [(out (ptr (ArrayList u8))) (cp i64)] (-> void)
-  (cond (< cp 128) (text/push-byte! out (p/cast u8 cp))
-        (< cp 2048)
-          (do
-            (text/push-byte! out (p/cast u8 (| 192 (/ cp 64))))
-            (text/push-byte! out (p/cast u8 (| 128 (% cp 64)))))
-        (< cp 65536)
-          (do
-            (text/push-byte! out (p/cast u8 (| 224 (/ cp 4096))))
-            (text/push-byte! out (p/cast u8 (| 128 (% (/ cp 64) 64))))
-            (text/push-byte! out (p/cast u8 (| 128 (% cp 64)))))
-        :else
-          (do
-            (text/push-byte! out (p/cast u8 (| 240 (/ cp 262144))))
-            (text/push-byte! out (p/cast u8 (| 128 (% (/ cp 4096) 64))))
-            (text/push-byte! out (p/cast u8 (| 128 (% (/ cp 64) 64))))
-            (text/push-byte! out (p/cast u8 (| 128 (% cp 64)))))))
+  (cond
+    (< cp 128) (text/push-byte! out (p/cast u8 cp))
+    (< cp 2048)
+    (do
+      (text/push-byte! out (p/cast u8 (| 192 (/ cp 64))))
+      (text/push-byte! out (p/cast u8 (| 128 (% cp 64)))))
+    (< cp 65536)
+    (do
+      (text/push-byte! out (p/cast u8 (| 224 (/ cp 4096))))
+      (text/push-byte! out (p/cast u8 (| 128 (% (/ cp 64) 64))))
+      (text/push-byte! out (p/cast u8 (| 128 (% cp 64)))))
+    :else
+    (do
+      (text/push-byte! out (p/cast u8 (| 240 (/ cp 262144))))
+      (text/push-byte! out (p/cast u8 (| 128 (% (/ cp 4096) 64))))
+      (text/push-byte! out (p/cast u8 (| 128 (% (/ cp 64) 64))))
+      (text/push-byte! out (p/cast u8 (| 128 (% cp 64)))))))
 
 ;;; Append the decoded contents of RAW (a JSON string body, escapes intact).
 (defn decode-into! [(raw String) (out (ptr (ArrayList u8)))] (-> void)
@@ -109,37 +111,39 @@
         (if (or (!= b (: 92 u8)) (>= (+ (load i) 1) n))
             (do (text/push-byte! out b) (set! i (+ (load i) 1)))
             (let [e (p/cast i64 (get raw (+ (load i) 1)))]
-              (cond (= e 110) (text/push-byte! out (: 10 u8))
-                    (= e 116) (text/push-byte! out (: 9 u8))
-                    (= e 114) (text/push-byte! out (: 13 u8))
-                    (= e 98) (text/push-byte! out (: 8 u8))
-                    (= e 102) (text/push-byte! out (: 12 u8))
-                    (= e 117)
-                      (let [hi (hex4 raw (+ (load i) 2))]
-                        (cond (< hi 0) (text/push-str! out "\\u")
-                              ; A high surrogate followed by \uDC00–\uDFFF.
-                              (and (>= hi 55296)
-                                   (<= hi 56319)
-                                   (<= (+ (load i) 12) n)
-                                   (= (get raw (+ (load i) 6)) (: 92 u8))
-                                   (= (get raw (+ (load i) 7)) (: 117 u8)))
-                                (let [lo (hex4 raw (+ (load i) 8))]
-                                  (if (and (>= lo 56320) (<= lo 57343))
-                                      (do
-                                        (push-code-point! out
-                                                          (+ 65536
-                                                             (+ (* (- hi 55296)
-                                                                   1024)
-                                                                (- lo 56320))))
-                                        (set! i (+ (load i) 6))
-                                        (do))
-                                      (push-code-point! out 65533)))
-                              (and (>= hi 55296) (<= hi 57343))
-                                (push-code-point! out 65533)
-                              :else (push-code-point! out hi))
-                        (set! i (+ (load i) 4))
-                        (do))
-                    :else (text/push-byte! out (p/cast u8 e)))
+              (cond
+                (= e 110) (text/push-byte! out (: 10 u8))
+                (= e 116) (text/push-byte! out (: 9 u8))
+                (= e 114) (text/push-byte! out (: 13 u8))
+                (= e 98) (text/push-byte! out (: 8 u8))
+                (= e 102) (text/push-byte! out (: 12 u8))
+                (= e 117)
+                (let [hi (hex4 raw (+ (load i) 2))]
+                  (cond
+                    (< hi 0) (text/push-str! out "\\u")
+                    ; A high surrogate followed by \uDC00–\uDFFF.
+                    (and (>= hi 55296)
+                         (<= hi 56319)
+                         (<= (+ (load i) 12) n)
+                         (= (get raw (+ (load i) 6)) (: 92 u8))
+                         (= (get raw (+ (load i) 7)) (: 117 u8)))
+                    (let [lo (hex4 raw (+ (load i) 8))]
+                      (if (and (>= lo 56320) (<= lo 57343))
+                          (do
+                            (push-code-point! out
+                                              (+ 65536
+                                                 (+ (* (- hi 55296)
+                                                       1024)
+                                                    (- lo 56320))))
+                            (set! i (+ (load i) 6))
+                            (do))
+                          (push-code-point! out 65533)))
+                    (and (>= hi 55296) (<= hi 57343))
+                    (push-code-point! out 65533)
+                    :else (push-code-point! out hi))
+                  (set! i (+ (load i) 4))
+                  (do))
+                :else (text/push-byte! out (p/cast u8 e)))
               (set! i (+ (load i) 2))))))
     (do)))
 

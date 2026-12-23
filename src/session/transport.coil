@@ -639,13 +639,18 @@
           (close fd)
           (if (= got (: 4 isize)) (load status) (: -1 i32))))))
 
+;;; How many words a session's command may have.
+(const COMMAND-CAPACITY 8)
+
 ;;; Run the launcher as a launchd job and wait for it: its wait status, or -1 with errno
-;;; set. No path falls back to spawning it directly, which would quietly put the terminal
+;;; set. The session runs COMMAND, which a null ends, or the person's shell when COMMAND is
+;;; null. No path falls back to spawning it directly, which would quietly put the terminal
 ;;; back where a force quit ends it.
 (defn launch! [(executable (ptr i8))
                (path (ptr i8))
                (cwd (ptr i8))
-               (resources (ptr i8))] (-> i32)
+               (resources (ptr i8))
+               (command (ptr (ptr i8)))] (-> i32)
   ;; No executable: the build that held it was deleted while Jim ran.
   (cond
     (= (p/cast i64 executable) 0)
@@ -679,7 +684,9 @@
           service (p/cast (ptr i8) (mut service-bytes))
           slash (strrchr path (: 47 i32))
           name (if (= (p/cast i64 slash) 0) path (index slash 1))
-          argv (p/alloc-stack (array (ptr i8) 5))]
+          ; The service's four words, the command's and the null.
+          argv (p/alloc-stack (array (ptr i8) 13))
+          (mut words) 0]
       (snprintf request (: 1200 u64) c"%s.launch" path)
       (snprintf plist (: 1200 u64) c"%s.plist" path)
       (snprintf status-path (: 1200 u64) c"%s.launch.status" path)
@@ -690,7 +697,13 @@
       (set! (index argv 1) path)
       (set! (index argv 2) cwd)
       (set! (index argv 3) resources)
-      (set! (index argv 4) (p/cast (ptr i8) 0))
+      (when (!= (p/cast i64 command) 0)
+        (while (and (< (load words) COMMAND-CAPACITY)
+                    (!= (p/cast i64 (load (index command (load words)))) 0))
+          (set! (index argv (+ 4 (load words)))
+                (load (index command (load words))))
+          (set! words (+ (load words) 1))))
+      (set! (index argv (+ 4 (load words))) (p/cast (ptr i8) 0))
       (unlink status-path)
       (let [result
               (if (not (and (write-request! request
@@ -913,16 +926,31 @@
               0))
     (load status)))
 
+;;; Attach to the session at PATH, starting its service with the person's shell if none is
+;;; running.
 (defn session-open [(executable (ptr i8))
                     (path (ptr i8))
                     (cwd (ptr i8))
                     (resources (ptr i8))] (-> i32)
+  (session-open-running executable
+                        path
+                        cwd
+                        resources
+                        (p/cast (ptr (ptr i8)) 0)))
+
+;;; session-open, but a service it starts runs COMMAND: up to COMMAND-CAPACITY words and a
+;;; null.
+(defn session-open-running [(executable (ptr i8))
+                            (path (ptr i8))
+                            (cwd (ptr i8))
+                            (resources (ptr i8))
+                            (command (ptr (ptr i8)))] (-> i32)
   (let [existing (session-connect path)]
     (if (>= existing 0)
         (attach existing)
         (if (and (!= (os/errno) ENOENT) (!= (os/errno) ECONNREFUSED))
             (: -1 i32)
-            (let [status (launch! executable path cwd resources)]
+            (let [status (launch! executable path cwd resources command)]
               (if (< status (: 0 i32))
                   (: -1 i32)
                   (let [(mut attempts) 0

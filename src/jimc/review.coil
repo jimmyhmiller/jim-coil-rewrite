@@ -262,7 +262,8 @@ holding this directory. F is relative to the repository's root.
         (push! (mut out) (without-return (String::sub text (load start) i)))
         (set! start (+ i 1))))
     (when (< (load start) (len text))
-      (push! (mut out) (without-return (String::sub text (load start) (len text)))))
+      (push! (mut out)
+             (without-return (String::sub text (load start) (len text)))))
     out))
 
 (defn without-return [(line String)] (-> (slice u8))
@@ -300,9 +301,10 @@ holding this directory. F is relative to the repository's root.
   (wire/field-i64! out "updated_ms" (.updated t)))
 
 (defn wanted? [(t (ptr Thread)) (status String) (file String)] (-> bool)
-  (and (cond (= status "all") true
-             (= status "resolved") (not (.open t))
-             :else (.open t))
+  (and (cond
+         (= status "all") true
+         (= status "resolved") (not (.open t))
+         :else (.open t))
        (or (= (len file) 0) (= (.file t) file))))
 
 ;;; ---- commands -------------------------------------------------------------------
@@ -310,23 +312,25 @@ holding this directory. F is relative to the repository's root.
 ;;; The author --author names, or "" after failing the reply.
 (defn author [(line (ptr Parsed)) (r (ptr Reply))] (-> String)
   (let [given (if (flag? line "--author") (flag-value line "--author") "user")]
-    (cond (= given "user") given
-          (and (starts-with? given "agent:") (> (len given) 6)) given
-          (= given "agent:")
-            (do (fail! r "agent author needs a name: agent:<name>") "")
-          :else
-            (do
-              (fail! r
-                     (join3 "bad author '"
-                            given
-                            "': expected 'user' or 'agent:<name>'"))
-              ""))))
+    (cond
+      (= given "user") given
+      (and (starts-with? given "agent:") (> (len given) 6)) given
+      (= given "agent:")
+      (do (fail! r "agent author needs a name: agent:<name>") "")
+      :else
+      (do
+        (fail! r
+               (join3 "bad author '"
+                      given
+                      "': expected 'user' or 'agent:<name>'"))
+        ""))))
 
 ;;; --id as a number, or -1 after failing the reply.
 (defn thread-id [(line (ptr Parsed)) (r (ptr Reply))] (-> i64)
-  (cond (not (flag? line "--id")) (do (fail! r "--id is required") -1)
-        (not (integer? (flag-value line "--id"))) (do (fail! r "bad --id") -1)
-        :else (integer-of (flag-value line "--id"))))
+  (cond
+    (not (flag? line "--id")) (do (fail! r "--id is required") -1)
+    (not (integer? (flag-value line "--id"))) (do (fail! r "bad --id") -1)
+    :else (integer-of (flag-value line "--id"))))
 
 ;;; The index of thread ID in STORE, or -1 after failing the reply.
 (defn thread-index [(store (ptr Store)) (id i64) (r (ptr Reply))] (-> i64)
@@ -357,7 +361,8 @@ holding this directory. F is relative to the repository's root.
                              (try-or! (fs/read-file (heap)
                                                     (join3 (reviews-dir)
                                                            "/"
-                                                           (cast String (get names i))))
+                                                           (cast String
+                                                                 (get names i))))
                                       (do))]
                        (let [loaded (parse-store (cast String text))
                              (mut store) (.store loaded)]
@@ -430,11 +435,11 @@ holding this directory. F is relative to the repository's root.
               (flag-value line "--file")
               (do (fail! r "--file is required (repo-relative)") ""))
         number
-          (cond (not (flag? line "--line"))
-                  (do (fail! r "--line is required") 0)
-                (not (integer? (flag-value line "--line")))
-                  (do (fail! r "bad --line") 0)
-                :else (integer-of (flag-value line "--line")))
+          (cond
+            (not (flag? line "--line")) (do (fail! r "--line is required") 0)
+            (not (integer? (flag-value line "--line")))
+            (do (fail! r "bad --line") 0)
+            :else (integer-of (flag-value line "--line")))
         body
           (if (flag? line "--body")
               (flag-value line "--body")
@@ -446,13 +451,16 @@ holding this directory. F is relative to the repository's root.
         (when (.ok loaded)
           ;; The file as it is now gives the anchor its context. A file that isn't
           ;; there gives none.
-          (let [(mut lines) (text-lines (read-or-empty (join3 (cast String root) "/" file)))
+          (let [(mut lines)
+                  (text-lines (read-or-empty (join3 (cast String root) "/" file)))
                 at (if (> number 0) (- number 1) 0)
                 (mut before) (ArrayList::new [(slice u8)] (heap))
                 (mut after) (ArrayList::new [(slice u8)] (heap))
                 id (if (> (.next-id store) 1) (.next-id store) 1)
                 now (now-ms)]
-            (for [i (range (if (> at ANCHOR-CONTEXT) (- at ANCHOR-CONTEXT) 0) (if (< at (len lines)) at (len lines)))]
+            (for [i
+                    (range (if (> at ANCHOR-CONTEXT) (- at ANCHOR-CONTEXT) 0)
+                           (if (< at (len lines)) at (len lines)))]
               (push! (mut before) (get lines i)))
             (for [i (range (+ at 1) (+ at 1 ANCHOR-CONTEXT))]
               (when (< i (len lines)) (push! (mut after) (get lines i))))
@@ -549,7 +557,8 @@ holding this directory. F is relative to the repository's root.
   (let [(mut s) 0
         before (len (.before t))]
     (for [k (range 0 before)]
-      (when (= (line-at lines (- i (- before k))) (cast String (get (.before t) k)))
+      (when (= (line-at lines (- i (- before k)))
+               (cast String (get (.before t) k)))
         (set! s (+ (load s) 1))))
     (for [k (range 0 (len (.after t)))]
       (when (= (line-at lines (+ i k 1)) (cast String (get (.after t) k)))
@@ -558,7 +567,9 @@ holding this directory. F is relative to the repository's root.
 
 (defn matches? [(t (ptr Thread)) (lines (ptr (ArrayList (slice u8)))) (i i64)]
   (-> bool)
-  (and (>= i 0) (< i (len lines)) (= (cast String (get lines i)) (.context-line t))))
+  (and (>= i 0)
+       (< i (len lines))
+       (= (cast String (get lines i)) (.context-line t))))
 
 ;;; Find T's line in LINES again: where it was if it is still there, else the nearest
 ;;; place within SEARCH-RADIUS lines whose line matches, ties going to the one whose
@@ -604,7 +615,9 @@ holding this directory. F is relative to the repository's root.
             (for [i (range 0 (len (.threads store)))]
               (let [t (elem (field store threads) i)
                     (mut lines)
-                      (text-lines (read-or-empty (join3 (cast String root) "/" (.file t))))]
+                      (text-lines (read-or-empty (join3 (cast String root)
+                                                        "/"
+                                                        (.file t))))]
                 (reanchor-thread! t (mut lines))
                 (when (.stale t) (set! stale (+ (load stale) 1)))))
             (when (save! root (mut store) r)
@@ -620,7 +633,10 @@ holding this directory. F is relative to the repository's root.
   2)
 
 (defn run! [(verb (slice u8))] (-> i64)
-  (if (or (= (cast String verb) "") (= (cast String verb) "help") (= (cast String verb) "--help") (= (cast String verb) "-h"))
+  (if (or (= (cast String verb) "")
+          (= (cast String verb) "help")
+          (= (cast String verb) "--help")
+          (= (cast String verb) "-h"))
       (if (= (cast String verb) "") (usage!) (do (print! (: 1 i32) USAGE) 0))
       (let [(mut line)
               (parse-from 3
@@ -629,21 +645,22 @@ holding this directory. F is relative to the repository's root.
             l (p/cast (ptr Parsed) (mut line))
             (mut r) (reply-new)
             reply (p/cast (ptr Reply) (mut r))]
-        (cond (> (len (.problem line)) 0) (fail! reply (.problem line))
-              (> (word-count l) 0)
-                (fail! reply
-                       (join3 "review "
-                              (cast String verb)
-                              " takes no words, only flags: see jimc review help"))
-              (= (cast String verb) "list") (list! l reply)
-              (= (cast String verb) "show") (show! l reply)
-              (= (cast String verb) "add") (add! l reply)
-              (= (cast String verb) "reply") (reply! l reply)
-              (= (cast String verb) "resolve") (resolve! l reply)
-              (= (cast String verb) "reanchor") (reanchor! l reply)
-              :else
-                (fail! reply
-                       (join3 "unknown subcommand '"
-                              (cast String verb)
-                              "' (see jimc review help)")))
+        (cond
+          (> (len (.problem line)) 0) (fail! reply (.problem line))
+          (> (word-count l) 0)
+          (fail! reply
+                 (join3 "review "
+                        (cast String verb)
+                        " takes no words, only flags: see jimc review help"))
+          (= (cast String verb) "list") (list! l reply)
+          (= (cast String verb) "show") (show! l reply)
+          (= (cast String verb) "add") (add! l reply)
+          (= (cast String verb) "reply") (reply! l reply)
+          (= (cast String verb) "resolve") (resolve! l reply)
+          (= (cast String verb) "reanchor") (reanchor! l reply)
+          :else
+          (fail! reply
+                 (join3 "unknown subcommand '"
+                        (cast String verb)
+                        "' (see jimc review help)")))
         (finish! reply))))

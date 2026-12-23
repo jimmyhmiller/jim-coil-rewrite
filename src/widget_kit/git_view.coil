@@ -31,19 +31,22 @@
 (const ROW-H 20.0)
 
 (defn tint [(tag i64)] (-> i64)
-  (cond (= tag diff/ADD) 0x12301d
-        (= tag diff/DEL) 0x341a1d
-        :else api/NONE))
+  (cond
+    (= tag diff/ADD) 0x12301d
+    (= tag diff/DEL) 0x341a1d
+    :else api/NONE))
 
 (defn sign-color [(tag i64)] (-> i64)
-  (cond (= tag diff/ADD) ADDED
-        (= tag diff/DEL) REMOVED
-        :else MUTED))
+  (cond
+    (= tag diff/ADD) ADDED
+    (= tag diff/DEL) REMOVED
+    :else MUTED))
 
 (defn sign-text [(tag i64)] (-> String)
-  (cond (= tag diff/ADD) "+"
-        (= tag diff/DEL) "-"
-        :else " "))
+  (cond
+    (= tag diff/ADD) "+"
+    (= tag diff/DEL) "-"
+    :else " "))
 
 (defn mono-text! [(ui (ptr api/Ui)) (value String) (size f64) (color i64)]
   (-> void)

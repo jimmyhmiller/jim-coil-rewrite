@@ -3,9 +3,9 @@
 
 Each widgets/NAME.coil, followed by src/widget_shim.txt, is compiled with
 coil.safety into build/widget-cache/NAME.dylib. Beside it NAME.key hashes the
-inputs, and Jim loads the library only while the sources on disk still hash to it
-(see "widgets built ahead of time" in src/widgets.coil, which computes the same
-key). NAME.compiler names the coil that built it: a library is compiled for the
+inputs. Jim checks that key against its embedded API and shim and the widget and
+kit sources on disk (see "widgets built ahead of time" in src/widgets.coil).
+NAME.compiler names the coil that built it: a library is compiled for the
 compiler that compiles Jim, whose generic instances and static cells it shares
 by name, so a new toolchain builds every widget again. A widget whose key and
 compiler both match is left alone.

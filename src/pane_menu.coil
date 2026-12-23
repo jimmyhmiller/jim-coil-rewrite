@@ -4,7 +4,8 @@
 (import "coil.alloc" :as alloc)
 (import "coil.arraylist" :as al)
 
-;;; The menu a secondary click on a pane opens: pin or unpin, move to another project, close. It is a native NSMenu, so the project
+;;; The menu a secondary click on a pane opens: run a terminal on the remote host or bring
+;;; it back, pin or unpin, move to another project, close. It is a native NSMenu, so the project
 ;;; list is a real submenu. What was picked is kept until the main loop takes it, and
 ;;; names its pane by project and pane id, since the pane may be gone by then.
 
@@ -17,6 +18,11 @@
 (const CLOSE 3)
 
 (const MOVE 4)
+
+;;; Run the terminal on the remote host, or bring it back to this machine.
+(const SEND-AWAY 5)
+
+(const BRING-BACK 6)
 
 ;;; A destination's tag is this plus its place in the menu's list.
 (const MOVE-TAG 16)
@@ -46,7 +52,11 @@
       :project -1
       :pane -1
       :destination (get destinations (- tag MOVE-TAG)))
-    (or (= tag PIN) (= tag UNPIN) (= tag CLOSE))
+    (or (= tag PIN)
+        (= tag UNPIN)
+        (= tag CLOSE)
+        (= tag SEND-AWAY)
+        (= tag BRING-BACK))
     (Choice
       :action tag
       :project -1
@@ -113,11 +123,15 @@
 
 ;;; Open the menu for pane PANE of project PROJECT at mouse EVENT in VIEW. PINNED says
 ;;; which of pin and unpin it offers; it offers a move to each of DESTINATIONS, if any.
+;;; SENDING, SEND-AWAY or BRING-BACK, is offered as the NSString SENDING-TITLE; NONE offers
+;;; neither.
 (defn show! [(event (ptr i8))
              (view (ptr i8))
              (project i64)
              (pane i64)
              (pinned bool)
+             (sending i64)
+             (sending-title (ptr i8))
              (destinations (slice Destination))] (-> void)
   (let [st (state)
         m (menu)]
@@ -125,6 +139,7 @@
     (set! (.project st) project)
     (set! (.pane st) pane)
     (clear! (mut (.destinations st)))
+    (when (!= sending NONE) (item! m sending-title sending) 0)
     (if pinned
         (item! m (ns c"Unpin") UNPIN)
         (item! m (ns c"Pin to background") PIN))

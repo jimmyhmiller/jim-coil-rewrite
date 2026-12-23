@@ -1,12 +1,14 @@
 (module jim.widget-kit-test)
 (import "coil.alloc" :as alloc)
 (import "coil.arraylist" :use *)
+(import "coil.fs" :as fs)
 (import "coil.slice" :use *)
 (import "jim.widget-kit.text" :as text)
 (import "jim.widget-kit.json" :as json)
 (import "jim.widget-kit.diff" :as d)
 (import "jim.widget-kit.highlight" :as hl)
 (import "jim.widget-kit.wall" :as wall)
+(import "jim.widget-kit.host" :as host)
 
 (defn sample [] (-> String)
   "diff --git a/src/a.rs b/src/a.rs
@@ -52,7 +54,9 @@ Binary files a/img.png and b/img.png differ
     (let [f (d/file (mut m) 0)
           changed (d/line (mut m) (+ (.lines-at f) 3))
           (mut kinds) 0]
-      (for [k (range (.runs-at changed) (+ (.runs-at changed) (.runs-len changed)))]
+      (for [k
+              (range (.runs-at changed)
+                     (+ (.runs-at changed) (.runs-len changed)))]
         (let [r (d/run (mut m) k)
               t (d/text-at (mut m) (.at r) (.len r))]
           (when (and (= (.kind r) hl/KEYWORD) (= t "let"))
@@ -372,3 +376,38 @@ new mode 100755
     (assert (= (load count) 0))
     (assert (= (len out) 0))
     (free! (mut out))))
+
+(deftest the-remote-host-is-read-and-must-be-a-destination
+  (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))]
+    (assert (host/parse! "; where\n(Remote host \"me@box.example.com\")"
+                         (mut out)))
+    (assert (= (text/str out) "me@box.example.com"))
+    ; ssh would read these as an option, or as two words.
+    (assert (not (host/parse! "(Remote host \"-oProxyCommand=x\")" (mut out))))
+    (assert (not (host/parse! "(Remote host \"a b\")" (mut out))))
+    (assert (not (host/parse! "(Remote host \"\")" (mut out))))
+    (assert (not (host/parse! "(Remote" (mut out))))
+    ; The file Jim ships with names no host: whose would it be?
+    (assert (not (host/load-from! "config/no-such-file" host/PATH (mut out))))
+    (free! (mut out))))
+
+(defn wrote? [(path String) (text String)] (-> bool)
+  (match (fs/write-file (alloc/malloc-allocator) path text)
+    (Ok [_] true)
+    (Err [_] false)))
+
+(deftest a-machines-own-host-file-wins-over-the-shared-one
+  (let [(mut out) (ArrayList::new [u8] (alloc/malloc-allocator))
+        own "build/host-test-own"
+        shared "build/host-test-shared"]
+    (assert (wrote? own "(Remote host \"mine\")"))
+    (assert (wrote? shared "(Remote host \"ours\")"))
+    (assert (host/load-from! own shared (mut out)))
+    (assert (= (text/str out) "mine"))
+    (assert (host/load-from! "build/no-such-file" shared (mut out)))
+    (assert (= (text/str out) "ours"))
+    (free! (mut out))))
+
+(deftest a-host-is-called-by-its-first-label
+  (assert (= (host/short-name "me@box.example.com") "box"))
+  (assert (= (host/short-name "box") "box")))

@@ -38,22 +38,23 @@
 (defn push-resolved! [(out (ptr (ArrayList u8)))
                       (project String)
                       (path String)] (-> void)
-  (cond (starts-with? path "~/")
-          (let [home (libc/getenv c"HOME")]
-            (when (!= (p/cast i64 home) 0)
-              (let [c (p/cast (ptr u8) home)
-                    (mut n) 0]
-                (while (!= (load (index c (load n))) (: 0 u8))
-                  (set! n (+ (load n) 1)))
-                (push-str! out (cast String (slice::new c (load n)))))
-              0)
-            (push-str! out (from path 1)))
-        (starts-with? path "/") (push-str! out path)
-        :else
-          (do
-            (push-str! out project)
-            (push-str! out "/")
-            (push-str! out path))))
+  (cond
+    (starts-with? path "~/")
+    (let [home (libc/getenv c"HOME")]
+      (when (!= (p/cast i64 home) 0)
+        (let [c (p/cast (ptr u8) home)
+              (mut n) 0]
+          (while (!= (load (index c (load n))) (: 0 u8))
+            (set! n (+ (load n) 1)))
+          (push-str! out (cast String (slice::new c (load n)))))
+        0)
+      (push-str! out (from path 1)))
+    (starts-with? path "/") (push-str! out path)
+    :else
+    (do
+      (push-str! out project)
+      (push-str! out "/")
+      (push-str! out path))))
 
 ;;; The part of PATH after its last '/'.
 (defn basename [(path String)] (-> String)
@@ -122,13 +123,14 @@
 (defn push-ago! [(out (ptr (ArrayList u8))) (stamp-ms i64) (now-ms i64)]
   (-> void)
   (let [seconds (/ (- now-ms stamp-ms) 1000)]
-    (cond (< seconds 0) (push-str! out "now")
-          (< seconds 60) (do (push-i64! out seconds) (push-str! out "s ago"))
-          (< seconds 3600)
-            (do (push-i64! out (/ seconds 60)) (push-str! out "m ago"))
-          (< seconds 86400)
-            (do (push-i64! out (/ seconds 3600)) (push-str! out "h ago"))
-          :else (do (push-i64! out (/ seconds 86400)) (push-str! out "d ago")))))
+    (cond
+      (< seconds 0) (push-str! out "now")
+      (< seconds 60) (do (push-i64! out seconds) (push-str! out "s ago"))
+      (< seconds 3600)
+      (do (push-i64! out (/ seconds 60)) (push-str! out "m ago"))
+      (< seconds 86400)
+      (do (push-i64! out (/ seconds 3600)) (push-str! out "h ago"))
+      :else (do (push-i64! out (/ seconds 86400)) (push-str! out "d ago")))))
 
 ;;; S cut to MAX bytes with an ellipsis, without splitting a UTF-8 sequence.
 (defn push-truncated! [(out (ptr (ArrayList u8))) (s String) (max i64)]

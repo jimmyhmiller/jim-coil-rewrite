@@ -9,6 +9,7 @@
 (import "jim.widget-view" :as widget-view)
 (import "jim.widget-kit.text" :as text)
 (import "jim.widget-kit.wall" :as wall)
+(import "jim.widget-kit.host" :as kit-host)
 (import "jim.storage" :as storage)
 (import "jim.sessions" :as sessions)
 (import "jim.projects" :as projects)
@@ -827,6 +828,36 @@
   (printf c"Jim: moved a pane from %s to %s\n" (name from) (name to))
   (do))
 
+;;; The host remote terminals run on, from config/remote, as an NSString, or null.
+(defn remote-host [] (-> (ptr i8))
+  (let [(mut host) (al/ArrayList::new [u8] (alloc/malloc-allocator))
+        found
+          (if (kit-host/load! (mut host))
+              (widget-view/string (cast String (slice host)))
+              (nil))]
+    (al/ArrayList::free! (mut host))
+    found))
+
+;;; Run terminal V of project INDEX in session NAME on the remote host, or in a new session
+;;; there named for the project when NAME is null. Why it couldn't, or null.
+(defn send-away! [(index i64) (v (ptr canvas/Pane)) (name (ptr i8))]
+  (-> (ptr i8))
+  (let [host (remote-host)
+        chosen
+          (if (= (p/cast i64 name) 0)
+              (sessions/fresh-name (storage/get (record index) c"name"))
+              name)]
+    (cond
+      (canvas/widget? v) (ns c"That pane is a widget, not a terminal")
+      (= (p/cast i64 host) 0) (ns c"config/remote names no host")
+      (not (sessions/valid-name? chosen))
+      (joined c"Not a session name: " chosen)
+      (not (canvas/send-away! (project index)
+                              v
+                              (sessions/Remote :host host :name chosen)))
+      (ns c"The terminal could not be started; see ~/.jim-coil/sessions/events.log")
+      :else (nil))))
+
 ;;; Open the pane menu if mouse EVENT is a secondary click that opens one, for the pane
 ;;; under it in the selected project. Whether it did.
 (defn pane-menu! [(event (ptr i8))] (-> bool)
@@ -846,12 +877,29 @@
                        :project (.id (runtime i))
                        :name (storage/get (record i) c"name")))))
           (canvas/clear-resize-cursor!)
-          (pane-menu/show! event
-                           (.view c)
-                           (.id (runtime (.selected s)))
-                           (.id v)
-                           (.pinned v)
-                           (slice destinations))
+          (let [away
+                  (and (not (canvas/widget? v))
+                       (sessions/remote? (.remote (canvas/term-of v))))
+                host (remote-host)
+                sending
+                  (cond
+                    (canvas/widget? v) pane-menu/NONE
+                    away pane-menu/BRING-BACK
+                    (= (p/cast i64 host) 0) pane-menu/NONE
+                    :else pane-menu/SEND-AWAY)]
+            (pane-menu/show! event
+                             (.view c)
+                             (.id (runtime (.selected s)))
+                             (.id v)
+                             (.pinned v)
+                             sending
+                             (cond
+                               (= sending pane-menu/BRING-BACK)
+                               (ns c"Bring back to this Mac")
+                               (= sending pane-menu/SEND-AWAY)
+                               (ns c"Open remote")
+                               :else (nil))
+                             (slice destinations)))
           (al/ArrayList::free! (mut destinations))
           true))))
 
@@ -869,6 +917,14 @@
         (= action pane-menu/PIN) (canvas/pin! (project index) v)
         (= action pane-menu/UNPIN) (canvas/unpin! (project index) v)
         (= action pane-menu/CLOSE) (canvas/close! (project index) v)
+        (= action pane-menu/SEND-AWAY)
+        (let [problem (send-away! index v (nil))]
+          (when (!= (p/cast i64 problem) 0)
+            (printf c"Jim: %s\n" (utf8 problem))
+            0)
+          (do))
+        (= action pane-menu/BRING-BACK)
+        (do (canvas/bring-back! (project index) v) (do))
         (= action pane-menu/MOVE)
         (let [to (index-of-project (.destination chosen))]
           (when (>= to 0) (move-pane! index v to) 0)
@@ -1286,6 +1342,10 @@
           ; An empty run pane: the command is typed into it.
           (do (canvas/add-widget-visible! (current) (ns c"run")) (do))
           (do (status! c"Create or show a project first") (do)))
+      (= id 35)
+      (if (>= (.selected s) 0)
+          (do (canvas/add-widget-visible! (current) (ns c"remote")) (do))
+          (do (status! c"Create or show a project first") (do)))
       (= id 31)
       (palette/prompt! 31
                        c"Diff wall: working, staged, unstaged, range BASE, or pr N; per=hunk path=GLOB exclude=GLOB repo=PATH"
@@ -1539,6 +1599,9 @@
           (when (!= (p/cast i64 (.session-id t)) 0)
             (push-string-field! out "session" (.session-id t)))
           (push-string-field! out "directory" (.directory t))
+          (when (sessions/remote? (.remote t))
+            (push-string-field! out "host" (.host (.remote t)))
+            (push-string-field! out "remote_session" (.name (.remote t))))
           (wire/field-bool! out "alive" (!= (p/cast i64 (.surface t)) 0))))
     (wire/field-i64! out "x" (p/cast i64 (.x bounds)))
     (wire/field-i64! out "y" (p/cast i64 (.y bounds)))
@@ -1786,6 +1849,42 @@
     (when (!= (p/cast i64 v) 0)
       (canvas/close! (project index) v)
       (set! (.dirty (project index)) true))
+    (load problem)))
+
+;;; Run a terminal on the remote host, in the session the request's "session" names or a
+;;; new one.
+(defn remote-send-away! [(r (ptr kit-json/Reply)) (out (ptr (al/ArrayList u8)))]
+  (-> (ptr i8))
+  (let [(mut problem) (nil)
+        index (target-project r (mut problem))
+        v
+          (if (>= index 0)
+              (target-pane r index (mut problem))
+              (p/cast (ptr canvas/Pane) 0))]
+    (when (!= (p/cast i64 v) 0)
+      (set! problem (send-away! index v (request-string r "session")))
+      (when (= (p/cast i64 (load problem)) 0)
+        (push-pane! out "pane" (project index) v)))
+    (load problem)))
+
+(defn remote-bring-back! [(r (ptr kit-json/Reply))
+                          (out (ptr (al/ArrayList u8)))] (-> (ptr i8))
+  (let [(mut problem) (nil)
+        index (target-project r (mut problem))
+        v
+          (if (>= index 0)
+              (target-pane r index (mut problem))
+              (p/cast (ptr canvas/Pane) 0))]
+    (when (!= (p/cast i64 v) 0)
+      (cond
+        (or (canvas/widget? v)
+            (not (sessions/remote? (.remote (canvas/term-of v)))))
+        (set! problem (ns c"That pane is not a remote terminal"))
+        (canvas/bring-back! (project index) v)
+        (push-pane! out "pane" (project index) v)
+        :else
+        (set! problem
+              (ns c"The terminal could not be started; see ~/.jim-coil/sessions/events.log"))))
     (load problem)))
 
 (defn remote-new-terminal! [(r (ptr kit-json/Reply))
@@ -2052,6 +2151,8 @@
           (action-is? action c"unpin_pane") (remote-pin-pane! r out false)
           (action-is? action c"move_pane_to_project")
           (remote-move-pane-to-project! r out)
+          (action-is? action c"send_pane_away") (remote-send-away! r out)
+          (action-is? action c"bring_pane_back") (remote-bring-back! r out)
           (action-is? action c"new_terminal") (remote-new-terminal! r out)
           (action-is? action c"send_text") (remote-send-text! r)
           (action-is? action c"read_terminal") (remote-read-terminal! r out)

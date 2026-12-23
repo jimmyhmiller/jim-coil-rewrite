@@ -8,3 +8,4 @@ coil test
 
 python3 tests/session_test.py
 python3 tests/jimc_test.py
+python3 tests/remote_terminal_test.py

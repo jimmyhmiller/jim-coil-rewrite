@@ -53,23 +53,10 @@
 
 (extern usleep :cc (cc/NativeCc::C) [u32] (-> i32))
 
-;;; Macro: the text of file PATH (relative to the build directory) as a
-;;; string literal. An unreadable file fails the build at PATH.
-(defn embed-file [(path Code)] (-> Code)
-  (try (let [bytes
-               (try-or! (fs/read-file (alloc/malloc-allocator)
-                                      (p/code-str path))
-                        (do
-                          (p/report path
-                                    "cannot read this file when building Jim")
-                          `""))
-             text (cast String bytes)]
-         `~text)))
-
-;;; The API source this program was compiled from. Every widget session compiles
-;;; this exact text, so Jim's and the widget's copies of api types agree.
+;;; The API that defines Jim's widget types also supplies the JIT module and
+;;; the API part of the precompiled widget key.
 (defn api-source [] (-> String)
-  (embed-file "src/widget_api.coil"))
+  (include-str "widget_api.coil"))
 
 (defn path-join [(dir String) (name String)] (-> String)
   (let [a (alloc/malloc-allocator)
@@ -348,7 +335,7 @@
 ;;; `jit = "native"`, so its JIT links no LLVM. A save shows in about half a
 ;;; second.
 ;;; A new session reads Jim's Coil.toml (from the working directory, the project
-;;; root) so widget imports such as jim.widget-api resolve from its source roots.
+;;; root) so widgets can import project modules such as jim.widget-kit.text.
 (defn acquire [] (-> jit/JitSession)
   (let [(mut session)
           (jit/jit-session-new-with-toolchain (compiler-allocator)
@@ -368,13 +355,12 @@
     0)
   (field c session))
 
-;;; Imports resolve from disk, never from earlier submissions. So after the
-;;; widget compiles, this shim joins its module under private aliases and is
+;;; After the widget compiles, this shim joins its module under private aliases and is
 ;;; exported under a C name, which is coil.jit's documented lookup contract
 ;;; (lookup is per session, so every widget can use the same name). Jim calls it
 ;;; with two addresses, independent of how the widget spelled its imports.
 (defn shim-source [] (-> String)
-  (embed-file "src/widget_shim.txt"))
+  (include-str "widget_shim.txt"))
 
 ;;; Compiled into a session before the widget, coil.safety checks every widget
 ;;; operation after it (Zig's safe build modes, see `coil guide debugging`) and
@@ -383,26 +369,11 @@
 (defn safety-prelude [] (-> String)
   "(import \"coil.safety\")")
 
-;;; Widgets compile against src/widget_api.coil on disk. Jim's own copy is the
-;;; text it was built from; if they differ, the layouts may too, so refuse.
-(defn api-current? [(out (ptr (ArrayList u8)))] (-> bool)
-  (try (let [text
-               (try-or! (fs/read-file (alloc/malloc-allocator)
-                                      "src/widget_api.coil")
-                        (do
-                          (set-str! out "Cannot read src/widget_api.coil")
-                          false))]
-         (let [same (= (cast String text) (api-source))]
-           (alloc/free [u8] (alloc/malloc-allocator) text)
-           (when (not same)
-             (set-str! out
-                       "src/widget_api.coil changed since Jim was built; rebuild Jim to load widgets against it.")
-             0)
-           same))))
-
 (defn compile-into! [(s (ptr jit/JitSession))
+                     (name String)
                      (source String)
                      (out (ptr (ArrayList u8)))] (-> bool)
+  (jit/jit-session-set-source-name! s name)
   (if (= (jit/jit-compile! s source) 0)
       true
       (do (set-str! out (jit/jit-diagnostic s)) false)))
@@ -413,15 +384,22 @@
         s (session c)
         (mut message) (ArrayList::new [u8] (alloc/malloc-allocator))
         (mut shim-name) (ArrayList::new [u8] (alloc/malloc-allocator))
-        ; Panics and diagnostics then name the widget's file instead of <jit>.
-        _ (jit/jit-session-set-source-name! s (source-path (.source c)))
         compiled
-          (and (api-current? (mut message))
-               ; Checked, so a bad index, a null pointer or a double free
-               ; stops the widget where it happens instead of breaking memory.
-               (compile-into! s (safety-prelude) (mut message))
-               (compile-into! s (str (.text job)) (mut message))
-               (compile-into! s (shim-source) (mut message)))]
+          (and (compile-into! s
+                              "<widget safety>"
+                              (safety-prelude)
+                              (mut message))
+               ; Submit Jim's module first. Imports in the widget, its kit
+               ; dependencies and the shim all resolve to this session's copy.
+               (compile-into! s "jim.widget-api" (api-source) (mut message))
+               (compile-into! s
+                              (source-path (.source c))
+                              (str (.text job))
+                              (mut message))
+               (compile-into! s
+                              "src/widget_shim.txt"
+                              (shim-source)
+                              (mut message)))]
     (push-str! (mut shim-name) "jim_shim_boot")
     (let [shim
             (if compiled
@@ -808,9 +786,9 @@
 ;;; builds each one ahead of time, checked with coil.safety, into
 ;;; build/widget-cache/NAME.dylib. Beside it, NAME.key hashes what it was built
 ;;; from: the shim, the widget's source, widget_api.coil and every widget-kit file.
-;;; When the sources on disk still hash to that key the library is loaded, in a few
-;;; milliseconds and on the main thread, so a pane never waits behind a compile; a
-;;; widget edited since takes the JIT as before. A library stays loaded once loaded.
+;;; Jim hashes its embedded shim and API with the widget and kit files on disk.
+;;; A match loads on the main thread in a few milliseconds. A miss takes the JIT.
+;;; A library stays loaded once loaded.
 (const CACHE-DIR "build/widget-cache")
 
 (extern dlopen :cc (cc/NativeCc::C) [(ptr i8) i32] (-> (ptr i8)))
@@ -927,10 +905,9 @@
   (let [a (alloc/malloc-allocator)
         (mut key) (ArrayList::new [u8] a)
         (mut path) (ArrayList::new [u8] a)
-        (mut problem) (ArrayList::new [u8] a)
         name (source-name src)
         (mut shim) (p/cast (ptr i8) 0)]
-    (when (and (api-current? (mut problem)) (cache-key! text (mut key)))
+    (when (cache-key! text (mut key))
       (cache-path! (mut path) name ".key")
       (match (fs/read-file a (String::sub (str path) 0 (- (len path) 1)))
         (Ok [stored]
@@ -952,7 +929,6 @@
       0)
     (ArrayList::free! (mut key))
     (ArrayList::free! (mut path))
-    (ArrayList::free! (mut problem))
     (load shim)))
 
 (defn runtime-trim [(s String)] (-> String)
@@ -1249,7 +1225,8 @@
     (when (.started s)
       (lock! s)
       (let [(mut finished) (ArrayList::new [Done] (alloc/malloc-allocator))]
-        (for [i (range 0 (len (.done s)))] (push! (mut finished) (get (.done s) i)))
+        (for [i (range 0 (len (.done s)))]
+          (push! (mut finished) (get (.done s) i)))
         (clear! (mut (.done s)))
         (set! (.outstanding s) (- (.outstanding s) (len finished)))
         (unlock! s)

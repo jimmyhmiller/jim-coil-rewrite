@@ -412,6 +412,12 @@
                pane-menu/UNPIN))
     (assert (= (.action (pane-menu/tag-choice pane-menu/CLOSE (slice offered)))
                pane-menu/CLOSE))
+    (assert (= (.action (pane-menu/tag-choice pane-menu/SEND-AWAY
+                                              (slice offered)))
+               pane-menu/SEND-AWAY))
+    (assert (= (.action (pane-menu/tag-choice pane-menu/BRING-BACK
+                                              (slice offered)))
+               pane-menu/BRING-BACK))
     ; A destination the menu didn't offer, and the submenu's own row, pick nothing.
     (assert (= (.action (pane-menu/tag-choice (+ pane-menu/MOVE-TAG 2)
                                               (slice offered)))

@@ -66,8 +66,91 @@
         (in-base c"build/jim-session")
         (utf8 bundled))))
 
-;;; Open session ID, starting its service if none is running.
-(defn open! [(id (ptr i8)) (cwd (ptr i8))] (-> i32)
+;;; A keep-running session on another host, as NSStrings: what a remote terminal shows. HOST
+;;; is null for a terminal that runs a shell here.
+(defstruct Remote [(host (ptr i8)) (name (ptr i8))])
+
+(defn here [] (-> Remote)
+  (Remote :host (nil) :name (nil)))
+
+(defn remote? [(r Remote)] (-> bool)
+  (!= (p/cast i64 (.host r)) 0))
+
+;;; Whether NAME can name a session: it is a file name on the host, and must not look
+;;; like an option.
+(defn valid-name? [(name (ptr i8))] (-> bool)
+  (let [bytes (utf8 name)
+        n (p/cast i64 (transport/strlen bytes))
+        (mut ok)
+          (and (> n 0)
+               (< n 100)
+               (!= (load bytes) (: 46 i8))
+               (!= (load bytes) (: 45 i8)))]
+    (for [i (range 0 n)]
+      (let [b (p/cast i64 (transport/byte-at bytes i))]
+        (when (or (<= b 32) (= b 47) (= b 127)) (set! ok false))))
+    (load ok)))
+
+;;; A name for a new session on the host, told apart from others by the end of a fresh
+;;; identifier: LABEL, an NSString, in what `keep-running list` and a shell show plainly.
+(defn fresh-name [(label (ptr i8))] (-> (ptr i8))
+  (let [out (new c"NSMutableString")
+        bytes (utf8 (msg (ptr i8) label (sel c"lowercaseString") []))
+        n (p/cast i64 (transport/strlen bytes))
+        (mut gap) false
+        (mut written) 0]
+    (for [i (range 0 n)]
+      (let [b (p/cast i64 (transport/byte-at bytes i))]
+        (if (or (and (>= b 97) (<= b 122)) (and (>= b 48) (<= b 57)))
+            (when (< (load written) 40)
+              (when (and (load gap) (> (load written) 0))
+                (msg i64 out (sel c"appendString:") [(ptr i8)] (ns c"-"))
+                0)
+              (let [(mut one) (zeroed (array i8 2))]
+                (set! (index (p/cast (ptr i8) (mut one)) 0) (p/cast i8 b))
+                (msg i64
+                     out
+                     (sel c"appendString:")
+                     [(ptr i8)]
+                     (ns (p/cast (ptr i8) (mut one)))))
+              (set! gap false)
+              (set! written (+ (load written) 1)))
+            (set! gap true))))
+    (when (= (load written) 0)
+      (msg i64 out (sel c"appendString:") [(ptr i8)] (ns c"jim"))
+      0)
+    (msg i64 out (sel c"appendString:") [(ptr i8)] (ns c"-"))
+    (msg i64
+         out
+         (sel c"appendString:")
+         [(ptr i8)]
+         (msg (ptr i8)
+              (msg (ptr i8) (identifier) (sel c"lowercaseString") [])
+              (sel c"substringToIndex:")
+              [u64]
+              (: 4 u64)))
+    (msg (ptr i8) out (sel c"autorelease") [])))
+
+;;; CWD below the home directory, as an NSString, or "" when it is not below it. The host
+;;; starts a new session in the same place under its own home, if that exists.
+(defn below-home [(cwd (ptr i8))] (-> (ptr i8))
+  (let [home
+          (msg (ptr i8)
+               (msg (ptr i8) (ns c"~") (sel c"stringByExpandingTildeInPath") [])
+               (sel c"stringByAppendingString:")
+               [(ptr i8)]
+               (ns c"/"))]
+    (if (= (msg i8 cwd (sel c"hasPrefix:") [(ptr i8)] home) (: 0 i8))
+        (ns c"")
+        (msg (ptr i8)
+             cwd
+             (sel c"substringFromIndex:")
+             [u64]
+             (msg u64 home (sel c"length") [])))))
+
+;;; Open session ID, starting its service if none is running. The service runs the
+;;; person's shell, or for a REMOTE, the script that keeps this terminal attached to it.
+(defn open! [(id (ptr i8)) (cwd (ptr i8)) (remote Remote)] (-> i32)
   (let [manager
           (msg (ptr i8) (class c"NSFileManager") (sel c"defaultManager") [])]
     (do
@@ -89,10 +172,26 @@
                             0
                             0
                             0)
-            (transport/session-open (service-executable)
-                                    socket
-                                    cwd
-                                    (in-base c"build/ghostty/share/ghostty")))))))
+            (if (remote? remote)
+                (let [command (p/alloc-stack (array (ptr i8) 7))]
+                  (set! (index command 0) c"/bin/zsh")
+                  (set! (index command 1) c"-f")
+                  (set! (index command 2)
+                        (in-base c"build/ghostty/share/jim/zsh/jim-remote"))
+                  (set! (index command 3) (utf8 (.host remote)))
+                  (set! (index command 4) (utf8 (.name remote)))
+                  (set! (index command 5) (utf8 (below-home (ns cwd))))
+                  (set! (index command 6) (p/cast (ptr i8) 0))
+                  (transport/session-open-running (service-executable)
+                                                  socket
+                                                  cwd
+                                                  (in-base c"build/ghostty/share/ghostty")
+                                                  (p/cast (ptr (ptr i8))
+                                                          command)))
+                (transport/session-open (service-executable)
+                                        socket
+                                        cwd
+                                        (in-base c"build/ghostty/share/ghostty"))))))))
 
 ;;; End session ID.
 (defn kill! [(id (ptr i8))] (-> bool)

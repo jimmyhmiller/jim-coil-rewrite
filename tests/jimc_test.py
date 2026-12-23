@@ -82,6 +82,10 @@ class JimcTest(unittest.TestCase):
         cases = [
             (['status'], {'action': 'status'}),
             (['project', 'list'], {'action': 'list_projects'}),
+            (['pane', 'remote', '3'], {'action': 'send_pane_away', 'pane': 3}),
+            (['pane', 'remote', '3', 'build', '--project', 'A'],
+             {'action': 'send_pane_away', 'project': 'A', 'pane': 3, 'session': 'build'}),
+            (['pane', 'local', '3'], {'action': 'bring_pane_back', 'pane': 3}),
             (['project', 'new', 'Two words'], {'action': 'new_project', 'name': 'Two words'}),
             (['project', 'new', 'A', '--dir', '/x', '--background'],
              {'action': 'new_project', 'name': 'A', 'directory': '/x', 'background': True}),

@@ -1,0 +1,131 @@
+#!/bin/zsh -f
+# What a remote terminal runs in place of a local shell: an ssh to HOST attached to its
+# keep-running session NAME, made again whenever the connection drops.
+#
+#   jim-remote HOST NAME [DIR]
+#
+# `keep-running connect` finds the session or starts it, in DIR under the home directory
+# there if that exists. The session belongs to HOST and outlives this script, the network
+# and Jim. On reconnecting, its history replaces what the terminal shows.
+
+# zsh reads a script as it runs it, and a build replaces this file, so everything is in a
+# function that is read before it starts.
+function jim-remote() {
+    'builtin' 'emulate' -L zsh
+    local host="$1" name="$2" dir="$3"
+    local log code delay=1 key reason
+    # A key pressed while disconnected must not end this script.
+    trap ':' INT QUIT TSTP
+    log="$(mktemp -t jim-remote)" || return 1
+    trap "rm -f -- ${(q)log}; exit 0" HUP TERM
+
+    # ssh, as every terminal of Jim's has it: with a TERM the host knows.
+    'builtin' 'source' "$integration"
+
+    # COLORTERM and TERM_PROGRAM are how programs learn what this terminal can do, and ssh
+    # passes on neither.
+    local remote="export COLORTERM=truecolor TERM_PROGRAM=ghostty; "
+    [[ -z "$dir" ]] || remote+="cd ~/${(qq)dir} 2>/dev/null; "
+    remote+="exec keep-running connect ${(qq)name}"
+
+    say "connecting to $name on $host…"
+    while true; do
+        : >| "$log"
+        # Nothing typed at a dead connection may run once there is a live one.
+        discard-input
+        SECONDS=0
+        # -e none: a tilde is only a tilde. A dead network is noticed within 15 seconds.
+        # No shared connection, which could itself be the dead one.
+        ssh -t -C -e none -E "$log" \
+            -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
+            -o ControlMaster=no -o ControlPath=none \
+            "$host" "$remote"
+        code=$?
+        # A connection that lasted was a good one: start over with short waits.
+        (( SECONDS > 20 )) && delay=1
+        case $code in
+            0)
+                pause "$name ended. Press Return to start it again."
+                continue ;;
+            3)
+                pause "$name is open in another terminal. Press Return to use it here."
+                continue ;;
+            2|127)
+                pause "$host needs a newer keep-running, with its connect command. Install it there, then press Return."
+                continue ;;
+            1)
+                # keep-running has said why above.
+                pause "could not open $name on $host. Press Return to try again."
+                continue ;;
+        esac
+        # 255 is ssh's own failure, and a signal ended ssh for anything over 128. Asking
+        # again and again with a refused key would get this address banned.
+        reason="$(tr -d '\r' < "$log" | grep -v '^debug' | tail -n 1)"
+        if grep -qE 'Permission denied|Host key verification failed|Too many authentication failures' "$log"; then
+            pause "$host refused the connection: $reason. Press Return to try again."
+            continue
+        fi
+        wait-for-return "lost $host${reason:+ ($reason)}; reconnecting…  Return tries now" $delay
+        (( delay = delay < 8 ? delay * 2 : 10 ))
+    done
+}
+
+# A line of this script's own, set apart from what programs print.
+function say() {
+    print -rn -- $'\e[0m\e[2m'"$1"$'\e[0m\r\n'
+}
+
+# MESSAGE on the bottom row, over whatever the lost program left on screen, which stays
+# as it was until the history replaces it. The program's mouse, focus and paste modes and
+# keyboard flags would turn the wait's Return into something else, so they end here.
+function banner() {
+    local text=" $1 " rows cols
+    stty size 2>/dev/null | read -r rows cols
+    (( cols > 0 )) || cols=80
+    print -rn -- $'\e[?1000l\e[?1002l\e[?1003l\e[?1004l\e[?1006l\e[?2004l\e[=0;1u\e[>4;0m'
+    print -rn -- $'\e7\e['"${rows:-24}"$';1H\e[0m\e[2K\e[7m'"${text[1,cols]}"$'\e[0m\e8'
+}
+
+function pause() {
+    wait-for-return "$1"
+}
+
+# Show MESSAGE and wait for Return, for at most SECONDS if given. Whatever was typed before
+# the message could be seen is dropped, and nothing typed after it is.
+function wait-for-return() {
+    local saved key
+    local -F until=$(( EPOCHREALTIME + ${2:-0} )) left
+    saved="$(stty -g)"
+    stty -echo -icanon -isig min 1 time 0
+    discard-input
+    banner "$1"
+    while true; do
+        if (( $# > 1 )); then
+            (( left = until - EPOCHREALTIME ))
+            (( left > 0 )) || break
+            read -s -k 1 -t $left key || break
+        else
+            # The terminal is gone when it can't be read.
+            read -s -k 1 key || exit 0
+        fi
+        [[ "$key" == $'\n' || "$key" == $'\r' ]] && break
+    done
+    stty "$saved"
+}
+
+function discard-input() {
+    local key saved
+    saved="$(stty -g)" || return 0
+    stty -echo -icanon min 0 time 0
+    while read -s -t 0 -k 1 key; do :; done
+    stty "$saved"
+}
+
+zmodload zsh/datetime
+integration="${${(%):-%x}:A:h}/jim-integration"
+if (( $# < 2 )); then
+    print -ru2 -- "usage: jim-remote HOST NAME [DIR]"
+    exit 2
+fi
+jim-remote "$@"
+exit $?

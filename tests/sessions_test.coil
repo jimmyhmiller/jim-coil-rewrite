@@ -1,0 +1,30 @@
+(module jim.sessions-test)
+(import "jim.native" :use [ns utf8 sel nil])
+(import "jim.sessions" :as sessions)
+(import "coil.string" :as str)
+(import "coil.slice" :use *)
+
+(defn text [(s (ptr i8))] (-> String)
+  (str/from-cstr (utf8 s)))
+
+(deftest session-names-are-file-names-and-never-options
+  (assert (sessions/valid-name? (ns c"brave-otter")))
+  (assert (not (sessions/valid-name? (ns c""))))
+  (assert (not (sessions/valid-name? (ns c".hidden"))))
+  (assert (not (sessions/valid-name? (ns c"--all"))))
+  (assert (not (sessions/valid-name? (ns c"a/b"))))
+  (assert (not (sessions/valid-name? (ns c"two words")))))
+
+(deftest a-new-session-is-named-for-its-project-and-told-apart
+  (let [a (text (sessions/fresh-name (ns c"Jim: The Editor!")))
+        b (text (sessions/fresh-name (ns c"Jim: The Editor!")))]
+    (assert (= (String::sub a 0 15) "jim-the-editor-"))
+    (assert (= (len a) 19))
+    (assert (!= a b)))
+  ; Nothing in the label a name can use.
+  (let [bare (sessions/fresh-name (ns c"日本"))]
+    (assert (= (String::sub (text bare) 0 4) "jim-"))
+    (assert (sessions/valid-name? bare))))
+
+(deftest only-a-directory-below-home-goes-with-a-session
+  (assert (= (text (sessions/below-home (ns c"/usr/lib"))) "")))

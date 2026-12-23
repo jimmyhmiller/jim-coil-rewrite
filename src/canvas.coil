@@ -9,6 +9,7 @@
 (import "jim.sessions" :as sessions)
 (import "jim.animation" :as animation)
 (import "jim.canvas-model" :as model)
+(import "jim.widget-kit.host" :as host)
 (import "coil.math" :use [Float])
 (import "coil.primitive" :as p)
 (import "coil.cc" :as cc)
@@ -703,18 +704,36 @@
   (project! c)
   (focus! c v))
 
+;;; What terminal pane V is called in its header: its number, or the session it shows and
+;;; the host that has it.
+(defn terminal-title [(v (ptr Pane))] (-> (ptr i8))
+  (let [remote (.remote (term-of v))]
+    (if (sessions/remote? remote)
+        (msg (ptr i8)
+             (msg (ptr i8)
+                  (.name remote)
+                  (sel c"stringByAppendingString:")
+                  [(ptr i8)]
+                  (ns c" · "))
+             (sel c"stringByAppendingString:")
+             [(ptr i8)]
+             (widget-view/string (host/short-name (text-of (.host remote)))))
+        (indexed-string c"Terminal " (.id v) c""))))
+
 (defn session-pane! [(c (ptr Canvas))
                      (bounds Rect)
                      (session-id (ptr i8))
-                     (directory (ptr i8))] (-> (ptr Pane))
+                     (directory (ptr i8))
+                     (remote sessions/Remote)] (-> (ptr Pane))
   (let [v (new-pane c bounds)
         t
           (terminal/create! (.view v)
                             (content-bounds bounds)
                             (utf8 directory)
-                            session-id)]
+                            session-id
+                            remote)]
     (set! (.terminal v) t)
-    (attach-chrome! c v (indexed-string c"Terminal " (.id v) c""))
+    (attach-chrome! c v (terminal-title v))
     (set! (.message v)
           (label (.view v)
                  c"Session unavailable. Use Terminal: Reconnect in the action palette."
@@ -733,7 +752,7 @@
                        (bounds Rect)
                        (session-id (ptr i8))
                        (directory (ptr i8))] (-> bool)
-  (let [v (session-pane! c bounds session-id directory)]
+  (let [v (session-pane! c bounds session-id directory (sessions/here))]
     (project! c)
     (focus! c v)
     true))
@@ -741,10 +760,49 @@
 ;;; A new terminal at BOUNDS that leaves the keyboard where it is.
 (defn add-terminal-behind! [(c (ptr Canvas)) (bounds Rect) (directory (ptr i8))]
   (-> (ptr Pane))
-  (let [v (session-pane! c bounds (sessions/identifier) directory)]
+  (let [v
+          (session-pane! c
+                         bounds
+                         (sessions/identifier)
+                         directory
+                         (sessions/here))]
     (set! (.dirty c) true)
     (project! c)
     v))
+
+;;; A new terminal at BOUNDS showing session REMOTE, leaving the keyboard where it is.
+(defn add-remote-behind! [(c (ptr Canvas))
+                          (bounds Rect)
+                          (remote sessions/Remote)] (-> (ptr Pane))
+  (let [v (session-pane! c bounds (sessions/identifier) (.directory c) remote)]
+    (set! (.dirty c) true)
+    (project! c)
+    v))
+
+;;; Whether A and B, NSStrings, are the same text.
+(defn same-text? [(a (ptr i8)) (b (ptr i8))] (-> bool)
+  (!= (msg i8 a (sel c"isEqualToString:") [(ptr i8)] b) (: 0 i8)))
+
+;;; The pane of this canvas that shows session REMOTE, or no-pane.
+(defn remote-pane [(c (ptr Canvas)) (remote sessions/Remote)] (-> (ptr Pane))
+  (let [(mut found) (no-pane)]
+    (for [i (range 0 (count c))]
+      (let [v (pane c i)]
+        (when (not (widget? v))
+          (let [shown (.remote (term-of v))]
+            (when (and (sessions/remote? shown)
+                       (same-text? (.host shown) (.host remote))
+                       (same-text? (.name shown) (.name remote)))
+              (set! found v))))))
+    (load found)))
+
+;;; Show session REMOTE with the keyboard: in the pane that has it, or else a new one.
+(defn open-remote! [(c (ptr Canvas)) (remote sessions/Remote)] (-> void)
+  (let [open (remote-pane c remote)]
+    (if (!= (p/cast i64 open) 0)
+        (reveal! c open)
+        (focus! c
+                (add-remote-behind! c (next-bounds c 640.0 430.0) remote)))))
 
 (defn add-session! [(c (ptr Canvas)) (bounds Rect) (session-id (ptr i8))]
   (-> bool)
@@ -895,6 +953,17 @@
                              (sessions/identifier)
                              (widget-view/string text))
             0)
+          (= kind api/OPEN-REMOTE)
+          (let [remote
+                  (sessions/Remote
+                    :host (widget-view/string text)
+                    :name (widget-view/string (api/request-text2 r item)))]
+            (when (and (host/usable? text)
+                       (sessions/valid-name? (.name remote)))
+              (open-remote! c remote)
+              (set! (.dirty c) true)
+              0)
+            0)
           (= kind api/OPEN-WIDGET-AT)
           (do
             (add-widget-behind! c
@@ -981,21 +1050,89 @@
 
 (defn reconnect-terminal! [(c (ptr Canvas)) (v (ptr Pane))] (-> bool)
   (let [old (term-of v)
+        ok
+          (replace-terminal! c
+                             v
+                             (.session-id old)
+                             (.remote old)
+                             (.left-behind old))]
+    (when ok (focus! c v))
+    ok))
+
+;;; Have V run a session on another host instead of what it runs now. A shell here is
+;;; left running, for bring-back!. False if the terminal could not start, which leaves V
+;;; as it was.
+(defn send-away! [(c (ptr Canvas)) (v (ptr Pane)) (remote sessions/Remote)]
+  (-> bool)
+  (let [old (term-of v)
+        away (sessions/remote? (.remote old))
+        was
+          (msg (ptr i8)
+               (msg (ptr i8) (.session-id old) (sel c"copy") [])
+               (sel c"autorelease")
+               [])
+        ok
+          (replace-terminal! c
+                             v
+                             (sessions/identifier)
+                             remote
+                             (if away (.left-behind old) was))]
+    ; Only the attachment: the session it showed runs on, on its host.
+    (when (and ok away) (sessions/kill! was) 0)
+    ok))
+
+;;; Have remote terminal V show the shell it ran before it was sent away, or a new one.
+;;; The session it showed runs on, on its host.
+(defn bring-back! [(c (ptr Canvas)) (v (ptr Pane))] (-> bool)
+  (let [old (term-of v)
+        was
+          (msg (ptr i8)
+               (msg (ptr i8) (.session-id old) (sel c"copy") [])
+               (sel c"autorelease")
+               [])]
+    (and (sessions/remote? (.remote old))
+         (replace-terminal! c
+                            v
+                            (if (= (p/cast i64 (.left-behind old)) 0)
+                                (sessions/identifier)
+                                (.left-behind old))
+                            (sessions/here)
+                            (nil))
+         (do (sessions/kill! was) true))))
+
+;;; Put a terminal for SESSION-ID in V's place for its current one, which is detached and
+;;; keeps its session. V keeps the keyboard if it had it.
+(defn replace-terminal! [(c (ptr Canvas))
+                         (v (ptr Pane))
+                         (session-id (ptr i8))
+                         (remote sessions/Remote)
+                         (left-behind (ptr i8))] (-> bool)
+  (let [old (term-of v)
         bounds (.bounds v)
         t
           (terminal/create! (.view v)
                             (content-bounds bounds)
                             (utf8 (.directory old))
-                            (.session-id old))]
+                            session-id
+                            remote)]
     (if (= (p/cast i64 (.surface t)) 0)
         (do (terminal/free! t) false)
         (do
+          ; Before the old terminal, which may hold it, is freed.
+          (set! (.left-behind t)
+                (msg (ptr i8) left-behind (sel c"copy") []))
           (set! (.terminal v) t)
           (terminal/free! old)
           (msg i64 (.message v) (sel c"setHidden:") [i8] (: 1 i8))
+          (msg i64
+               (.title v)
+               (sel c"setStringValue:")
+               [(ptr i8)]
+               (terminal-title v))
           (set! (.render-scale v) 0.0)
+          (set! (.dirty c) true)
           (project! c)
-          (focus! c v)
+          (when (= (p/cast i64 (.focused c)) (p/cast i64 v)) (focus! c v))
           true))))
 
 ;;; The Ghostty surface of the terminal running session ID, if it's in this canvas.
@@ -1026,13 +1163,17 @@
                 640.0
                 430.0))))
 
-;;; Closing a terminal pane ends its session; app shutdown only detaches.
+;;; Closing a terminal pane ends its session; app shutdown only detaches. A session on
+;;; another host is only let go of: it was made to outlive its terminals.
 (defn free-content! [(v (ptr Pane)) (closing bool)] (-> void)
   (if (widget? v)
       (widget-view/free! (.widget v))
       (do
         (when closing
           (sessions/kill! (.session-id (term-of v)))
+          (when (!= (p/cast i64 (.left-behind (term-of v))) 0)
+            (sessions/kill! (.left-behind (term-of v)))
+            0)
           0)
         (terminal/free! (term-of v))))
   (do))
@@ -1841,6 +1982,16 @@
                   0)
                 (do
                   (storage/put! item c"session" (.session-id (term-of v)))
+                  (when (sessions/remote? (.remote (term-of v)))
+                    (let [saved (storage/dictionary)
+                          t (term-of v)]
+                      (storage/put! saved c"host" (.host (.remote t)))
+                      (storage/put! saved c"name" (.name (.remote t)))
+                      (when (!= (p/cast i64 (.left-behind t)) 0)
+                        (storage/put! saved c"left-behind" (.left-behind t))
+                        0)
+                      (storage/put! item c"remote" saved))
+                    0)
                   0))
             (storage/put! item c"width" (storage/number (.w r)))
             (storage/put! item c"height" (storage/number (.h r)))
@@ -1887,6 +2038,47 @@
               0)))
       (load valid))))
 
+;;; The session id saved in DICT as KEY, or null.
+(defn saved-id [(dict (ptr i8)) (key (ptr i8))] (-> (ptr i8))
+  (let [id (storage/get dict key)]
+    (if (and (storage/kind? id c"NSString") (sessions/valid-id? id)) id (nil))))
+
+;;; The session on another host saved with pane R, or none for a local terminal.
+(defn saved-remote [(r (ptr i8))] (-> sessions/Remote)
+  (let [saved (storage/get r c"remote")]
+    (if (not (storage/kind? saved c"NSDictionary"))
+        (sessions/here)
+        (let [host (storage/get saved c"host")
+              name (storage/get saved c"name")]
+          (if (and (storage/kind? host c"NSString")
+                   (storage/kind? name c"NSString")
+                   (host/usable? (text-of host))
+                   (sessions/valid-name? name))
+              (sessions/Remote :host host :name name)
+              (sessions/here))))))
+
+;;; The terminal pane saved as R. A remote one whose service here is gone, as after a
+;;; reboot, starts another, which finds the same session on the host.
+(defn restore-terminal! [(c (ptr Canvas)) (bounds Rect) (r (ptr i8))] (-> bool)
+  (let [id (saved-id r c"session")
+        remote (saved-remote r)
+        v
+          (session-pane! c
+                         bounds
+                         (if (= (p/cast i64 id) 0) (sessions/identifier) id)
+                         (.directory c)
+                         remote)]
+    (when (sessions/remote? remote)
+      (set! (.left-behind (term-of v))
+            (msg (ptr i8)
+                 (saved-id (storage/get r c"remote") c"left-behind")
+                 (sel c"copy")
+                 []))
+      0)
+    (project! c)
+    (focus! c v)
+    true))
+
 (defn restore! [(c (ptr Canvas)) (dict (ptr i8))] (-> bool)
   (if (not (restorable? dict))
       false
@@ -1915,14 +2107,7 @@
                                           bounds
                                           widget
                                           (storage/get r c"state"))
-                             (add-session! c
-                                           bounds
-                                           (let [id (storage/get r c"session")]
-                                             (if (and (storage/kind? id
-                                                                     c"NSString")
-                                                      (sessions/valid-id? id))
-                                                 id
-                                                 (sessions/identifier)))))))
+                             (restore-terminal! c bounds r))))
                   (set! ok false)
                   0)
               ; Saved in stack order, so pinning each in turn keeps their order.

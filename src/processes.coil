@@ -292,7 +292,8 @@
         a (alloc/malloc-allocator)
         proc (alloc/box! a Proc (zeroed Proc))]
     (set! (.argv proc) (ArrayList::new [(ArrayList u8)] a))
-    (for [i (range 0 (len argv))] (push! (mut (.argv proc)) (owned (get argv i))))
+    (for [i (range 0 (len argv))]
+      (push! (mut (.argv proc)) (owned (get argv i))))
     (set! (.cwd proc) (owned cwd))
     (set! (.state proc) LAUNCHING)
     (set! (.fd proc) (: -1 i32))

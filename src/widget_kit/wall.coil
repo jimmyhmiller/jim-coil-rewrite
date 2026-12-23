@@ -62,40 +62,41 @@
 ;;; Shell-style match: `*` and `?` stop at '/', `**/` spans directories, a final
 ;;; `**` takes the rest, and `[a-z]`/`[!a-z]` take one byte.
 (defn glob-match? [(pat String) (s String)] (-> bool)
-  (cond (= (len pat) 0) (= (len s) 0)
-        (text/starts-with? pat "**/")
-          (let [rest (text/from pat 3)
-                (mut found) (glob-match? rest s)]
-            (for [i (range 0 (len s))]
-              (when (and (not (load found))
-                         (= (get s i) SLASH)
-                         (glob-match? rest (text/from s (+ i 1))))
-                (set! found true)))
-            (load found))
-        (= pat "**") true
-        (= (get pat 0) (: 42 u8))
-          (let [rest (text/from pat 1)
-                (mut found) false
-                (mut i) 0
-                (mut open) true]
-            (while (and (load open) (not (load found)))
-              (when (glob-match? rest (text/from s (load i))) (set! found true))
-              (if (or (>= (load i) (len s)) (= (get s (load i)) SLASH))
-                  (set! open false)
-                  (set! i (+ (load i) 1))))
-            (load found))
-        (= (len s) 0) false
-        (= (get pat 0) (: 63 u8))
-          (and (!= (get s 0) SLASH)
-               (glob-match? (text/from pat 1) (text/from s 1)))
-        (and (= (get pat 0) (: 91 u8)) (>= (set-end pat 0) 0))
-          (let [end (set-end pat 0)]
-            (and (!= (get s 0) SLASH)
-                 (in-set? pat 0 end (get s 0))
-                 (glob-match? (text/from pat end) (text/from s 1))))
-        :else
-          (and (= (get pat 0) (get s 0))
-               (glob-match? (text/from pat 1) (text/from s 1)))))
+  (cond
+    (= (len pat) 0) (= (len s) 0)
+    (text/starts-with? pat "**/")
+    (let [rest (text/from pat 3)
+          (mut found) (glob-match? rest s)]
+      (for [i (range 0 (len s))]
+        (when (and (not (load found))
+                   (= (get s i) SLASH)
+                   (glob-match? rest (text/from s (+ i 1))))
+          (set! found true)))
+      (load found))
+    (= pat "**") true
+    (= (get pat 0) (: 42 u8))
+    (let [rest (text/from pat 1)
+          (mut found) false
+          (mut i) 0
+          (mut open) true]
+      (while (and (load open) (not (load found)))
+        (when (glob-match? rest (text/from s (load i))) (set! found true))
+        (if (or (>= (load i) (len s)) (= (get s (load i)) SLASH))
+            (set! open false)
+            (set! i (+ (load i) 1))))
+      (load found))
+    (= (len s) 0) false
+    (= (get pat 0) (: 63 u8))
+    (and (!= (get s 0) SLASH)
+         (glob-match? (text/from pat 1) (text/from s 1)))
+    (and (= (get pat 0) (: 91 u8)) (>= (set-end pat 0) 0))
+    (let [end (set-end pat 0)]
+      (and (!= (get s 0) SLASH)
+           (in-set? pat 0 end (get s 0))
+           (glob-match? (text/from pat end) (text/from s 1))))
+    :else
+    (and (= (get pat 0) (get s 0))
+         (glob-match? (text/from pat 1) (text/from s 1)))))
 
 ;;; Whether any pattern matches PATH or a directory above it.
 (defn any-match? [(patterns (ptr (ArrayList (ArrayList u8)))) (path String)]
@@ -146,12 +147,13 @@
                   (= (get s i) (: 32 u8))
                   (= (get s i) (: 10 u8))
                   (= (get s i) (: 9 u8)))]
-        (cond (and space (>= (load start) 0))
-                (do
-                  (push! (mut out) (String::sub s (load start) i))
-                  (set! start -1))
-              (and (not space) (< (load start) 0)) (set! start i)
-              :else 0)))
+        (cond
+          (and space (>= (load start) 0))
+          (do
+            (push! (mut out) (String::sub s (load start) i))
+            (set! start -1))
+          (and (not space) (< (load start) 0)) (set! start i)
+          :else 0)))
     (do)))
 
 (defn glob-valid? [(pat String)] (-> bool)
@@ -215,54 +217,53 @@
             next (if (< (+ (load i) 1) (len ws)) (get ws (+ (load i) 1)) "")
             operand (and (> (len next) 0) (not (text/contains? next "=")))]
         (set! i (+ (load i) 1))
-        (cond (text/starts-with? w "repo=")
-                (text/set-str! (mut (.repo s)) (text/from w 5))
-              (text/starts-with? w "path=")
-                (push-glob! (mut s) (mut (.include s)) w (text/from w 5))
-              (text/starts-with? w "exclude=")
-                (push-glob! (mut s) (mut (.exclude s)) w (text/from w 8))
-              (= w "per=hunk") (set! (.per-hunk s) true)
-              (= w "per=file") (set! (.per-hunk s) false)
-              (text/starts-with? w "max=")
-                (let [n (text/parse-i64 (text/from w 4) -1)]
-                  (if (> n 0)
-                      (set! (.max s) n)
-                      (say! (mut s) "bad number in '" w "'")))
-              (load chosen) (say! (mut s) "don't understand '" w "'")
-              (= w "working") (do (set! (.source s) WORKING) (set! chosen true))
-              (= w "staged") (do (set! (.source s) STAGED) (set! chosen true))
-              (= w "unstaged")
-                (do (set! (.source s) UNSTAGED) (set! chosen true))
-              (= w "range")
+        (cond
+          (text/starts-with? w "repo=")
+          (text/set-str! (mut (.repo s)) (text/from w 5))
+          (text/starts-with? w "path=")
+          (push-glob! (mut s) (mut (.include s)) w (text/from w 5))
+          (text/starts-with? w "exclude=")
+          (push-glob! (mut s) (mut (.exclude s)) w (text/from w 8))
+          (= w "per=hunk") (set! (.per-hunk s) true)
+          (= w "per=file") (set! (.per-hunk s) false)
+          (text/starts-with? w "max=")
+          (let [n (text/parse-i64 (text/from w 4) -1)]
+            (if (> n 0)
+                (set! (.max s) n)
+                (say! (mut s) "bad number in '" w "'")))
+          (load chosen) (say! (mut s) "don't understand '" w "'")
+          (= w "working") (do (set! (.source s) WORKING) (set! chosen true))
+          (= w "staged") (do (set! (.source s) STAGED) (set! chosen true))
+          (= w "unstaged") (do (set! (.source s) UNSTAGED) (set! chosen true))
+          (= w "range")
+          (do
+            (set! (.source s) RANGE)
+            (set! chosen true)
+            (if operand
                 (do
-                  (set! (.source s) RANGE)
-                  (set! chosen true)
-                  (if operand
-                      (do
-                        (text/set-str! (mut (.base s)) next)
-                        (set! i (+ (load i) 1))
-                        (let [head
-                                (if (< (load i) (len ws)) (get ws (load i)) "")]
-                          (if (and (> (len head) 0)
-                                   (not (text/contains? head "=")))
-                              (do
-                                (text/set-str! (mut (.head s)) head)
-                                (set! i (+ (load i) 1)))
-                              (text/set-str! (mut (.head s)) "HEAD"))))
-                      (say! (mut s)
-                            "range needs a base, as in 'range main'"
-                            ""
-                            "")))
-              (= w "pr")
+                  (text/set-str! (mut (.base s)) next)
+                  (set! i (+ (load i) 1))
+                  (let [head (if (< (load i) (len ws)) (get ws (load i)) "")]
+                    (if (and (> (len head) 0)
+                             (not (text/contains? head "=")))
+                        (do
+                          (text/set-str! (mut (.head s)) head)
+                          (set! i (+ (load i) 1)))
+                        (text/set-str! (mut (.head s)) "HEAD"))))
+                (say! (mut s)
+                      "range needs a base, as in 'range main'"
+                      ""
+                      "")))
+          (= w "pr")
+          (do
+            (set! (.source s) PR)
+            (set! chosen true)
+            (if operand
                 (do
-                  (set! (.source s) PR)
-                  (set! chosen true)
-                  (if operand
-                      (do
-                        (text/set-str! (mut (.pr s)) next)
-                        (set! i (+ (load i) 1)))
-                      (say! (mut s) "pr needs a number, as in 'pr 123'" "" "")))
-              :else (say! (mut s) "don't understand '" w "'"))))
+                  (text/set-str! (mut (.pr s)) next)
+                  (set! i (+ (load i) 1)))
+                (say! (mut s) "pr needs a number, as in 'pr 123'" "" "")))
+          :else (say! (mut s) "don't understand '" w "'"))))
     (free! (mut ws))
     (load s)))
 
@@ -273,41 +274,43 @@
 
 ;;; What a review comment on this wall is against, as `jimc review` records it.
 (defn push-base-ref! [(s (ptr Spec)) (out (ptr (ArrayList u8)))] (-> void)
-  (cond (= (.source s) RANGE)
-          (do
-            (text/push-str! out "range ")
-            (text/push-str! out (text/str (.base s)))
-            (text/push-str! out " ")
-            (text/push-str! out (text/str (.head s))))
-        (= (.source s) PR)
-          (do (text/push-str! out "pr ") (text/push-str! out (text/str (.pr s))))
-        (= (.source s) STAGED) (text/push-str! out "staged")
-        (= (.source s) UNSTAGED) (text/push-str! out "unstaged")
-        :else (text/push-str! out "working")))
+  (cond
+    (= (.source s) RANGE)
+    (do
+      (text/push-str! out "range ")
+      (text/push-str! out (text/str (.base s)))
+      (text/push-str! out " ")
+      (text/push-str! out (text/str (.head s))))
+    (= (.source s) PR)
+    (do (text/push-str! out "pr ") (text/push-str! out (text/str (.pr s))))
+    (= (.source s) STAGED) (text/push-str! out "staged")
+    (= (.source s) UNSTAGED) (text/push-str! out "unstaged")
+    :else (text/push-str! out "working")))
 
 ;;; A short name for the wall: its project's name and its pane's title.
 (defn push-name! [(s (ptr Spec)) (repo String) (out (ptr (ArrayList u8)))]
   (-> void)
   (text/push-str! out "diff ")
-  (cond (= (.source s) RANGE)
-          (do
-            (text/push-str! out (text/str (.base s)))
-            (text/push-str! out "..")
-            (text/push-str! out (text/str (.head s))))
-        (= (.source s) PR)
-          (do
-            (text/push-str! out (text/basename repo))
-            (text/push-str! out " PR ")
-            (text/push-str! out (text/str (.pr s))))
-        (= (.source s) STAGED)
-          (do
-            (text/push-str! out (text/basename repo))
-            (text/push-str! out " staged"))
-        (= (.source s) UNSTAGED)
-          (do
-            (text/push-str! out (text/basename repo))
-            (text/push-str! out " unstaged"))
-        :else (text/push-str! out (text/basename repo))))
+  (cond
+    (= (.source s) RANGE)
+    (do
+      (text/push-str! out (text/str (.base s)))
+      (text/push-str! out "..")
+      (text/push-str! out (text/str (.head s))))
+    (= (.source s) PR)
+    (do
+      (text/push-str! out (text/basename repo))
+      (text/push-str! out " PR ")
+      (text/push-str! out (text/str (.pr s))))
+    (= (.source s) STAGED)
+    (do
+      (text/push-str! out (text/basename repo))
+      (text/push-str! out " staged"))
+    (= (.source s) UNSTAGED)
+    (do
+      (text/push-str! out (text/basename repo))
+      (text/push-str! out " unstaged"))
+    :else (text/push-str! out (text/basename repo))))
 
 ;;; Whether this source can have untracked files, which `git diff` leaves out.
 (defn wants-untracked? [(s (ptr Spec))] (-> bool)
@@ -336,14 +339,15 @@
         (push! (mut out) "--no-color")
         (push! (mut out) "--no-ext-diff")
         (push! (mut out) "--ignore-all-space")
-        (cond (= (.source s) STAGED) (do (push! (mut out) "--cached") 0)
-              (= (.source s) RANGE)
-                (do
-                  (push! (mut out) (text/str (.base s)))
-                  (push! (mut out) (text/str (.head s)))
-                  0)
-              (= (.source s) WORKING) (do (push! (mut out) "HEAD") 0)
-              :else 0)
+        (cond
+          (= (.source s) STAGED) (do (push! (mut out) "--cached") 0)
+          (= (.source s) RANGE)
+          (do
+            (push! (mut out) (text/str (.base s)))
+            (push! (mut out) (text/str (.head s)))
+            0)
+          (= (.source s) WORKING) (do (push! (mut out) "HEAD") 0)
+          :else 0)
         (do))))
 
 ;;; ---- dividing a diff into tiles -----------------------------------------------
@@ -373,9 +377,10 @@
   (let [(mut n) 0]
     (for [i (range 1 (len line))]
       (let [b (p/cast i64 (get line i))]
-        (cond (= b 9) (set! n (+ (load n) 4))
-              (!= (& b 192) 128) (set! n (+ (load n) 1))
-              :else 0)))
+        (cond
+          (= b 9) (set! n (+ (load n) 4))
+          (!= (& b 192) 128) (set! n (+ (load n) 1))
+          :else 0)))
     (load n)))
 
 ;;; The file a section of a diff is about, from its header lines.
@@ -385,21 +390,23 @@
         (mut renamed) ""]
     (for [i (range 0 (len lines))]
       (let [l (text/span-text raw (get lines i))]
-        (cond (text/starts-with? l "+++ ")
-                (set! new (d/strip-prefix (text/from l 4)))
-              (text/starts-with? l "--- ")
-                (set! old (d/strip-prefix (text/from l 4)))
-              (text/starts-with? l "rename to ")
-                (set! renamed (text/trim (text/from l 10)))
-              :else 0)))
-    (cond (and (> (len (load new)) 0) (!= (load new) "/dev/null")) (load new)
-          (> (len (load renamed)) 0) (load renamed)
-          (and (> (len (load old)) 0) (!= (load old) "/dev/null")) (load old)
-          :else
-            (let [first (text/span-text raw (get lines 0))
-                  rest (text/from first 11)
-                  b (text/index-of rest " b/")]
-              (if (>= b 0) (d/strip-prefix (text/from rest (+ b 1))) rest)))))
+        (cond
+          (text/starts-with? l "+++ ")
+          (set! new (d/strip-prefix (text/from l 4)))
+          (text/starts-with? l "--- ")
+          (set! old (d/strip-prefix (text/from l 4)))
+          (text/starts-with? l "rename to ")
+          (set! renamed (text/trim (text/from l 10)))
+          :else 0)))
+    (cond
+      (and (> (len (load new)) 0) (!= (load new) "/dev/null")) (load new)
+      (> (len (load renamed)) 0) (load renamed)
+      (and (> (len (load old)) 0) (!= (load old) "/dev/null")) (load old)
+      :else
+      (let [first (text/span-text raw (get lines 0))
+            rest (text/from first 11)
+            b (text/index-of rest " b/")]
+        (if (>= b 0) (d/strip-prefix (text/from rest (+ b 1))) rest)))))
 
 ;;; The line a hunk is about: its first change, on the new side.
 (defn hunk-line [(raw String) (lines (slice text/Span))] (-> i64)
@@ -420,8 +427,8 @@
 (defn lines-text [(raw String) (spans (slice text/Span)) (a i64) (b i64)]
   (-> String)
   (String::sub raw
-            (.at (get spans a))
-            (if (< b (len spans)) (.at (get spans b)) (len raw))))
+               (.at (get spans a))
+               (if (< b (len spans)) (.at (get spans b)) (len raw))))
 
 ;;; A tile for one file's HEADER and the hunks on lines [FIRST, END) of SPANS.
 (defn tile-of [(raw String)
@@ -445,10 +452,11 @@
           (set! rows (+ (load rows) 1))
           (when (> (display-width l) (load cols))
             (set! cols (display-width l)))
-          (cond (text/starts-with? l "@@") 0
-                (text/starts-with? l "+") (set! adds (+ (load adds) 1))
-                (text/starts-with? l "-") (set! dels (+ (load dels) 1))
-                :else 0))))
+          (cond
+            (text/starts-with? l "@@") 0
+            (text/starts-with? l "+") (set! adds (+ (load adds) 1))
+            (text/starts-with? l "-") (set! dels (+ (load dels) 1))
+            :else 0))))
     (Tile
       :key (text/owned key)
       :title (text/owned title)
@@ -490,61 +498,62 @@
     (let [head-lines (subslice spans start (load first-hunk))
           path (section-path raw head-lines)
           header (lines-text raw spans start (load first-hunk))]
-      (cond (not (selected? spec path)) (set! filtered (+ (load filtered) 1))
-            (and (= (load first-hunk) end)
-                 (not (says-something? raw head-lines)))
-              0
-            (.per-hunk spec)
-              (let [(mut at) (load first-hunk)
-                    (mut number) 0
-                    (mut key) (ArrayList::new [u8] (alloc/malloc-allocator))
-                    (mut title) (ArrayList::new [u8] (alloc/malloc-allocator))]
-                (when (= (load at) end)
-                  (push! (mut out)
-                         (tile-of raw spans header end end path path))
-                  0)
-                (while (< (load at) end)
-                  (let [(mut next) (+ (load at) 1)]
-                    (while (and (< (load next) end)
-                                (not (text/starts-with? (text/span-text raw
-                                                                        (get spans
-                                                                             (load next)))
-                                                        "@@")))
-                      (set! next (+ (load next) 1)))
-                    (text/set-str! (mut key) path)
-                    (text/push-str! (mut key) "#")
-                    (text/push-i64! (mut key) (load number))
-                    (text/set-str! (mut title) path)
-                    (text/push-str! (mut title) ":")
-                    (text/push-i64! (mut title)
-                                    (hunk-line raw
-                                               (subslice spans
-                                                         (load at)
-                                                         (load next))))
-                    (push! (mut out)
-                           (tile-of raw
-                                    spans
-                                    header
-                                    (load at)
-                                    (load next)
-                                    (text/str key)
-                                    (text/str title)))
-                    (set! number (+ (load number) 1))
-                    (set! at (load next))))
-                (free! (mut key))
-                (free! (mut title))
-                0)
-            :else
-              (do
-                (push! (mut out)
-                       (tile-of raw
-                                spans
-                                header
-                                (load first-hunk)
-                                end
-                                path
-                                path))
-                0)))
+      (cond
+        (not (selected? spec path)) (set! filtered (+ (load filtered) 1))
+        (and (= (load first-hunk) end)
+             (not (says-something? raw head-lines)))
+        0
+        (.per-hunk spec)
+        (let [(mut at) (load first-hunk)
+              (mut number) 0
+              (mut key) (ArrayList::new [u8] (alloc/malloc-allocator))
+              (mut title) (ArrayList::new [u8] (alloc/malloc-allocator))]
+          (when (= (load at) end)
+            (push! (mut out)
+                   (tile-of raw spans header end end path path))
+            0)
+          (while (< (load at) end)
+            (let [(mut next) (+ (load at) 1)]
+              (while (and (< (load next) end)
+                          (not (text/starts-with? (text/span-text raw
+                                                                  (get spans
+                                                                       (load next)))
+                                                  "@@")))
+                (set! next (+ (load next) 1)))
+              (text/set-str! (mut key) path)
+              (text/push-str! (mut key) "#")
+              (text/push-i64! (mut key) (load number))
+              (text/set-str! (mut title) path)
+              (text/push-str! (mut title) ":")
+              (text/push-i64! (mut title)
+                              (hunk-line raw
+                                         (subslice spans
+                                                   (load at)
+                                                   (load next))))
+              (push! (mut out)
+                     (tile-of raw
+                              spans
+                              header
+                              (load at)
+                              (load next)
+                              (text/str key)
+                              (text/str title)))
+              (set! number (+ (load number) 1))
+              (set! at (load next))))
+          (free! (mut key))
+          (free! (mut title))
+          0)
+        :else
+        (do
+          (push! (mut out)
+                 (tile-of raw
+                          spans
+                          header
+                          (load first-hunk)
+                          end
+                          path
+                          path))
+          0)))
     (do)))
 
 ;;; RAW, the output of `git diff` or `gh pr diff`, as tiles in diff order, keeping
@@ -588,28 +597,29 @@
     (text/push-str! out " b/")
     (text/push-str! out path)
     (text/push-str! out "\nnew file mode 100644\n")
-    (cond (load binary)
-            (do
-              (text/push-str! out "Binary files /dev/null and b/")
-              (text/push-str! out path)
-              (text/push-str! out " differ\n"))
-          (= (len content) 0) (do)
-          :else
-            (let [(mut spans)
-                    (ArrayList::new [text/Span]
-                                    (alloc/malloc-allocator))]
-              (text/push-str! out "--- /dev/null\n+++ b/")
-              (text/push-str! out path)
-              (text/push-str! out "\n@@ -0,0 +1,")
-              (text/push-i64! out (load count))
-              (text/push-str! out " @@\n")
-              (text/lines! content (mut spans))
-              (for [i (range 0 (len spans))]
-                (text/push-str! out "+")
-                (text/push-str! out (text/span-text content (get spans i)))
-                (text/push-str! out "\n"))
-              (free! (mut spans))
-              (do)))))
+    (cond
+      (load binary)
+      (do
+        (text/push-str! out "Binary files /dev/null and b/")
+        (text/push-str! out path)
+        (text/push-str! out " differ\n"))
+      (= (len content) 0) (do)
+      :else
+      (let [(mut spans)
+              (ArrayList::new [text/Span]
+                              (alloc/malloc-allocator))]
+        (text/push-str! out "--- /dev/null\n+++ b/")
+        (text/push-str! out path)
+        (text/push-str! out "\n@@ -0,0 +1,")
+        (text/push-i64! out (load count))
+        (text/push-str! out " @@\n")
+        (text/lines! content (mut spans))
+        (for [i (range 0 (len spans))]
+          (text/push-str! out "+")
+          (text/push-str! out (text/span-text content (get spans i)))
+          (text/push-str! out "\n"))
+        (free! (mut spans))
+        (do)))))
 
 ;;; ---- layout -------------------------------------------------------------------
 (const GAP 24.0)
@@ -638,9 +648,10 @@
 (defstruct Box [(x f64) (y f64) (w f64) (h f64)])
 
 (defn clamp [(v f64) (low f64) (high f64)] (-> f64)
-  (cond (< v low) low
-        (> v high) high
-        :else v))
+  (cond
+    (< v low) low
+    (> v high) high
+    :else v))
 
 (defn tile-height [(rows i64)] (-> f64)
   (clamp (+ TILE-CHROME (* ROW-H (p/cast f64 rows))) MIN-TILE-H MAX-TILE-H))
@@ -664,9 +675,10 @@
 ;;; it about ASPECT wide, at least one and at most one per tile.
 (defn column-count [(stacked f64) (width f64) (tiles i64)] (-> i64)
   (let [n (p/cast i64 (+ 0.5 (sqrt (/ (* ASPECT stacked) (+ width GAP)))))]
-    (cond (< n 1) 1
-          (and (> tiles 0) (> n tiles)) tiles
-          :else n)))
+    (cond
+      (< n 1) 1
+      (and (> tiles 0) (> n tiles)) tiles
+      :else n)))
 
 ;;; The wall so far: each column's next free y, the control pane on top of the
 ;;; first. Tiles drop into the shortest column.

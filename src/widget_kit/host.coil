@@ -1,0 +1,76 @@
+(module jim.widget-kit.host)
+(import "coil.alloc" :as alloc)
+(import "coil.arraylist" :use *)
+(import "coil.fs" :as fs)
+(import "coil.serde" :use *)
+(import "coil.serde.derive" :use *)
+(import "coil.serde.sexp" :as sexp)
+(import "coil.slice" :use *)
+
+;;; The host remote terminals run on, from config/remote. Read whenever it is needed, so
+;;; an edit takes effect without a restart. Paths are relative to the project root, which
+;;; is Jim's working directory.
+(const PATH "config/remote")
+
+;;; This machine's own answer, used instead of config/remote when it exists. Git ignores
+;;; it and releases leave it out.
+(const LOCAL-PATH "config/remote.local")
+
+(defstruct Remote [(host String)])
+
+(derive (Deserialize (deny-unknown)) Remote)
+
+;;; Whether HOST can go on an ssh command line as its destination: a leading dash would
+;;; be read as an option.
+(defn usable? [(host String)] (-> bool)
+  (let [(mut ok) (and (> (len host) 0) (!= (get host 0) (: 45 u8)))]
+    (for [i (range 0 (len host))]
+      (when (<= (get host i) (: 32 u8)) (set! ok false)))
+    (load ok)))
+
+;;; Read TEXT into OUT, which gets the host. False when it names none.
+(defn parse! [(text String) (out (ptr (ArrayList u8)))] (-> bool)
+  (match (sexp/from-sexp [Remote] (alloc/malloc-allocator) text)
+    (Err [_] false)
+    (Ok [r]
+        (let [host (.host r)]
+          (and (usable? host)
+               (do
+                 (clear! (mut out))
+                 (extend! (mut out) (data host) (len host))
+                 true))))))
+
+;;; The host the file at LOCAL names or, when there is no such file, the one at SHARED,
+;;; into OUT. False when the file that counts is missing or names none.
+(defn load-from! [(local String)
+                  (shared String)
+                  (out (ptr (ArrayList u8)))] (-> bool)
+  (match (fs/read-file (alloc/malloc-allocator) local)
+    (Ok [text]
+        (let [ok (parse! (cast String text) out)]
+          (alloc/free [u8] (alloc/malloc-allocator) text)
+          ok))
+    (Err [_]
+         (match (fs/read-file (alloc/malloc-allocator) shared)
+           (Err [_] false)
+           (Ok [text]
+               (let [ok (parse! (cast String text) out)]
+                 (alloc/free [u8] (alloc/malloc-allocator) text)
+                 ok))))))
+
+;;; The configured host into OUT. False when none is named.
+(defn load! [(out (ptr (ArrayList u8)))] (-> bool)
+  (load-from! LOCAL-PATH PATH out))
+
+;;; What to call HOST where space is short: without the user, and up to its first dot.
+(defn short-name [(host String)] (-> String)
+  (let [(mut from) 0
+        (mut to) (len host)]
+    (for [i (range 0 (len host))]
+      (when (= (get host i) (: 64 u8)) (set! from (+ i 1))))
+    (for [i (range (load from) (len host))]
+      (when (and (= (get host i) (: 46 u8))
+                 (= (load to) (len host))
+                 (> i (load from)))
+        (set! to i)))
+    (String::sub host (load from) (load to))))

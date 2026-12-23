@@ -13,7 +13,7 @@ every function, is [`src/widget_api.coil`](../src/widget_api.coil).
    `~/Library/Application Support/JimCoil/root/widgets/` instead.
 2. Open it: in the palette (⌘⇧P), run **Widget: Open widget** and type
    `NAME ARGS…`. From a shell, run `jimc widget open NAME ARGS…`.
-3. Edit and save. The pane updates within about half a second. If the new version
+3. Edit and save. The pane updates when compilation finishes. If the new version
    doesn't compile, the old one keeps running and a red band at the bottom of the
    pane shows the error.
 
@@ -201,6 +201,7 @@ event returns.
 |---|---|
 | `open-widget!`, `open-widget-at!` | open another widget pane (`"NAME ARGS…"`), optionally at a place on the canvas |
 | `open-terminal!` | open a terminal in a directory |
+| `open-remote!` | show a keep-running session on another host: in the terminal that has it, or a new one |
 | `move-widget!`, `move-self!`, `close-widget!`, `reveal-widget!`, `fit-canvas!` | arrange panes |
 | `copy-text!` | put text on the clipboard |
 | `scroll-to!` | scroll this pane |
@@ -331,6 +332,7 @@ To keep up with changes outside the widget:
 | `jim.widget-kit.json` | reading JSON replies, such as `jimc`'s |
 | `jim.widget-kit.diff`, `git-view`, `highlight` | unified diffs, their rows, and syntax highlighting |
 | `jim.widget-kit.wall` | the diff wall's layout |
+| `jim.widget-kit.host` | the host `config/remote.local` or else `config/remote` names |
 
 ## Memory
 
@@ -381,20 +383,22 @@ Other things a test can do:
 - save and restore state with `widgets/save-state!` and `widgets/restore-state!`, to
   check it survives a restart.
 
-Add each new widget to `every-widget-compiles-and-boots`. Run the widget tests with
-`coil test widgets`, or everything with `scripts/test.sh`. The examples in this guide
-are tested too: `the-guides-widgets-work` extracts them from this file and runs them.
+Add each new widget to `every-widget-compiles-and-boots`. Run that check with
+`coil test --filter every-widget-compiles-and-boots`, or everything with
+`scripts/test.sh`. The test `the-guides-widgets-work` extracts the examples from
+this file and runs them.
 
 ## Before you commit
 
 1. `coil fmt --write widgets/NAME.coil`, then `coil lint --fix widgets/NAME.coil`, then
    format again.
-2. Run `coil test widgets`.
+2. Run `scripts/test.sh` to rebuild the widget cache and run the tests.
 3. List the widget in the README's widget table. If it deserves a palette action, add
    one in `src/actions.coil` and `src/main.coil`, as **Editor: New note** does.
 4. `scripts/build.py` builds every widget ahead of time into `build/widget-cache`, so
    launches load it at once. There's nothing to do by hand: a widget edited since
    simply compiles when it opens.
 
-Changing `src/widget_api.coil` means rebuilding Jim. Until then, widgets refuse to load
-against an API Jim wasn't built with.
+Widgets and their helpers import `jim.widget-api` from the running app. You can
+edit `src/widget_api.coil` while widgets are open and keep reloading them. To use
+a new API function in a widget, run a build of Jim that includes it.

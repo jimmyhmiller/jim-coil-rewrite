@@ -9,7 +9,7 @@
 
 ;;; Stable action IDs are shared by shortcuts and the searchable registry.
 ;;; Fixed actions come first; one action per project follows.
-(const FIRST-PROJECT 35)
+(const FIRST-PROJECT 36)
 
 (defn count [] (-> i64)
   (+ FIRST-PROJECT (storage/count (projects/list (load (model))))))
@@ -51,6 +51,7 @@
     (= id 32) c"Editor: Open file…"
     (= id 33) c"Editor: New note"
     (= id 34) c"Run: New command runner"
+    (= id 35) c"Open remote"
     :else
     (utf8 (msg (ptr i8)
                (ns c"Project: ")
@@ -93,6 +94,7 @@
     (= id 32) c" edit text note notes file open"
     (= id 33) c" edit text notes scratch write new editor pane"
     (= id 34) c" run runner command task script test build start stop log shell"
+    (= id 35) c" sessions keep-running claude terminals ssh linux host list"
     :else c""))
 
 ;;; A subsequence score: consecutive and word-start bonuses.

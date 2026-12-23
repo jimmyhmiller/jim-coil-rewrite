@@ -12,10 +12,10 @@
 
 ;;; The contract between Jim and hot-reloaded Coil widgets.
 ;;;
-;;; This module is compiled twice: into Jim ahead of time, and into each
-;;; widget's JIT session from src/widget_api.coil on disk. Jim refuses to load
-;;; widgets when that file differs from the text it was built with, so both
-;;; copies agree on every layout. It may import only the standard library.
+;;; Jim embeds this module's source and compiles it into each widget session
+;;; before the widget imports it. Precompiled widgets must match that same
+;;; source, so both sides agree on every layout. Keep imports to the standard
+;;; library so the API is independent of other files in the checkout.
 ;;;
 ;;; Jim creates every Ui, Event, Requests and Snapshot, so their allocator
 ;;; vtables point at Jim's code and outlive any widget generation. A widget
@@ -664,6 +664,10 @@
 ;;; second text the file name it suggests.
 (const CHOOSE-SAVE-PATH 13)
 
+;;; Open a terminal showing a keep-running session on another host: the request's text is
+;;; the host and its second text the session's name.
+(const OPEN-REMOTE 14)
+
 (defstruct Request
   [(kind i64)
    (at i64)
@@ -873,6 +877,11 @@
 ;;; Open a terminal pane in DIRECTORY.
 (defn open-terminal! [(e (ptr Event)) (directory String)] (-> void)
   (push-request! (.requests e) OPEN-TERMINAL directory "" 0.0))
+
+;;; Show the keep-running session NAME on HOST, with the keyboard: in the terminal on this
+;;; canvas that already shows it, or else a new one, which starts it if it isn't running.
+(defn open-remote! [(e (ptr Event)) (host String) (name String)] (-> void)
+  (push-request! (.requests e) OPEN-REMOTE host name 0.0))
 
 ;;; Scroll the pane so content offset Y is at the top.
 (defn scroll-to! [(e (ptr Event)) (y f64)] (-> void)

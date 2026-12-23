@@ -1,0 +1,8 @@
+; The host remote terminals run on: anything ssh accepts. The pane menu's
+; "Open remote" and the remote widget use it. It needs keep-running, with its
+; connect command, on the PATH ssh gives a command. Name yours here:
+;
+;   (Remote host "me@box.example.com")
+;
+; In a checkout, put that line in config/remote.local instead: it wins over this
+; file, git ignores it, and releases leave it out.

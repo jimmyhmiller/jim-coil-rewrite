@@ -166,7 +166,8 @@ def main():
     (root / 'Coil.toml').write_text(RUNTIME_MANIFEST)
     (root / '.release').write_text(version)
     for name in ['src', 'widgets', 'config']:
-        shutil.copytree(ROOT / name, root / name)
+        # config/*.local is this machine's own, and git ignores it.
+        shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns('*.local'))
     (root / 'build/ghostty').mkdir(parents=True)
     (root / 'build/bin').mkdir(parents=True)
     shutil.copy2(ROOT / 'build/bin/jimc', root / 'build/bin/jimc')

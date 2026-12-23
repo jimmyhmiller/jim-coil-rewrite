@@ -55,40 +55,40 @@
   (text/ends-with? path e))
 
 (defn language [(path String)] (-> i64)
-  (cond (ext? path ".rs") LANG-RUST
-        (or (ext? path ".coil")
-            (ext? path ".clj")
-            (ext? path ".cljs")
-            (ext? path ".el")
-            (ext? path ".scm")
-            (ext? path ".lisp")
-            (ext? path ".ft"))
-          LANG-LISP
-        (or (ext? path ".c")
-            (ext? path ".h")
-            (ext? path ".cc")
-            (ext? path ".cpp")
-            (ext? path ".hpp")
-            (ext? path ".m")
-            (ext? path ".mm")
-            (ext? path ".java")
-            (ext? path ".kt")
-            (ext? path ".cs"))
-          LANG-C
-        (ext? path ".py") LANG-PYTHON
-        (or (ext? path ".sh") (ext? path ".zsh") (ext? path ".bash")) LANG-SHELL
-        (or (ext? path ".js")
-            (ext? path ".ts")
-            (ext? path ".tsx")
-            (ext? path ".jsx")
-            (ext? path ".mjs"))
-          LANG-JS
-        (ext? path ".go") LANG-GO
-        (ext? path ".swift") LANG-SWIFT
-        (ext? path ".zig") LANG-ZIG
-        (or (ext? path ".toml") (ext? path ".yaml") (ext? path ".yml"))
-          LANG-TOML
-        :else LANG-NONE))
+  (cond
+    (ext? path ".rs") LANG-RUST
+    (or (ext? path ".coil")
+        (ext? path ".clj")
+        (ext? path ".cljs")
+        (ext? path ".el")
+        (ext? path ".scm")
+        (ext? path ".lisp")
+        (ext? path ".ft"))
+    LANG-LISP
+    (or (ext? path ".c")
+        (ext? path ".h")
+        (ext? path ".cc")
+        (ext? path ".cpp")
+        (ext? path ".hpp")
+        (ext? path ".m")
+        (ext? path ".mm")
+        (ext? path ".java")
+        (ext? path ".kt")
+        (ext? path ".cs"))
+    LANG-C
+    (ext? path ".py") LANG-PYTHON
+    (or (ext? path ".sh") (ext? path ".zsh") (ext? path ".bash")) LANG-SHELL
+    (or (ext? path ".js")
+        (ext? path ".ts")
+        (ext? path ".tsx")
+        (ext? path ".jsx")
+        (ext? path ".mjs"))
+    LANG-JS
+    (ext? path ".go") LANG-GO
+    (ext? path ".swift") LANG-SWIFT
+    (ext? path ".zig") LANG-ZIG
+    (or (ext? path ".toml") (ext? path ".yaml") (ext? path ".yml")) LANG-TOML
+    :else LANG-NONE))
 
 (defn lexer [(path String)] (-> Lexer)
   (Lexer :lang (language path) :in-block false))
@@ -111,317 +111,318 @@
     (load found)))
 
 (defn keyword? [(lang i64) (w String)] (-> bool)
-  (cond (= lang LANG-RUST)
-          (one-of? w
-                   ["fn"
-                    "let"
-                    "mut"
-                    "pub"
-                    "use"
-                    "mod"
-                    "struct"
-                    "enum"
-                    "impl"
-                    "trait"
-                    "for"
-                    "in"
-                    "while"
-                    "loop"
-                    "if"
-                    "else"
-                    "match"
-                    "return"
-                    "break"
-                    "continue"
-                    "as"
-                    "ref"
-                    "move"
-                    "where"
-                    "type"
-                    "const"
-                    "static"
-                    "unsafe"
-                    "async"
-                    "await"
-                    "dyn"
-                    "crate"
-                    "self"
-                    "Self"
-                    "super"
-                    "true"
-                    "false"
-                    "extern"])
-        (= lang LANG-LISP)
-          (one-of? w
-                   ["defn"
-                    "defn*"
-                    "def"
-                    "defmacro"
-                    "defstruct"
-                    "defsum"
-                    "deftrait"
-                    "impl"
-                    "let"
-                    "if"
-                    "cond"
-                    "when"
-                    "unless"
-                    "do"
-                    "loop"
-                    "while"
-                    "for"
-                    "break"
-                    "match"
-                    "fn"
-                    "module"
-                    "import"
-                    "export"
-                    "export-c"
-                    "extern"
-                    "set!"
-                    "store!"
-                    "load"
-                    "and"
-                    "or"
-                    "not"
-                    "const"
-                    "try"
-                    "try-or!"
-                    "block"
-                    "return-from"
-                    "comptime"
-                    "defannotation"
-                    "deftest"
-                    "assert"
-                    "lambda"
-                    "define"
-                    "ns"
-                    "require"
-                    "true"
-                    "false"
-                    "nil"])
-        (= lang LANG-PYTHON)
-          (one-of? w
-                   ["def"
-                    "class"
-                    "return"
-                    "if"
-                    "elif"
-                    "else"
-                    "for"
-                    "while"
-                    "in"
-                    "import"
-                    "from"
-                    "as"
-                    "with"
-                    "try"
-                    "except"
-                    "finally"
-                    "raise"
-                    "pass"
-                    "break"
-                    "continue"
-                    "lambda"
-                    "yield"
-                    "async"
-                    "await"
-                    "not"
-                    "and"
-                    "or"
-                    "is"
-                    "None"
-                    "True"
-                    "False"
-                    "global"
-                    "nonlocal"
-                    "del"
-                    "assert"])
-        (= lang LANG-SHELL)
-          (one-of? w
-                   ["if"
-                    "then"
-                    "else"
-                    "elif"
-                    "fi"
-                    "for"
-                    "while"
-                    "do"
-                    "done"
-                    "case"
-                    "esac"
-                    "in"
-                    "function"
-                    "return"
-                    "local"
-                    "export"
-                    "set"
-                    "echo"
-                    "exit"
-                    "cd"])
-        (= lang LANG-GO)
-          (one-of? w
-                   ["func"
-                    "var"
-                    "const"
-                    "type"
-                    "struct"
-                    "interface"
-                    "map"
-                    "chan"
-                    "go"
-                    "defer"
-                    "if"
-                    "else"
-                    "for"
-                    "range"
-                    "switch"
-                    "case"
-                    "default"
-                    "return"
-                    "break"
-                    "continue"
-                    "package"
-                    "import"
-                    "select"
-                    "nil"
-                    "true"
-                    "false"])
-        (= lang LANG-ZIG)
-          (one-of? w
-                   ["fn"
-                    "const"
-                    "var"
-                    "pub"
-                    "struct"
-                    "enum"
-                    "union"
-                    "if"
-                    "else"
-                    "while"
-                    "for"
-                    "return"
-                    "try"
-                    "catch"
-                    "defer"
-                    "errdefer"
-                    "comptime"
-                    "switch"
-                    "break"
-                    "continue"
-                    "usingnamespace"
-                    "true"
-                    "false"
-                    "null"
-                    "undefined"
-                    "error"
-                    "orelse"
-                    "and"
-                    "or"
-                    "inline"
-                    "export"
-                    "extern"])
-        (= lang LANG-SWIFT)
-          (one-of? w
-                   ["func"
-                    "let"
-                    "var"
-                    "class"
-                    "struct"
-                    "enum"
-                    "protocol"
-                    "extension"
-                    "if"
-                    "else"
-                    "guard"
-                    "for"
-                    "in"
-                    "while"
-                    "return"
-                    "switch"
-                    "case"
-                    "default"
-                    "import"
-                    "self"
-                    "Self"
-                    "init"
-                    "true"
-                    "false"
-                    "nil"
-                    "try"
-                    "throw"
-                    "throws"
-                    "async"
-                    "await"
-                    "private"
-                    "public"
-                    "static"])
-        (= lang LANG-TOML) (one-of? w ["true" "false"])
-        (or (= lang LANG-C) (= lang LANG-JS))
-          (one-of? w
-                   ["if"
-                    "else"
-                    "for"
-                    "while"
-                    "do"
-                    "switch"
-                    "case"
-                    "default"
-                    "return"
-                    "break"
-                    "continue"
-                    "struct"
-                    "union"
-                    "enum"
-                    "typedef"
-                    "static"
-                    "const"
-                    "void"
-                    "int"
-                    "char"
-                    "long"
-                    "short"
-                    "unsigned"
-                    "signed"
-                    "float"
-                    "double"
-                    "bool"
-                    "sizeof"
-                    "extern"
-                    "inline"
-                    "class"
-                    "public"
-                    "private"
-                    "protected"
-                    "new"
-                    "delete"
-                    "this"
-                    "true"
-                    "false"
-                    "null"
-                    "NULL"
-                    "nullptr"
-                    "function"
-                    "var"
-                    "let"
-                    "import"
-                    "export"
-                    "from"
-                    "async"
-                    "await"
-                    "typeof"
-                    "instanceof"
-                    "interface"
-                    "type"
-                    "extends"
-                    "implements"
-                    "throw"
-                    "try"
-                    "catch"
-                    "finally"
-                    "undefined"
-                    "package"])
-        :else false))
+  (cond
+    (= lang LANG-RUST)
+    (one-of? w
+             ["fn"
+              "let"
+              "mut"
+              "pub"
+              "use"
+              "mod"
+              "struct"
+              "enum"
+              "impl"
+              "trait"
+              "for"
+              "in"
+              "while"
+              "loop"
+              "if"
+              "else"
+              "match"
+              "return"
+              "break"
+              "continue"
+              "as"
+              "ref"
+              "move"
+              "where"
+              "type"
+              "const"
+              "static"
+              "unsafe"
+              "async"
+              "await"
+              "dyn"
+              "crate"
+              "self"
+              "Self"
+              "super"
+              "true"
+              "false"
+              "extern"])
+    (= lang LANG-LISP)
+    (one-of? w
+             ["defn"
+              "defn*"
+              "def"
+              "defmacro"
+              "defstruct"
+              "defsum"
+              "deftrait"
+              "impl"
+              "let"
+              "if"
+              "cond"
+              "when"
+              "unless"
+              "do"
+              "loop"
+              "while"
+              "for"
+              "break"
+              "match"
+              "fn"
+              "module"
+              "import"
+              "export"
+              "export-c"
+              "extern"
+              "set!"
+              "store!"
+              "load"
+              "and"
+              "or"
+              "not"
+              "const"
+              "try"
+              "try-or!"
+              "block"
+              "return-from"
+              "comptime"
+              "defannotation"
+              "deftest"
+              "assert"
+              "lambda"
+              "define"
+              "ns"
+              "require"
+              "true"
+              "false"
+              "nil"])
+    (= lang LANG-PYTHON)
+    (one-of? w
+             ["def"
+              "class"
+              "return"
+              "if"
+              "elif"
+              "else"
+              "for"
+              "while"
+              "in"
+              "import"
+              "from"
+              "as"
+              "with"
+              "try"
+              "except"
+              "finally"
+              "raise"
+              "pass"
+              "break"
+              "continue"
+              "lambda"
+              "yield"
+              "async"
+              "await"
+              "not"
+              "and"
+              "or"
+              "is"
+              "None"
+              "True"
+              "False"
+              "global"
+              "nonlocal"
+              "del"
+              "assert"])
+    (= lang LANG-SHELL)
+    (one-of? w
+             ["if"
+              "then"
+              "else"
+              "elif"
+              "fi"
+              "for"
+              "while"
+              "do"
+              "done"
+              "case"
+              "esac"
+              "in"
+              "function"
+              "return"
+              "local"
+              "export"
+              "set"
+              "echo"
+              "exit"
+              "cd"])
+    (= lang LANG-GO)
+    (one-of? w
+             ["func"
+              "var"
+              "const"
+              "type"
+              "struct"
+              "interface"
+              "map"
+              "chan"
+              "go"
+              "defer"
+              "if"
+              "else"
+              "for"
+              "range"
+              "switch"
+              "case"
+              "default"
+              "return"
+              "break"
+              "continue"
+              "package"
+              "import"
+              "select"
+              "nil"
+              "true"
+              "false"])
+    (= lang LANG-ZIG)
+    (one-of? w
+             ["fn"
+              "const"
+              "var"
+              "pub"
+              "struct"
+              "enum"
+              "union"
+              "if"
+              "else"
+              "while"
+              "for"
+              "return"
+              "try"
+              "catch"
+              "defer"
+              "errdefer"
+              "comptime"
+              "switch"
+              "break"
+              "continue"
+              "usingnamespace"
+              "true"
+              "false"
+              "null"
+              "undefined"
+              "error"
+              "orelse"
+              "and"
+              "or"
+              "inline"
+              "export"
+              "extern"])
+    (= lang LANG-SWIFT)
+    (one-of? w
+             ["func"
+              "let"
+              "var"
+              "class"
+              "struct"
+              "enum"
+              "protocol"
+              "extension"
+              "if"
+              "else"
+              "guard"
+              "for"
+              "in"
+              "while"
+              "return"
+              "switch"
+              "case"
+              "default"
+              "import"
+              "self"
+              "Self"
+              "init"
+              "true"
+              "false"
+              "nil"
+              "try"
+              "throw"
+              "throws"
+              "async"
+              "await"
+              "private"
+              "public"
+              "static"])
+    (= lang LANG-TOML) (one-of? w ["true" "false"])
+    (or (= lang LANG-C) (= lang LANG-JS))
+    (one-of? w
+             ["if"
+              "else"
+              "for"
+              "while"
+              "do"
+              "switch"
+              "case"
+              "default"
+              "return"
+              "break"
+              "continue"
+              "struct"
+              "union"
+              "enum"
+              "typedef"
+              "static"
+              "const"
+              "void"
+              "int"
+              "char"
+              "long"
+              "short"
+              "unsigned"
+              "signed"
+              "float"
+              "double"
+              "bool"
+              "sizeof"
+              "extern"
+              "inline"
+              "class"
+              "public"
+              "private"
+              "protected"
+              "new"
+              "delete"
+              "this"
+              "true"
+              "false"
+              "null"
+              "NULL"
+              "nullptr"
+              "function"
+              "var"
+              "let"
+              "import"
+              "export"
+              "from"
+              "async"
+              "await"
+              "typeof"
+              "instanceof"
+              "interface"
+              "type"
+              "extends"
+              "implements"
+              "throw"
+              "try"
+              "catch"
+              "finally"
+              "undefined"
+              "package"])
+    :else false))
 
 (defn letter? [(c i64)] (-> bool)
   (or (and (>= c 97) (<= c 122)) (and (>= c 65) (<= c 90)) (= c 95) (>= c 128)))
@@ -501,100 +502,102 @@
       (let [start (load i)
             c (byte-at line start)
             c2 (byte-at line (+ start 1))]
-        (cond (.in-block lx)
-                (let [(mut j) start]
-                  (while (and (< (load j) n)
-                              (not (and (= (byte-at line (load j)) 42)
-                                        (= (byte-at line (+ (load j) 1)) 47))))
-                    (set! j (+ (load j) 1)))
-                  (when (< (load j) n)
-                    (set! (.in-block lx) false)
-                    (set! j (+ (load j) 2))
-                    0)
-                  (emit! out floor base start (- (load j) start) COMMENT)
-                  (set! i (load j)))
-              (or (and (c-like? lang) (= c 47) (= c2 47))
-                  (and (hash-comments? lang) (= c 35))
-                  (and (= lang LANG-LISP) (= c 59)))
-                (do (emit! out floor base start (- n start) COMMENT) (set! i n))
-              (and (c-like? lang) (= c 47) (= c2 42))
-                (do
-                  (set! (.in-block lx) true)
-                  (emit! out floor base start 2 COMMENT)
-                  (set! i (+ start 2)))
-              (or (= c 34)
-                  (and (= c 39) (!= lang LANG-LISP) (!= lang LANG-RUST))
-                  (and (= c 39)
-                       (= lang LANG-RUST)
-                       (= (byte-at line (+ start 2)) 39))
-                  (and (= c 96) (= lang LANG-JS)))
-                (let [(mut j) (+ start 1)]
-                  (while (and (< (load j) n) (!= (byte-at line (load j)) c))
-                    (set! j
-                          (+ (load j) (if (= (byte-at line (load j)) 92) 2 1))))
-                  (set! j (if (< (load j) n) (+ (load j) 1) n))
-                  (emit! out floor base start (- (load j) start) STRING)
-                  (set! i (load j)))
-              (and (digit? c)
-                   (or (= start 0)
-                       (not (word-char? lang (byte-at line (- start 1))))))
-                (let [(mut j) start]
-                  (while (and (< (load j) n)
-                              (let [d (byte-at line (load j))]
-                                (or (digit? d) (letter? d) (= d 46))))
-                    (set! j (+ (load j) 1)))
-                  (emit! out floor base start (- (load j) start) NUMBER)
-                  (set! i (load j)))
-              (and (= lang LANG-LISP) (= c 58) (letter? c2))
-                (let [(mut j) (+ start 1)]
-                  (while (and (< (load j) n)
-                              (word-char? lang (byte-at line (load j))))
-                    (set! j (+ (load j) 1)))
-                  (emit! out floor base start (- (load j) start) CONSTANT)
-                  (set! i (load j)))
-              (letter? c)
-                (let [(mut j) start]
-                  (while (and (< (load j) n)
-                              (word-char? lang (byte-at line (load j))))
-                    (set! j (+ (load j) 1)))
-                  (let [w (String::sub line start (load j))
-                        next (byte-at line (load j))
-                        kind
-                          (cond (keyword? lang w) KEYWORD
-                                (and (= lang LANG-LISP) (load after-paren))
-                                  FUNCTION
-                                (all-caps? w) CONSTANT
-                                (and (upper? c)
-                                     (!= lang LANG-LISP)
-                                     (!= lang LANG-NONE))
-                                  TYPE
-                                (and (= next 40)
-                                     (!= lang LANG-LISP)
-                                     (!= lang LANG-NONE))
-                                  FUNCTION
-                                :else PLAIN)]
-                    (emit! out floor base start (- (load j) start) kind))
-                  (set! i (load j)))
-              :else
-                (do
-                  (emit! out
-                         floor
-                         base
-                         start
-                         1
-                         (if (or (= c 32) (= c 9) (>= c 128)) PLAIN PUNCT))
-                  (set! i (+ start 1))))
+        (cond
+          (.in-block lx)
+          (let [(mut j) start]
+            (while (and (< (load j) n)
+                        (not (and (= (byte-at line (load j)) 42)
+                                  (= (byte-at line (+ (load j) 1)) 47))))
+              (set! j (+ (load j) 1)))
+            (when (< (load j) n)
+              (set! (.in-block lx) false)
+              (set! j (+ (load j) 2))
+              0)
+            (emit! out floor base start (- (load j) start) COMMENT)
+            (set! i (load j)))
+          (or (and (c-like? lang) (= c 47) (= c2 47))
+              (and (hash-comments? lang) (= c 35))
+              (and (= lang LANG-LISP) (= c 59)))
+          (do (emit! out floor base start (- n start) COMMENT) (set! i n))
+          (and (c-like? lang) (= c 47) (= c2 42))
+          (do
+            (set! (.in-block lx) true)
+            (emit! out floor base start 2 COMMENT)
+            (set! i (+ start 2)))
+          (or (= c 34)
+              (and (= c 39) (!= lang LANG-LISP) (!= lang LANG-RUST))
+              (and (= c 39)
+                   (= lang LANG-RUST)
+                   (= (byte-at line (+ start 2)) 39))
+              (and (= c 96) (= lang LANG-JS)))
+          (let [(mut j) (+ start 1)]
+            (while (and (< (load j) n) (!= (byte-at line (load j)) c))
+              (set! j
+                    (+ (load j) (if (= (byte-at line (load j)) 92) 2 1))))
+            (set! j (if (< (load j) n) (+ (load j) 1) n))
+            (emit! out floor base start (- (load j) start) STRING)
+            (set! i (load j)))
+          (and (digit? c)
+               (or (= start 0)
+                   (not (word-char? lang (byte-at line (- start 1))))))
+          (let [(mut j) start]
+            (while (and (< (load j) n)
+                        (let [d (byte-at line (load j))]
+                          (or (digit? d) (letter? d) (= d 46))))
+              (set! j (+ (load j) 1)))
+            (emit! out floor base start (- (load j) start) NUMBER)
+            (set! i (load j)))
+          (and (= lang LANG-LISP) (= c 58) (letter? c2))
+          (let [(mut j) (+ start 1)]
+            (while (and (< (load j) n)
+                        (word-char? lang (byte-at line (load j))))
+              (set! j (+ (load j) 1)))
+            (emit! out floor base start (- (load j) start) CONSTANT)
+            (set! i (load j)))
+          (letter? c)
+          (let [(mut j) start]
+            (while (and (< (load j) n)
+                        (word-char? lang (byte-at line (load j))))
+              (set! j (+ (load j) 1)))
+            (let [w (String::sub line start (load j))
+                  next (byte-at line (load j))
+                  kind
+                    (cond
+                      (keyword? lang w) KEYWORD
+                      (and (= lang LANG-LISP) (load after-paren)) FUNCTION
+                      (all-caps? w) CONSTANT
+                      (and (upper? c)
+                           (!= lang LANG-LISP)
+                           (!= lang LANG-NONE))
+                      TYPE
+                      (and (= next 40)
+                           (!= lang LANG-LISP)
+                           (!= lang LANG-NONE))
+                      FUNCTION
+                      :else PLAIN)]
+              (emit! out floor base start (- (load j) start) kind))
+            (set! i (load j)))
+          :else
+          (do
+            (emit! out
+                   floor
+                   base
+                   start
+                   1
+                   (if (or (= c 32) (= c 9) (>= c 128)) PLAIN PUNCT))
+            (set! i (+ start 1))))
         (set! after-paren (and (= c 40) (= lang LANG-LISP)))))
     (do)))
 
 ;;; Theme color for a run kind (0xRRGGBB), the diff widgets' palette.
 (defn color [(kind i64)] (-> i64)
-  (cond (= kind KEYWORD) 0xc78fe6
-        (= kind STRING) 0xa6df99
-        (= kind COMMENT) 0x7b8494
-        (= kind NUMBER) 0xf29e7a
-        (= kind TYPE) 0xf0d18c
-        (= kind FUNCTION) 0x8cc7ff
-        (= kind CONSTANT) 0xf29e7a
-        (= kind PUNCT) 0xb3bdcc
-        :else 0xe6e9f0))
+  (cond
+    (= kind KEYWORD) 0xc78fe6
+    (= kind STRING) 0xa6df99
+    (= kind COMMENT) 0x7b8494
+    (= kind NUMBER) 0xf29e7a
+    (= kind TYPE) 0xf0d18c
+    (= kind FUNCTION) 0x8cc7ff
+    (= kind CONSTANT) 0xf29e7a
+    (= kind PUNCT) 0xb3bdcc
+    :else 0xe6e9f0))

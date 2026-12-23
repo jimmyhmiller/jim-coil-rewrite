@@ -28,6 +28,11 @@
   (assert (>= (actions/match-score (ns c"review") 31) 0))
   (assert (>= (actions/match-score (ns c"pull request") 31) 0)))
 
+(deftest the-session-list-is-found-by-what-it-lists
+  (assert (>= (actions/match-score (ns c"open remote") 35) 0))
+  (assert (>= (actions/match-score (ns c"claude") 35) 0))
+  (assert (>= (actions/match-score (ns c"keep-running") 35) 0)))
+
 (deftest the-zoom-shortcuts-stay-distinct
   (assert (= (actions/key-action (: 29 u16) (: 1048576 u64)) 3))
   (assert (= (actions/key-action (: 29 u16) (: 1179648 u64)) 2))

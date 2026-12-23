@@ -59,23 +59,24 @@
               (and (not (load literal))
                    (>= (len word) 2)
                    (= (String::sub word 0 2) "--"))]
-        (cond (and dashed (= (len word) 2)) (set! literal true)
-              (and dashed (listed? valued word))
-                (if (>= (+ (load i) 1) (args/count))
-                    (when (= (len (.problem out)) 0)
-                      (set! (.problem out)
-                            (joined-text "this flag needs a value: " word)))
-                    (do
-                      (push! (mut (.flags out))
-                             (Flag :name word :value (args/nth (+ (load i) 1))))
-                      (set! i (+ (load i) 1))))
-              (and dashed (listed? bare word))
-                (push! (mut (.flags out)) (Flag :name word :value ""))
-              dashed
-                (when (= (len (.problem out)) 0)
-                  (set! (.problem out)
-                        (joined-text "this command has no flag " word)))
-              :else (push! (mut (.words out)) word)))
+        (cond
+          (and dashed (= (len word) 2)) (set! literal true)
+          (and dashed (listed? valued word))
+          (if (>= (+ (load i) 1) (args/count))
+              (when (= (len (.problem out)) 0)
+                (set! (.problem out)
+                      (joined-text "this flag needs a value: " word)))
+              (do
+                (push! (mut (.flags out))
+                       (Flag :name word :value (args/nth (+ (load i) 1))))
+                (set! i (+ (load i) 1))))
+          (and dashed (listed? bare word))
+          (push! (mut (.flags out)) (Flag :name word :value ""))
+          dashed
+          (when (= (len (.problem out)) 0)
+            (set! (.problem out)
+                  (joined-text "this command has no flag " word)))
+          :else (push! (mut (.words out)) word)))
       (set! i (+ (load i) 1)))
     out))
 
@@ -93,7 +94,9 @@
     (if (>= at 0) (.value (get (.flags line) at)) "")))
 
 (defn word [(line (ptr Parsed)) (i i64)] (-> (slice u8))
-  (if (< i (len (.words line))) (cast (slice u8) (get (.words line) i)) (cast (slice u8) "")))
+  (if (< i (len (.words line)))
+      (cast (slice u8) (get (.words line) i))
+      (cast (slice u8) "")))
 
 (defn word-count [(line (ptr Parsed))] (-> i64)
   (len (.words line)))

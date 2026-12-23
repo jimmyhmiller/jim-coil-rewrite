@@ -210,9 +210,10 @@
              :runs-at 0
              :runs-len 0))
     (set! (.lines-len f) (+ (.lines-len f) 1))
-    (cond (= tag ADD) (set! (.adds f) (+ (.adds f) 1))
-          (= tag DEL) (set! (.dels f) (+ (.dels f) 1))
-          :else 0)
+    (cond
+      (= tag ADD) (set! (.adds f) (+ (.adds f) 1))
+      (= tag DEL) (set! (.dels f) (+ (.dels f) 1))
+      :else 0)
     (do)))
 
 ;;; Record counts reported by the source (e.g. jimc) instead of counting.
@@ -261,99 +262,101 @@
               (if (< (+ (load i) 1) (len spans))
                   (text/span-text raw (get spans (+ (load i) 1)))
                   "")]
-        (cond (text/starts-with? l "diff --git")
+        (cond
+          (text/starts-with? l "diff --git")
+          (do
+            ; Paths come from the ---/+++ lines; binary and pure-rename
+            ; diffs have none, so take them from the header meanwhile.
+            (let [rest (text/from l 11)
+                  b (text/index-of rest " b/")]
+              (begin-file! m
+                           (strip-prefix (if (>= b 0)
+                                             (String::sub rest 0 b)
+                                             rest))
+                           (strip-prefix (if (>= b 0)
+                                             (text/from rest (+ b 1))
+                                             rest))
+                           "modified"
+                           false))
+            (set! have true)
+            (set! in-hunk false)
+            (set! i (+ (load i) 1)))
+          (and (text/starts-with? l "--- ") (text/starts-with? next "+++ "))
+          (do
+            (if (and (load have) (= (.lines-len (current m)) 0))
+                ; Replace the header's guess with the real paths.
+                (let [f (current m)
+                      old-at (keep! m (strip-prefix (text/from l 4)))
+                      new-at (keep! m (strip-prefix (text/from next 4)))]
+                  (set! (.old-at f) old-at)
+                  (set! (.old-len f) (len (strip-prefix (text/from l 4))))
+                  (set! (.new-at f) new-at)
+                  (set! (.new-len f)
+                        (len (strip-prefix (text/from next 4))))
+                  0)
                 (do
-                  ; Paths come from the ---/+++ lines; binary and pure-rename
-                  ; diffs have none, so take them from the header meanwhile.
-                  (let [rest (text/from l 11)
-                        b (text/index-of rest " b/")]
-                    (begin-file! m
-                                 (strip-prefix (if (>= b 0)
-                                                   (String::sub rest 0 b)
-                                                   rest))
-                                 (strip-prefix (if (>= b 0)
-                                                   (text/from rest (+ b 1))
-                                                   rest))
-                                 "modified"
-                                 false))
+                  (begin-file! m
+                               (strip-prefix (text/from l 4))
+                               (strip-prefix (text/from next 4))
+                               "modified"
+                               false)
                   (set! have true)
-                  (set! in-hunk false)
-                  (set! i (+ (load i) 1)))
-              (and (text/starts-with? l "--- ") (text/starts-with? next "+++ "))
-                (do
-                  (if (and (load have) (= (.lines-len (current m)) 0))
-                      ; Replace the header's guess with the real paths.
-                      (let [f (current m)
-                            old-at (keep! m (strip-prefix (text/from l 4)))
-                            new-at (keep! m (strip-prefix (text/from next 4)))]
-                        (set! (.old-at f) old-at)
-                        (set! (.old-len f) (len (strip-prefix (text/from l 4))))
-                        (set! (.new-at f) new-at)
-                        (set! (.new-len f)
-                              (len (strip-prefix (text/from next 4))))
-                        0)
-                      (do
-                        (begin-file! m
-                                     (strip-prefix (text/from l 4))
-                                     (strip-prefix (text/from next 4))
-                                     "modified"
-                                     false)
-                        (set! have true)
-                        0))
-                  (set! in-hunk false)
-                  (set! i (+ (load i) 2)))
-              (text/starts-with? l "@@")
-                (do
-                  (when (not (load have))
-                    (begin-file! m "" "" "modified" false)
-                    (set! have true)
-                    0)
-                  (let [starts (hunk-starts l)]
-                    (add-hunk! m l (.a starts) (.b starts)))
-                  (set! in-hunk true)
-                  (set! i (+ (load i) 1)))
-              (and (load in-hunk) (load have))
-                (let [c0 (if (> (len l) 0) (p/cast i64 (get l 0)) 32)
-                      body (text/from l 1)]
-                  (cond (= c0 92) 0
-                        (= c0 43)
-                          (do
-                            (add-line! m ADD 0 (.new-no m) body)
-                            (set! (.new-no m) (+ (.new-no m) 1))
-                            0)
-                        (= c0 45)
-                          (do
-                            (add-line! m DEL (.old-no m) 0 body)
-                            (set! (.old-no m) (+ (.old-no m) 1))
-                            0)
-                        :else
-                          (do
-                            (add-line! m CONTEXT (.old-no m) (.new-no m) body)
-                            (set! (.old-no m) (+ (.old-no m) 1))
-                            (set! (.new-no m) (+ (.new-no m) 1))
-                            0))
-                  (set! i (+ (load i) 1)))
+                  0))
+            (set! in-hunk false)
+            (set! i (+ (load i) 2)))
+          (text/starts-with? l "@@")
+          (do
+            (when (not (load have))
+              (begin-file! m "" "" "modified" false)
+              (set! have true)
+              0)
+            (let [starts (hunk-starts l)]
+              (add-hunk! m l (.a starts) (.b starts)))
+            (set! in-hunk true)
+            (set! i (+ (load i) 1)))
+          (and (load in-hunk) (load have))
+          (let [c0 (if (> (len l) 0) (p/cast i64 (get l 0)) 32)
+                body (text/from l 1)]
+            (cond
+              (= c0 92) 0
+              (= c0 43)
+              (do
+                (add-line! m ADD 0 (.new-no m) body)
+                (set! (.new-no m) (+ (.new-no m) 1))
+                0)
+              (= c0 45)
+              (do
+                (add-line! m DEL (.old-no m) 0 body)
+                (set! (.old-no m) (+ (.old-no m) 1))
+                0)
               :else
-                (do
-                  (when (and (load have) (text/starts-with? l "Binary files"))
-                    (set! (.binary (current m)) true)
-                    0)
-                  (when (and (load have) (text/starts-with? l "new file"))
-                    (let [f (current m)]
-                      (set! (.change-at f) (keep! m "added"))
-                      (set! (.change-len f) 5))
-                    0)
-                  (when (and (load have) (text/starts-with? l "deleted file"))
-                    (let [f (current m)]
-                      (set! (.change-at f) (keep! m "deleted"))
-                      (set! (.change-len f) 7))
-                    0)
-                  (when (and (load have) (text/starts-with? l "rename from"))
-                    (let [f (current m)]
-                      (set! (.change-at f) (keep! m "renamed"))
-                      (set! (.change-len f) 7))
-                    0)
-                  (set! i (+ (load i) 1))))))
+              (do
+                (add-line! m CONTEXT (.old-no m) (.new-no m) body)
+                (set! (.old-no m) (+ (.old-no m) 1))
+                (set! (.new-no m) (+ (.new-no m) 1))
+                0))
+            (set! i (+ (load i) 1)))
+          :else
+          (do
+            (when (and (load have) (text/starts-with? l "Binary files"))
+              (set! (.binary (current m)) true)
+              0)
+            (when (and (load have) (text/starts-with? l "new file"))
+              (let [f (current m)]
+                (set! (.change-at f) (keep! m "added"))
+                (set! (.change-len f) 5))
+              0)
+            (when (and (load have) (text/starts-with? l "deleted file"))
+              (let [f (current m)]
+                (set! (.change-at f) (keep! m "deleted"))
+                (set! (.change-len f) 7))
+              0)
+            (when (and (load have) (text/starts-with? l "rename from"))
+              (let [f (current m)]
+                (set! (.change-at f) (keep! m "renamed"))
+                (set! (.change-len f) 7))
+              0)
+            (set! i (+ (load i) 1))))))
     (ArrayList::free! (mut spans))
     (do)))
 

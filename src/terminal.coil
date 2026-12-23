@@ -15,6 +15,11 @@
    (surface (ptr i8))
    (directory (ptr i8))
    (session-id (ptr i8))
+   ;; The session on another host this terminal shows, if it does. SESSION-ID is then the
+   ;; service here that keeps it attached.
+   (remote sessions/Remote)
+   ;; For a remote terminal, the session of the shell it ran before, still running, or null.
+   (left-behind (ptr i8))
    (marked (ptr i8))
    ;; What the input system typed during the key being handled: an NSMutableArray of
    ;; NSStrings.
@@ -1689,7 +1694,10 @@
             (p/cast (ptr Terminal)
                     (g/ghostty_surface_userdata (.surface target)))
           path (p/cast (ptr i8) (load (index (field value data) 0)))]
-      (if (and (!= (p/cast i64 t) 0) (!= (p/cast i64 path) 0))
+      ; A remote terminal's shell is in a directory of its host's, not one here.
+      (if (and (!= (p/cast i64 t) 0)
+               (!= (p/cast i64 path) 0)
+               (not (sessions/remote? (.remote t))))
           (do
             (release (.directory t))
             (set! (.directory t)
@@ -1902,7 +1910,8 @@
 (defn create! [(parent (ptr i8))
                (bounds Rect)
                (cwd (ptr i8))
-               (session-id (ptr i8))] (-> (ptr Terminal))
+               (session-id (ptr i8))
+               (remote sessions/Remote)] (-> (ptr Terminal))
   (let [v
           (msg (ptr i8)
                (msg (ptr i8) (view-class) (sel c"alloc") [])
@@ -1919,6 +1928,12 @@
     (do
       (set! (.view t) v)
       (set! (.session-id t) (msg (ptr i8) session-id (sel c"retain") []))
+      (when (sessions/remote? remote)
+        (set! (.remote t)
+              (sessions/Remote
+                :host (msg (ptr i8) (.host remote) (sel c"copy") [])
+                :name (msg (ptr i8) (.name remote) (sel c"copy") [])))
+        0)
       (set! (.directory t) (msg (ptr i8) (ns cwd) (sel c"retain") []))
       (set! (.marked t) (new c"NSMutableString"))
       (set! (.accum t) (new c"NSMutableArray"))
@@ -1930,7 +1945,7 @@
       (set! (.userdata config) (p/cast (ptr i8) t))
       (set! (.scale config) scale)
       (set! (.cwd config) cwd)
-      (let [fd (sessions/open! session-id cwd)]
+      (let [fd (sessions/open! session-id cwd remote)]
         (if (>= fd (: 0 i32))
             (set! (.surface t)
                   (g/ghostty_surface_new_session (load (app-cell))
@@ -1973,6 +1988,10 @@
     (release (.view t))
     (release (.directory t))
     (release (.session-id t))
+    ; Null for a local terminal, and releasing null does nothing.
+    (release (.host (.remote t)))
+    (release (.name (.remote t)))
+    (release (.left-behind t))
     (release (.marked t))
     (release (.accum t))
     (alloc/destroy [Terminal] (alloc/malloc-allocator) t)))

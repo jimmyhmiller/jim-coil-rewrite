@@ -4,6 +4,9 @@
 (import "coil.arraylist" :use *)
 (import "coil.slice" :use *)
 (import "coil.fs" :as fs)
+(import "coil.libc" :as libc)
+(import "coil.result" :use [ok?])
+(import "coil.temp" :as temp)
 (import "coil.string" :use [StringBuilder])
 (import "coil.string" :as cs)
 (import "coil.primitive" :as p)
@@ -49,7 +52,10 @@
     (widgets/free! r)))
 
 (defn boots? [(name String)] (-> bool)
-  (let [r (widgets/create name "." "")]
+  (boots-with? name ""))
+
+(defn boots-with? [(name String) (args String)] (-> bool)
+  (let [r (widgets/create name "." args)]
     (widgets/reload! r)
     (let [ok (and (widgets/settle! r) (widgets/render! r 400.0 300.0 0.0))]
       (when (not ok) (println "{}: {}" name (widgets/diagnostic r)) 0)
@@ -68,6 +74,44 @@
     (assert (has-text? r "n = 1"))
     (widgets/free! r)))
 
+(deftest widgets-use-the-running-apps-api
+  ; Each test has its own process. Give this one a checkout with a different
+  ; jim.widget-api and real kit modules which also import it.
+  (let [a (alloc/malloc-allocator)
+        dir (cs/to-cstr a "build/widget-api-XXXXXX")]
+    (assert (!= (p/cast i64 (libc/mkdtemp dir)) 0))
+    (assert (= (libc/chdir dir) (: 0 i32)))
+    (assert (= (system c"mkdir src widgets build && cp -R ../../src/widget_kit src/ && cp ../../widgets/run.coil widgets/ && ln -s ../../widget-cache build/widget-cache")
+               (: 0 i32)))
+    (assert (ok? (fs/write-file a
+                                "Coil.toml"
+                                "[package]\nname = \"jim\"\nentry = \"widgets/run.coil\"\nsource-roots = [\"src\"]\n")))
+    (assert (ok? (fs/write-file a
+                                "src/widget_api.coil"
+                                "(module jim.widget-api)\n")))
+    (let [r (widgets/create "run" "." "name=probe")]
+      ; A matching library still opens synchronously.
+      (widgets/reload! r)
+      (assert (widgets/live? r))
+      (assert (= (widgets/take-update! r) 1))
+      (assert (widgets/render! r 600.0 500.0 0.0))
+      (widgets/input! r "command" "echo kept" false)
+      ; Edits take the JIT, both with the incompatible API and with none on disk.
+      (for [i (range 0 2)]
+        (when (= i 1) (assert (= (unlink c"src/widget_api.coil") (: 0 i32))))
+        (assert (= (system c"echo '; edit' >> widgets/run.coil") (: 0 i32)))
+        (widgets/reload! r)
+        (assert (= (widgets/take-update! r) 0))
+        (assert (widgets/settle! r))
+        (assert-eq (widgets/diagnostic r) "")
+        (assert (= (widgets/take-update! r) 1))
+        (assert (widgets/render! r 600.0 500.0 0.0))
+        (assert-eq (element-text r "command") "echo kept"))
+      (widgets/free! r))
+    (assert (= (libc/chdir c"../..") (: 0 i32)))
+    (temp/remove-tree! (cs/from-cstr dir))
+    (cs/free-cstr a dir)))
+
 (deftest every-widget-compiles-and-boots
   ; Through the JIT, as after an edit, not from the libraries built ahead of time.
   (widgets/set-cache! false)
@@ -80,6 +124,7 @@
   (assert (boots? "diff"))
   (assert (boots? "diffwall"))
   (assert (boots? "run"))
+  (assert (boots-with? "remote" "feed=build/widget-tests"))
   (widgets/set-cache! true))
 
 (defn probe-source [(label String) (extra bool)] (-> String)
@@ -1266,4 +1311,47 @@
   (let [r (run-in "name=sh start=yes true")]
     (assert (run-until! r "sh · succeeded"))
     (assert (= (read-text (fake-shell-args)) "-l -i -c true "))
+    (widgets/free! r)))
+
+(defn write-feed! [(text String)] (-> void)
+  (assert (ok? (fs/write-file (alloc/malloc-allocator)
+                              "build/widget-tests/feed.json"
+                              text))))
+
+(deftest the-remote-widget-lists-sessions-by-what-claude-calls-them
+  (write-feed! "{\"ok\":true,\"sessions\":[{\"name\":\"brave-otter\",\"program\":\"claude\",\"directory\":\"~/Code\",\"age\":\"2h\",\"claude\":true,\"title\":\"Fix the parser\",\"status\":\"busy\"},{\"name\":\"term-1\",\"program\":\"zsh\",\"directory\":\"~\",\"age\":\"now\",\"claude\":false,\"title\":\"\",\"status\":\"\"}]}")
+  (let [r (widgets/create "remote" "." "feed=build/widget-tests")
+        q (widgets/requests r)]
+    (widgets/reload! r)
+    (assert (widgets/settle! r))
+    (assert (widgets/render! r 400.0 300.0 0.0))
+    (assert (has-text? r "Fix the parser"))
+    (assert (has-text? r "brave-otter · ~/Code · 2h"))
+    (assert (has-text? r "busy"))
+    (assert (has-text? r "term-1"))
+    (assert (has-text? r "zsh · ~ · now"))
+    ; A click opens the session by its own name, not Claude's.
+    (click! r "open:0")
+    (let [item (get (.items q) (- (len (.items q)) 1))]
+      (assert (= (.kind item) api/OPEN-REMOTE))
+      (assert (= (api/request-text q item) "tests.example.com"))
+      (assert (= (api/request-text2 q item) "brave-otter")))
+    ; A new one takes the first name that is free.
+    (click! r "new")
+    (assert (= (api/request-text2 q (get (.items q) (- (len (.items q)) 1)))
+               "term-2"))
+    ; Ending one takes a second press, and can be thought better of.
+    (assert (= (find-id r "end-yes") -1))
+    (click! r "end:1")
+    (assert (>= (find-id r "end-yes") 0))
+    (click! r "end-no")
+    (assert (= (find-id r "end-yes") -1))
+    (widgets/free! r))
+  ; Out of reach.
+  (write-feed! "{\"ok\":false,\"error\":\"no route to host\"}")
+  (let [r (widgets/create "remote" "." "feed=build/widget-tests")]
+    (widgets/reload! r)
+    (assert (widgets/settle! r))
+    (assert (widgets/render! r 400.0 300.0 0.0))
+    (assert (has-text? r "no route to host"))
     (widgets/free! r)))
