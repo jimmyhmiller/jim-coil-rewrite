@@ -139,7 +139,8 @@
   (!= (p/cast i64 (resource c"root")) 0))
 
 ;;; Work in the release's copy of its root, refreshing it if the release
-;;; changed. False when the copy cannot be made.
+;;; changed or the copy has lost its widgets or configuration, as when someone moves
+;;; them away to get the release's own. False when the copy cannot be made.
 (defn enter-release! [] (-> bool)
   (let [root (resource c"root")]
     (if (= (p/cast i64 root) 0)
@@ -154,6 +155,8 @@
               seen (read-text stamp)
               current
                 (and (!= (p/cast i64 seen) 0)
+                     (exists? (join home c"widgets"))
+                     (exists? (join home c"config"))
                      (!= (msg i8
                               seen
                               (sel c"isEqualToString:")

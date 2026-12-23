@@ -55,7 +55,8 @@ The release never writes into its bundle. On first launch, and whenever the
 release changes, it copies its root to
 `~/Library/Application Support/JimCoil/root` and works there
 (`src/runtime.coil`). Widgets and `config/` in that copy are yours to edit, so
-a newer release adds only the files they lack. Layouts and terminal sessions
+a newer release adds only the files they lack. Move either folder away and the next launch
+makes it again with the release's own files. Layouts and terminal sessions
 are shared with the development app. The release has its own bundle
 identifier, so macOS asks for its permissions separately. It is signed ad hoc
 (set `JIM_RELEASE_SIGN_IDENTITY` to choose an identity) and not notarized: on
