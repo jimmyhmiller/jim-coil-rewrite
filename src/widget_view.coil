@@ -1868,11 +1868,13 @@
 
 ;;; ---- ⌘ keys ------------------------------------------------------------------
 
-;;; The widget pane holding VIEW, or one of its ancestors, or nil.
-(defn pane-holding [(view (ptr i8))] (-> (ptr WidgetPane))
-  (let [(mut v) view
+;;; The widget pane holding RESPONDER, a window's first responder, or one of its
+;;; ancestors, or nil. A window with nothing focused is its own first responder; only
+;;; views have a superview.
+(defn pane-holding [(responder (ptr i8))] (-> (ptr WidgetPane))
+  (let [(mut v) responder
         (mut found) (p/cast (ptr WidgetPane) 0)]
-    (while (and (!= (p/cast i64 (load v)) 0) (= (p/cast i64 (load found)) 0))
+    (while (and (kind-of? (load v) c"NSView") (= (p/cast i64 (load found)) 0))
       (set! found (pane-of (load v)))
       (set! v (msg (ptr i8) (load v) (sel c"superview") [])))
     (load found)))
@@ -2471,7 +2473,8 @@
           0)))
     (set! (.len all) (load k))
     (stop-watching! w)
-    (for [i (range 0 (len (.fields w)))] (free-field! (elem (field w fields) i)))
+    (for [i (range 0 (len (.fields w)))]
+      (free-field! (elem (field w fields) i)))
     (objc_setAssociatedObject (.view w) (pane-key) (nil) 0)
     (msg i64 (.view w) (sel c"removeFromSuperview") [])
     (release (.view w))

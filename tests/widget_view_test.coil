@@ -1,6 +1,6 @@
 (module jim.widget-view-test)
 (import "jim.widget-view" :as view)
-(import "jim.native" :use [utf8])
+(import "jim.native" :use *)
 (import "coil.primitive" :as p)
 (import "coil.slice" :use *)
 
@@ -23,3 +23,24 @@
     (set! (index (p/cast (ptr u8) (mut bad)) 5) (: 0xc0 u8))
     (assert (= (decoded (cast String (slice::new (p/cast (ptr u8) (mut bad)) 6)))
                "a\xfffd;b\xfffd;c\xfffd;"))))
+
+;;; A window in which nothing has the keyboard is its own first responder, and a
+;;; window has no superview to ask for.
+(deftest a-window-with-nothing-focused-holds-no-widget-pane
+  (msg (ptr i8) (class c"NSApplication") (sel c"sharedApplication") [])
+  (let [window
+          (msg (ptr i8)
+               (msg (ptr i8) (class c"NSWindow") (sel c"alloc") [])
+               (sel c"initWithContentRect:styleMask:backing:defer:")
+               [Rect u64 u64 i8]
+               (rect 0.0 0.0 400.0 300.0)
+               (: 0 u64)
+               (: 2 u64)
+               (: 1 i8))
+        content (msg (ptr i8) window (sel c"contentView") [])]
+    (msg i8 window (sel c"makeFirstResponder:") [(ptr i8)] (nil))
+    (let [responder (msg (ptr i8) window (sel c"firstResponder") [])]
+      (assert (= (p/cast i64 responder) (p/cast i64 window)))
+      (assert (= (p/cast i64 (view/pane-holding responder)) 0)))
+    (assert (= (p/cast i64 (view/pane-holding content)) 0))
+    (assert (= (p/cast i64 (view/pane-holding (nil))) 0))))
