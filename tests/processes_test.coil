@@ -48,6 +48,8 @@
 
 ;;; A signal reaches the shell and what it started, here a sleep that would hold the
 ;;; output open for half a minute, and what the shell says on its way out still arrives.
+;;; The shell says it is ready only once sleep runs: a signal that comes between its
+;;; fork and exec is lost on the shell's copy, which then becomes the sleep.
 (deftest a-signal-reaches-the-whole-group-and-the-output-still-arrives
   (let [h (services/host (services/services-new "test"))
         (mut out) (ArrayList::new [u8] (alloc/malloc-allocator))
@@ -55,7 +57,7 @@
           (api/spawn h
                      ["/bin/sh"
                       "-c"
-                      "trap 'echo bye; exit 3' TERM; echo ready; sleep 30 & wait"]
+                      "trap 'echo bye; exit 3' TERM; sleep 30 & while [ \"$(ps -o comm= -p $!)\" != sleep ]; do :; done; echo ready; wait"]
                      "/tmp")
         (mut code) api/PROCESS-RUNNING
         (mut waited) 0]
