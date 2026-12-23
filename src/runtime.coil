@@ -12,9 +12,18 @@
 ;;;
 ;;; A release never writes into its bundle. It works in a copy of the root under
 ;;; Application Support, refreshed whenever the release changes. The widgets and
-;;; the configuration in that copy are the user's to edit, so a newer release
-;;; adds the files they lack and leaves the others alone.
+;;; the configuration in that copy are the user's to edit. A newer release adds the
+;;; configuration files they lack and leaves the others alone. It replaces a widget
+;;; only while it is still exactly what a release shipped (update-widgets!).
 (extern strdup :cc (cc/NativeCc::C) [(ptr i8)] (-> (ptr i8)))
+
+(extern CC_SHA256
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) u32 (ptr u8)]
+        (-> (ptr u8)))
+
+(extern rename :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> i32))
 
 (defn files [] (-> (ptr i8))
   (msg (ptr i8) (class c"NSFileManager") (sel c"defaultManager") []))
@@ -134,6 +143,338 @@
        (: 4 u64)
        (nil)))
 
+;;; ---- a release's widgets ----------------------------------------------------
+;;;
+;;; Contents/Resources/shipped-widgets has a line "RELEASE FILE SHA256" for every
+;;; widget file each release shipped (scripts/release.py), RELEASE being what that
+;;; release's .release says. A person's file with one of those hashes was never
+;;; edited.
+
+(defn append [(a (ptr i8)) (b (ptr i8))] (-> (ptr i8))
+  (msg (ptr i8) a (sel c"stringByAppendingString:") [(ptr i8)] b))
+
+(defn swap-text [(text (ptr i8)) (from (ptr i8)) (to (ptr i8))]
+  (-> (ptr i8))
+  (msg (ptr i8)
+       text
+       (sel c"stringByReplacingOccurrencesOfString:withString:")
+       [(ptr i8) (ptr i8)]
+       from
+       to))
+
+(defn has? [(text (ptr i8)) (part (ptr i8))] (-> bool)
+  (!= (msg i8 text (sel c"containsString:") [(ptr i8)] part) (: 0 i8)))
+
+(defn same-text? [(a (ptr i8)) (b (ptr i8))] (-> bool)
+  (!= (msg i8 a (sel c"isEqualToString:") [(ptr i8)] b) (: 0 i8)))
+
+(defn write-text! [(path (ptr i8)) (text (ptr i8))] (-> bool)
+  (!= (msg i8
+           text
+           (sel c"writeToFile:atomically:encoding:error:")
+           [(ptr i8) i8 u64 (ptr i8)]
+           path
+           (: 1 i8)
+           (: 4 u64)
+           (nil))
+      (: 0 i8)))
+
+;;; What is at PATH itself, a link not followed: its NSFileType, or nil for nothing.
+(defn kind-at [(path (ptr i8))] (-> (ptr i8))
+  (let [attributes
+          (msg (ptr i8)
+               (files)
+               (sel c"attributesOfItemAtPath:error:")
+               [(ptr i8) (ptr i8)]
+               path
+               (nil))]
+    (if (= (p/cast i64 attributes) 0)
+        (nil)
+        (msg (ptr i8) attributes (sel c"fileType") []))))
+
+;;; The SHA-256 of the plain file at PATH in hex, or nil when it is anything else or
+;;; can't be read.
+(defn digest [(path (ptr i8))] (-> (ptr i8))
+  (let [kind (kind-at path)
+        bytes
+          (if (or (= (p/cast i64 kind) 0)
+                  (not (same-text? kind (ns c"NSFileTypeRegular"))))
+              (nil)
+              (msg (ptr i8)
+                   (class c"NSData")
+                   (sel c"dataWithContentsOfFile:")
+                   [(ptr i8)]
+                   path))]
+    (if (= (p/cast i64 bytes) 0)
+        (nil)
+        (let [(mut sum) (zeroed (array u8 32))
+              (mut hex) (zeroed (array i8 65))
+              digits c"0123456789abcdef"]
+          (CC_SHA256 (msg (ptr i8) bytes (sel c"bytes") [])
+                     (p/cast u32 (msg u64 bytes (sel c"length") []))
+                     (p/cast (ptr u8) (mut sum)))
+          (for [i (range 0 32)]
+            (let [b (p/cast i64 (get sum i))]
+              (set! (index (p/cast (ptr i8) (mut hex)) (* i 2))
+                    (load (index digits (>> b 4))))
+              (set! (index (p/cast (ptr i8) (mut hex)) (+ (* i 2) 1))
+                    (load (index digits (& b 15))))))
+          (ns (p/cast (ptr i8) (mut hex)))))))
+
+;;; " FILE " or " FILE SHA256", as they stand in a line of the shipped list.
+(defn listing [(file (ptr i8)) (rest (ptr i8))] (-> (ptr i8))
+  (append (append (append (ns c" ") file) (ns c" ")) rest))
+
+;;; Whether FILE, which the person's widgets lack, is one they removed: the release
+;;; they last ran, PREVIOUS, shipped it. With no PREVIOUS it was never copied. A
+;;; PREVIOUS the list doesn't have was not a published release, so there any
+;;; release's having shipped it is taken for the same.
+(defn removed? [(shipped (ptr i8)) (previous (ptr i8)) (file (ptr i8))]
+  (-> bool)
+  (if (= (p/cast i64 previous) 0)
+      false
+      (let [line (append (ns c"\n") previous)]
+        (if (has? shipped (append line (ns c" ")))
+            (has? shipped (append line (listing file (ns c""))))
+            (has? shipped (listing file (ns c"")))))))
+
+;;; BASE, or BASE with the first number after it that names nothing yet, then SUFFIX.
+(defn unused [(base (ptr i8)) (between (ptr i8)) (suffix (ptr i8))]
+  (-> (ptr i8))
+  (let [(mut path) (append base suffix)
+        (mut n) 2]
+    (while (!= (p/cast i64 (kind-at (load path))) 0)
+      (set! path
+            (append (append (append base between)
+                            (msg (ptr i8)
+                                 (msg (ptr i8)
+                                      (class c"NSNumber")
+                                      (sel c"numberWithLongLong:")
+                                      [i64]
+                                      (load n))
+                                 (sel c"stringValue")
+                                 []))
+                    suffix))
+      (set! n (+ (load n) 1)))
+    (load path)))
+
+;;; Where this update puts what it replaces, beside HOME: a new folder named for today
+;;; and the release.
+(defn aside-folder [(home (ptr i8)) (release (ptr i8))] (-> (ptr i8))
+  (let [format (new c"NSDateFormatter")]
+    (msg i64
+         format
+         (sel c"setLocale:")
+         [(ptr i8)]
+         (msg (ptr i8)
+              (class c"NSLocale")
+              (sel c"localeWithLocaleIdentifier:")
+              [(ptr i8)]
+              (ns c"en_US_POSIX")))
+    (msg i64
+         format
+         (sel c"setDateFormat:")
+         [(ptr i8)]
+         (ns c"yyyy-MM-dd"))
+    (let [today
+            (msg (ptr i8)
+                 format
+                 (sel c"stringFromDate:")
+                 [(ptr i8)]
+                 (msg (ptr i8) (class c"NSDate") (sel c"date") []))
+          name (append (append today (ns c" before ")) release)]
+      (msg i64 format (sel c"release") [])
+      (unused (append (append (join (msg (ptr i8)
+                                         home
+                                         (sel c"stringByDeletingLastPathComponent")
+                                         [])
+                                    c"Replaced widgets")
+                              (ns c"/"))
+                      name)
+              (ns c" ")
+              (ns c"")))))
+
+;;; Put a copy of the file at TARGET in the folder ASIDE, then SOURCE in its place in
+;;; one step. False when any of it fails, with TARGET as it was.
+(defn exchange! [(source (ptr i8)) (target (ptr i8)) (aside (ptr i8))]
+  (-> bool)
+  (let [name (msg (ptr i8) target (sel c"lastPathComponent") [])
+        staged (append target (ns c".next"))
+        copy
+          (msg (ptr i8)
+               aside
+               (sel c"stringByAppendingPathComponent:")
+               [(ptr i8)]
+               name)]
+    (and (make-dir! aside)
+         (copy! target copy)
+         (let [was (digest target)
+               kept (digest copy)]
+           (and (!= (p/cast i64 was) 0)
+                (!= (p/cast i64 kept) 0)
+                (same-text? was kept)))
+         (= (p/cast i64 (kind-at staged)) 0)
+         (copy! source staged)
+         (= (rename (utf8 staged) (utf8 target)) (: 0 i32)))))
+
+;;; Bring HOME's widgets to the release in ROOT. PREVIOUS is the release HOME last had,
+;;; or nil. For each widget file the release ships:
+;;;   missing: added, unless the person removed it (removed?). With no widgets folder
+;;;     at all every one is added
+;;;   still what some release shipped: replaced, a copy put aside first
+;;;   anything else, a link included: the person's, and left alone. HOME's
+;;;     .kept-widgets gets its "FILE SHA256", for kept-notice!
+;;; Files the release doesn't ship are never looked at.
+(defn update-widgets! [(root (ptr i8))
+                       (home (ptr i8))
+                       (shipped (ptr i8))
+                       (previous (ptr i8))] (-> bool)
+  (let [from (join root c"widgets")
+        to (join home c"widgets")
+        fresh (= (p/cast i64 (kind-at to)) 0)
+        aside (aside-folder home (read-text (join root c".release")))
+        entries
+          (msg (ptr i8)
+               (files)
+               (sel c"contentsOfDirectoryAtPath:error:")
+               [(ptr i8) (ptr i8)]
+               from
+               (nil))
+        (mut kept) (ns c"\n")
+        (mut ok) (make-dir! to)]
+    (for [i (range 0 (p/cast i64 (msg u64 entries (sel c"count") [])))]
+      (let [file
+              (msg (ptr i8)
+                   entries
+                   (sel c"objectAtIndex:")
+                   [u64]
+                   (p/cast u64 i))
+            source (join from (utf8 file))
+            target (join to (utf8 file))]
+        (if (= (p/cast i64 (kind-at target)) 0)
+            (when (or fresh (not (removed? shipped previous file)))
+              (when (not (copy! source target)) (set! ok false)))
+            (let [sum (digest target)
+                  known (!= (p/cast i64 sum) 0)
+                  ours
+                    (and known
+                         (has? shipped
+                               (append (listing file sum) (ns c"\n"))))]
+              (when (not (and known (same-text? sum (digest source))))
+                (when (not (and ours (exchange! source target aside)))
+                  (when known
+                    (set! kept
+                          (append (append (append (append (load kept) file)
+                                                  (ns c" "))
+                                          sum)
+                                  (ns c"\n")))
+                    0)
+                  0)
+                0)
+              (do)))))
+    (and (load ok) (write-text! (join home c".kept-widgets") (load kept)))))
+
+;;; Why widget NAME, which just failed to compile, may have: a sentence or two when it
+;;; is still the file an update left alone, and nil otherwise. The first time, the
+;;; release's own version goes beside it as NAME-RELEASE. It is not made again if the
+;;; person removes it.
+(defn kept-notice! [(root (ptr i8)) (home (ptr i8)) (name (ptr i8))]
+  (-> (ptr i8))
+  (let [record (join home c".kept-widgets")
+        kept (read-text record)
+        file (append name (ns c".coil"))
+        sum (digest (join (join home c"widgets") (utf8 file)))]
+    (if (or (= (p/cast i64 kept) 0) (= (p/cast i64 sum) 0))
+        (nil)
+        (let [line (append (append (append (ns c"\n") file) (ns c" ")) sum)]
+          (if (not (has? kept line))
+              (nil)
+              (let [release (read-text (join root c".release"))
+                    said
+                      (append (append (append (append (ns c"Your ") name)
+                                              (ns c" widget is from before Jim "))
+                                      release)
+                              (ns c" and doesn't compile with it. Your file hasn't been changed."))]
+                (if (has? kept (append line (ns c"\n")))
+                    (let [base
+                            (append (append name (ns c"-"))
+                                    (swap-text (msg (ptr i8)
+                                                    release
+                                                    (sel c"lowercaseString")
+                                                    [])
+                                               (ns c".")
+                                               (ns c"-")))
+                          beside
+                            (unused (join (join home c"widgets") (utf8 base))
+                                    (ns c"-")
+                                    (ns c".coil"))
+                          called
+                            (msg (ptr i8)
+                                 (msg (ptr i8)
+                                      beside
+                                      (sel c"lastPathComponent")
+                                      [])
+                                 (sel c"stringByDeletingPathExtension")
+                                 [])]
+                      (if (copy! (join (join root c"widgets") (utf8 file))
+                                 beside)
+                          (do
+                            (write-text! record
+                                         (swap-text kept
+                                                    (append line (ns c"\n"))
+                                                    (append (append (append line
+                                                                            (ns c" "))
+                                                                    called)
+                                                            (ns c"\n"))))
+                            (offer said called))
+                          said))
+                    (let [called (offered kept line)]
+                      (if (exists? (append (join (join home c"widgets")
+                                                 (utf8 called))
+                                           (ns c".coil")))
+                          (offer said called)
+                          said)))))))))
+
+(defn offer [(said (ptr i8)) (called (ptr i8))] (-> (ptr i8))
+  (append (append (append said
+                          (ns c" The new version is beside it: open the widget "))
+                  called)
+          (ns c".")))
+
+;;; The name after LINE's hash in KEPT.
+(defn offered [(kept (ptr i8)) (line (ptr i8))] (-> (ptr i8))
+  (let [after
+          (msg (ptr i8)
+               (msg (ptr i8)
+                    kept
+                    (sel c"componentsSeparatedByString:")
+                    [(ptr i8)]
+                    (append line (ns c" ")))
+               (sel c"lastObject")
+               [])]
+    (msg (ptr i8)
+         (msg (ptr i8)
+              after
+              (sel c"componentsSeparatedByString:")
+              [(ptr i8)]
+              (ns c"\n"))
+         (sel c"firstObject")
+         [])))
+
+;;; kept-notice! for this Jim, which works in its home. A development build's widgets
+;;; are the checkout's own, and it has nothing to say.
+(defn widget-notice! [(name (ptr i8))] (-> (ptr i8))
+  (let [root (resource c"root")]
+    (if (= (p/cast i64 root) 0) (nil) (kept-notice! root (ns c".") name))))
+
+;;; Every release's widgets, with a newline before the first line as after each.
+(defn shipped-widgets [] (-> (ptr i8))
+  (let [path (resource c"shipped-widgets")
+        text (if (= (p/cast i64 path) 0) (nil) (read-text path))]
+    (if (= (p/cast i64 text) 0)
+        (panic "This release has no readable shipped-widgets list")
+        (append (ns c"\n") text))))
+
 ;;; Whether Jim runs from a release bundle.
 (defn release? [] (-> bool)
   (!= (p/cast i64 (resource c"root")) 0))
@@ -169,7 +510,7 @@
                          (replace! root home c"Coil.toml")
                          (replace! root home c"src")
                          (replace! root home c"build")
-                         (fill! root home c"widgets")
+                         (update-widgets! root home (shipped-widgets) seen)
                          (fill! root home c"config")
                          (replace! root home c".release")))]
           (and ready

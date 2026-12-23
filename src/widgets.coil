@@ -12,6 +12,7 @@
 (import "jim.services" :as services)
 (import "jim.runtime" :as runtime)
 (import "jim.guard" :as guard)
+(import "jim.native" :use [ns utf8])
 
 ;;; Hot-reloaded Coil widgets.
 ;;;
@@ -980,6 +981,31 @@
           (ArrayList::free! (mut (.message d)))
           true))))
 
+;;; Tell SRC's panes that it did not compile, for the reason MESSAGE. A widget an update
+;;; left alone because its person had changed it says that first.
+(defn say-why! [(src (ptr Source)) (message String)] (-> void)
+  (let [a (alloc/malloc-allocator)
+        (mut name) (ArrayList::new [u8] a)
+        (mut text) (ArrayList::new [u8] a)]
+    (push-str! (mut name) (source-name src))
+    (push! (mut name) (: 0 u8))
+    (let [notice
+            (runtime/widget-notice! (ns (p/cast (ptr i8)
+                                                (data (slice name)))))]
+      (when (!= (p/cast i64 notice) 0)
+        (let [bytes (utf8 notice)]
+          (push-str! (mut text)
+                     (cast String
+                           (slice::new (p/cast (ptr u8) bytes)
+                                       (p/cast i64 (strlen bytes)))))
+          (push-str! (mut text) "\n\n"))
+        0))
+    (push-str! (mut text) message)
+    (say-all! src (str text))
+    (ArrayList::free! (mut name))
+    (ArrayList::free! (mut text))
+    (do)))
+
 (defn compile! [(src (ptr Source))] (-> void)
   (let [stamp (source-stamp src)]
     (if (.compiling src)
@@ -1183,7 +1209,10 @@
     (set! (.compiling src) false)
     (cond
       (not (.ok d))
-      (do (say-all! src (cast String (slice (.message d)))) (code-idle! c) (do))
+      (do
+        (say-why! src (cast String (slice (.message d))))
+        (code-idle! c)
+        (do))
       (.detached src)
       (do (submit! JOB-RESET c (p/cast (ptr Runtime) 0) "") (do))
       :else

@@ -1,0 +1,192 @@
+(module jim.runtime-test)
+(import "coil.primitive" :as p)
+(import "jim.native" :use *)
+(import "jim.runtime" :as runtime)
+
+;;; What an update does to the person's widgets, with small files standing in for them.
+(defn put! [(dir (ptr i8)) (name (ptr i8)) (text (ptr i8))] (-> void)
+  (assert (runtime/make-dir! dir))
+  (assert (runtime/write-text! (runtime/join dir name) (ns text)))
+  (do))
+
+(defn holds? [(dir (ptr i8)) (name (ptr i8)) (text (ptr i8))] (-> bool)
+  (let [found (runtime/read-text (runtime/join dir name))]
+    (and (!= (p/cast i64 found) 0) (runtime/same-text? found (ns text)))))
+
+;;; "RELEASE FILE SHA256" for the file NAME in DIR.
+(defn line [(release (ptr i8)) (dir (ptr i8)) (name (ptr i8))]
+  (-> (ptr i8))
+  (runtime/append (runtime/append (ns release)
+                                  (runtime/listing (ns name)
+                                                   (runtime/digest (runtime/join dir
+                                                                                 name))))
+                  (ns c"\n")))
+
+(defstruct Trial
+  [(base (ptr i8))
+   (root (ptr i8))
+   (home (ptr i8))
+   (widgets (ptr i8))
+   (shipped (ptr i8))])
+
+;;; Release 0.2 ships a, b, c and d; 0.1 shipped older a, b and c; e is new to neither.
+(defn trial [] (-> Trial)
+  (let [base
+          (runtime/join (msg (ptr i8)
+                             (ns c"/tmp")
+                             (sel c"stringByAppendingPathComponent:")
+                             [(ptr i8)]
+                             (msg (ptr i8)
+                                  (msg (ptr i8)
+                                       (class c"NSProcessInfo")
+                                       (sel c"processInfo")
+                                       [])
+                                  (sel c"globallyUniqueString")
+                                  []))
+                        c"update")
+        old (runtime/join base c"old")
+        root (runtime/join base c"root")
+        new-ones (runtime/join root c"widgets")
+        home (runtime/join base c"home")]
+    (put! old c"a.coil" c"a1")
+    (put! old c"b.coil" c"b1")
+    (put! old c"c.coil" c"c1")
+    (put! new-ones c"a.coil" c"a2")
+    (put! new-ones c"b.coil" c"b2")
+    (put! new-ones c"c.coil" c"c2")
+    (put! new-ones c"d.coil" c"d2")
+    (put! root c".release" c"0.2")
+    (assert (runtime/make-dir! home))
+    (Trial
+      :base base
+      :root root
+      :home home
+      :widgets (runtime/join home c"widgets")
+      :shipped
+        (runtime/append (runtime/append (runtime/append (ns c"\n")
+                                                        (line c"0.1"
+                                                              old
+                                                              c"a.coil"))
+                                        (line c"0.1" old c"b.coil"))
+                        (line c"0.1" old c"c.coil")))))
+
+(defn update! [(t Trial) (previous (ptr i8))] (-> void)
+  (assert (runtime/update-widgets! (.root t)
+                                   (.home t)
+                                   (.shipped t)
+                                   previous))
+  (do))
+
+(defn aside [(t Trial)] (-> (ptr i8))
+  (let [all (runtime/join (.base t) c"Replaced widgets")
+        found
+          (msg (ptr i8)
+               (runtime/files)
+               (sel c"contentsOfDirectoryAtPath:error:")
+               [(ptr i8) (ptr i8)]
+               all
+               (nil))]
+    (if (or (= (p/cast i64 found) 0)
+            (= (msg u64 found (sel c"count") []) (: 0 u64)))
+        (nil)
+        (runtime/join all
+                      (utf8 (msg (ptr i8) found (sel c"firstObject") []))))))
+
+(defn gone? [(t Trial) (name (ptr i8))] (-> bool)
+  (not (runtime/exists? (runtime/join (.widgets t) name))))
+
+(deftest an-update-replaces-only-widgets-nobody-changed
+  (let [t (trial)]
+    (put! (.widgets t) c"a.coil" c"a1")
+    (put! (.widgets t) c"b.coil" c"b1 and mine")
+    (put! (.widgets t) c"mine.coil" c"mine")
+    ; c was removed.
+    (update! t (ns c"0.1"))
+    (assert (holds? (.widgets t) c"a.coil" c"a2"))
+    (assert (holds? (aside t) c"a.coil" c"a1"))
+    (assert (holds? (.widgets t) c"b.coil" c"b1 and mine"))
+    (assert (not (runtime/exists? (runtime/join (aside t) c"b.coil"))))
+    (assert (gone? t c"c.coil"))
+    (assert (holds? (.widgets t) c"d.coil" c"d2"))
+    (assert (holds? (.widgets t) c"mine.coil" c"mine"))))
+
+(deftest a-first-launch-or-a-missing-folder-gets-every-widget
+  (let [t (trial)]
+    (update! t (nil))
+    (assert (holds? (.widgets t) c"c.coil" c"c2"))
+    (assert (= (p/cast i64 (aside t)) 0))
+    (runtime/remove! (.widgets t))
+    (update! t (ns c"0.1"))
+    (assert (holds? (.widgets t) c"a.coil" c"a2"))
+    (assert (holds? (.widgets t) c"c.coil" c"c2"))))
+
+(deftest a-widget-removed-before-an-unpublished-release-stays-removed
+  (let [t (trial)]
+    (put! (.widgets t) c"a.coil" c"a1")
+    (update! t (ns c"abc1234"))
+    (assert (gone? t c"b.coil"))
+    (assert (holds? (.widgets t) c"d.coil" c"d2"))))
+
+(deftest a-linked-widget-is-the-persons
+  (let [t (trial)
+        real (runtime/join (.base t) c"elsewhere")]
+    (put! real c"a.coil" c"a1")
+    (assert (runtime/make-dir! (.widgets t)))
+    (assert (!= (msg i8
+                     (runtime/files)
+                     (sel c"createSymbolicLinkAtPath:withDestinationPath:error:")
+                     [(ptr i8) (ptr i8) (ptr i8)]
+                     (runtime/join (.widgets t) c"a.coil")
+                     (runtime/join real c"a.coil")
+                     (nil))
+                (: 0 i8)))
+    (update! t (ns c"0.1"))
+    (assert (holds? real c"a.coil" c"a1"))
+    (assert (holds? (.widgets t) c"a.coil" c"a1"))))
+
+(deftest a-second-update-in-a-day-keeps-both-copies
+  (let [t (trial)
+        all (runtime/join (.base t) c"Replaced widgets")]
+    (put! (.widgets t) c"a.coil" c"a1")
+    (update! t (ns c"0.1"))
+    (put! (.widgets t) c"a.coil" c"a1")
+    (update! t (ns c"0.1"))
+    (assert (= (msg u64
+                    (msg (ptr i8)
+                         (runtime/files)
+                         (sel c"contentsOfDirectoryAtPath:error:")
+                         [(ptr i8) (ptr i8)]
+                         all
+                         (nil))
+                    (sel c"count")
+                    [])
+               (: 2 u64)))))
+
+(deftest a-changed-widget-that-fails-is-offered-the-new-one-once
+  (let [t (trial)
+        name (ns c"b")]
+    (put! (.widgets t) c"b.coil" c"b1 and mine")
+    (put! (.widgets t) c"b-0-2.coil" c"also mine")
+    (put! (.widgets t) c"mine.coil" c"mine")
+    (update! t (ns c"0.1"))
+    (let [said (runtime/kept-notice! (.root t) (.home t) name)]
+      (assert (runtime/has? said (ns c"open the widget b-0-2-2.")))
+      (assert (holds? (.widgets t) c"b-0-2.coil" c"also mine"))
+      (assert (holds? (.widgets t) c"b-0-2-2.coil" c"b2"))
+      (assert (holds? (.widgets t) c"b.coil" c"b1 and mine"))
+      (assert (runtime/same-text? said
+                                  (runtime/kept-notice! (.root t)
+                                                        (.home t)
+                                                        name))))
+    ; Removed, it isn't made again.
+    (runtime/remove! (runtime/join (.widgets t) c"b-0-2-2.coil"))
+    (let [said (runtime/kept-notice! (.root t) (.home t) name)]
+      (assert (not (runtime/has? said (ns c"open the widget")))))
+    (assert (gone? t c"b-0-2-2.coil"))
+    ; Edited since, or never a release's: the compiler's own words are enough.
+    (put! (.widgets t) c"b.coil" c"b edited again")
+    (assert (= (p/cast i64 (runtime/kept-notice! (.root t) (.home t) name))
+               0))
+    (assert (= (p/cast i64
+                       (runtime/kept-notice! (.root t) (.home t) (ns c"mine")))
+               0))))

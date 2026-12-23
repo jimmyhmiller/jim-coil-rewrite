@@ -18,6 +18,8 @@ with neither (see src/runtime.coil):
                                build/widget-cache (widgets built ahead of time)
                                and Ghostty's resources: copied to Application
                                Support on first launch, where Jim works
+  Contents/Resources/shipped-widgets
+                               hashes of the widgets every release shipped
   Contents/Resources/coil/     lib/coil, the standard library of the toolchain
                                that built Jim, which widget sessions compile
                                against
@@ -29,6 +31,7 @@ the commit's short hash. Sign with JIM_RELEASE_SIGN_IDENTITY (default: ad hoc).
 """
 from pathlib import Path
 import argparse
+import hashlib
 import os
 import plistlib
 import shutil
@@ -66,6 +69,35 @@ def run(*cmd, **kw):
 
 def output(*cmd):
     return subprocess.check_output(cmd, text=True, cwd=ROOT).strip()
+
+
+# What a release's .release says, where it isn't the version in its tag.
+STAMPS = {'0.1.0': 'fe9315d'}
+
+
+def shipped_widgets(version):
+    """A line "RELEASE FILE SHA256" for every widget file of every published release,
+    from its tag, and of this one, from the tree. With it an update can tell a widget
+    nobody has edited, which it replaces, from a person's (src/runtime.coil)."""
+    tags = output('git', 'tag', '--list', 'v*', '--sort=version:refname').split()
+    if 'v0.1.7' not in tags:
+        raise SystemExit("This clone lacks the earlier releases' tags; run git fetch --tags.")
+    lines = []
+
+    def add(stamp, name, data):
+        if any(c.isspace() for c in stamp + name):
+            raise SystemExit('A release or widget file name may not have spaces: ' + stamp + ' ' + name)
+        lines.append(' '.join([stamp, name, hashlib.sha256(data).hexdigest()]) + '\n')
+
+    for tag in tags:
+        if tag[1:] == version:
+            continue
+        for path in output('git', 'ls-tree', '--name-only', tag, 'widgets/').splitlines():
+            add(STAMPS.get(tag[1:], tag[1:]), Path(path).name,
+                subprocess.check_output(['git', 'show', tag + ':' + path], cwd=ROOT))
+    for path in sorted((ROOT / 'widgets').iterdir()):
+        add(version, path.name, path.read_bytes())
+    return ''.join(lines)
 
 
 def code(path):
@@ -157,6 +189,7 @@ def main():
     root.mkdir(parents=True)
     (root / 'Coil.toml').write_text(RUNTIME_MANIFEST)
     (root / '.release').write_text(version)
+    (contents / 'Resources/shipped-widgets').write_text(shipped_widgets(version))
     for name in ['src', 'widgets', 'config']:
         # config/*.local is this machine's own, and git ignores it.
         shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns('*.local'))
