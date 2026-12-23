@@ -41,6 +41,9 @@
 
 (extern write :cc (cc/NativeCc::C) [i32 (ptr i8) u64] (-> i64))
 
+;;; A failed test ends the process without writing out what printf holds.
+(extern fflush :cc (cc/NativeCc::C) [(ptr i8)] (-> i32))
+
 (extern fcntl :cc (cc/NativeCc::C) [i32 i32 ...] (-> i32))
 
 (const F-SETFL 4)
@@ -68,12 +71,15 @@
      (<< (p/cast u32 (load (index bytes (+ at 2)))) 8)
      (p/cast u32 (load (index bytes (+ at 3))))))
 
+;;; Everything the last surface has sent the session, raw.
+(defn seen [] (-> (ptr u8))
+  (p/cast (ptr u8) (p/alloc-static (array u8 4096))))
+
 ;;; The input frames' bytes the surface has sent the session so far, once there are
 ;;; WANT of them or twenty seconds pass.
 (defn received [(r (ptr Rig)) (want i64)] (-> (ptr i8))
   (let [(mut tries) 0
-        (mut buffer) (zeroed (array u8 4096))
-        bytes (p/cast (ptr u8) (mut buffer))
+        bytes (seen)
         out (new c"NSMutableData")]
     (loop (let [n
                   (read (.peer r)
@@ -114,11 +120,24 @@
     (loop (if (> (+ (load at) 12) have)
               (break)
               (let [length (p/cast i64 (u32-at bytes (+ (load at) 8)))]
-                (when (= (u32-at bytes (+ (load at) 4)) INPUT-FRAME)
-                  (set! total (+ (load total) length))
-                  0)
-                (set! at (+ (load at) 12 length)))))
+                ; A frame's header and bytes are sent apart, so its header can be here
+                ; before the rest.
+                (if (> (+ (load at) 12 length) have)
+                    (break)
+                    (do
+                      (when (= (u32-at bytes (+ (load at) 4)) INPUT-FRAME)
+                        (set! total (+ (load total) length))
+                        0)
+                      (set! at (+ (load at) 12 length)))))))
     (load total)))
+
+(deftest input-counts-once-its-bytes-are-here
+  (let [(mut frame) (zeroed (array u8 13))
+        bytes (p/cast (ptr u8) (mut frame))]
+    (set! (index bytes 7) (: 2 u8))
+    (set! (index bytes 11) (: 1 u8))
+    (assert (= (input-length bytes 12) 0))
+    (assert (= (input-length bytes 13) 1))))
 
 (defn rig [] (-> Rig)
   (let [app
@@ -252,4 +271,13 @@
     (type! r (: 0 u64) (ns c"1") KEY-1)
     (type! r (: 0 u64) (ns c"\r") KEY-RETURN)
     (let [got (received (mut r) 5)]
+      (when (not (same? got c"aA!1\r"))
+        (printf c"the program was sent %s, from %lld bytes of frames\n"
+                (utf8 (msg (ptr i8) got (sel c"debugDescription") []))
+                (.have r))
+        (for [i (range 0 (.have r))]
+          (printf c"%02x " (p/cast i64 (load (index (seen) i)))))
+        (printf c"\n")
+        (fflush (nil))
+        0)
       (assert (same? got c"aA!1\r")))))
