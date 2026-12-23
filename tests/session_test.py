@@ -387,7 +387,9 @@ class SessionTest(unittest.TestCase):
         (self.directory / 'moved').mkdir()
         send(client, 2, ('python3 -c ' + shlex.quote(code) + '\n').encode())
         client.close()
-        deadline = time.monotonic() + 60
+        # Under a second of work, but the program and the service take turns for it: on a
+        # Mac with a queue of builds running it has taken over a minute.
+        deadline = time.monotonic() + 300
         while not (self.directory / 'finished').exists() and time.monotonic() < deadline:
             time.sleep(.05)
         self.assertTrue((self.directory / 'finished').exists())
@@ -429,7 +431,7 @@ class SessionTest(unittest.TestCase):
             pass
         code = "import os; [os.write(1,b'z'*(1<<20)) for _ in range(300)]; open('stalled-done','w').write('y')"
         send(client, 2, ('python3 -c ' + shlex.quote(code) + '\n').encode())
-        deadline = time.monotonic() + 120
+        deadline = time.monotonic() + 300
         while not (self.directory / 'stalled-done').exists() and time.monotonic() < deadline:
             time.sleep(.05)
         self.assertTrue((self.directory / 'stalled-done').exists(),

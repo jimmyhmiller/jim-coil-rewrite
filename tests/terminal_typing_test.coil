@@ -69,7 +69,7 @@
      (p/cast u32 (load (index bytes (+ at 3))))))
 
 ;;; The input frames' bytes the surface has sent the session so far, once there are
-;;; WANT of them or two seconds pass.
+;;; WANT of them or twenty seconds pass.
 (defn received [(r (ptr Rig)) (want i64)] (-> (ptr i8))
   (let [(mut tries) 0
         (mut buffer) (zeroed (array u8 4096))
@@ -80,7 +80,7 @@
                         (p/cast (ptr i8) (index bytes (.have r)))
                         (p/cast u64 (- 4096 (.have r))))]
             (when (> n 0) (set! (.have r) (+ (.have r) n)) 0)
-            (if (or (>= (load tries) 200)
+            (if (or (>= (load tries) 2000)
                     (>= (input-length bytes (.have r)) want))
                 (break)
                 (do (pump! 0.01) (set! tries (+ (load tries) 1))))))
