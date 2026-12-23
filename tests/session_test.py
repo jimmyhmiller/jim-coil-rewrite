@@ -51,9 +51,18 @@ class SessionTest(unittest.TestCase):
             time.sleep(.01)
 
     def connect(self):
-        sock = socket.socket(socket.AF_UNIX)
-        sock.settimeout(5)
-        sock.connect(self.path)
+        # The service's socket has a path a moment before it listens.
+        for _ in range(500):
+            sock = socket.socket(socket.AF_UNIX)
+            sock.settimeout(5)
+            try:
+                sock.connect(self.path)
+                break
+            except ConnectionRefusedError:
+                sock.close()
+                time.sleep(.01)
+        else:
+            self.fail('the service never listened')
         self.clients.append(sock)
         return sock
 
@@ -134,6 +143,8 @@ class SessionTest(unittest.TestCase):
 
     def test_events_name_who_signalled_the_service(self):
         pid = self.service_pid(self.path)
+        # It watches signals once it serves clients, a moment after its socket appears.
+        self.attach()
         os.kill(pid, signal.SIGTERM)
         self.wait_gone(pid)
         Path(self.path).unlink(missing_ok=True)
