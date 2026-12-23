@@ -55,11 +55,14 @@ The release never writes into its bundle. On first launch, and whenever the
 release changes, it copies its root to
 `~/Library/Application Support/JimCoil/root` and works there
 (`src/runtime.coil`). Widgets and `config/` in that copy are yours to edit.
-A newer release adds the `config/` files it lacks, and updates a widget only while it is
-still exactly what a release shipped, first copying it to a dated folder in
-`~/Library/Application Support/JimCoil/Replaced widgets`. A widget you changed is left
-alone. If it doesn't compile with the new release, its pane says so and the new version is
-put beside it, as `counter-0-1-8` for `counter`. A widget you removed stays removed. Move either folder away and the next launch
+A newer release replaces one of those files only while it is still exactly what a release
+shipped, first copying it to a dated folder in
+`~/Library/Application Support/JimCoil/Replaced files`. A file you changed is left alone,
+and one you removed stays removed. When a widget of yours doesn't compile with the new
+release, its pane says so, with what changed for widgets (`docs/widget-changes`, a line per
+release that breaks them). If you had changed one of Jim's, the new version is put beside
+it, as `counter-0-1-8` for `counter`. `release.py` knows what each release shipped from its
+tags, and stops if the clone lacks one. Move either folder away and the next launch
 makes it again with the release's own files. Layouts and terminal sessions
 are shared with the development app. The release has its own bundle
 identifier, so macOS asks for its permissions separately. It is signed ad hoc

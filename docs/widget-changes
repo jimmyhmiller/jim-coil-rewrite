@@ -1,0 +1,1 @@
+0.1.8 New in 0.1.8: a loop over numbers is written (for [i (range 0 n)] ...), widget text is a String instead of a (slice u8), and C functions are declared with cc/NativeCc::C instead of cc/C.

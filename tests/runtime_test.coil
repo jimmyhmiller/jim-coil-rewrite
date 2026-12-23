@@ -13,14 +13,33 @@
   (let [found (runtime/read-text (runtime/join dir name))]
     (and (!= (p/cast i64 found) 0) (runtime/same-text? found (ns text)))))
 
-;;; "RELEASE FILE SHA256" for the file NAME in DIR.
-(defn line [(release (ptr i8)) (dir (ptr i8)) (name (ptr i8))]
+;;; "RELEASE FOLDER/NAME SHA256" for the file NAME in DIR.
+(defn line [(release (ptr i8))
+            (folder (ptr i8))
+            (dir (ptr i8))
+            (name (ptr i8))]
   (-> (ptr i8))
   (runtime/append (runtime/append (ns release)
-                                  (runtime/listing (ns name)
+                                  (runtime/listing (runtime/join (ns folder)
+                                                                 name)
                                                    (runtime/digest (runtime/join dir
                                                                                  name))))
                   (ns c"\n")))
+
+(defn all-of [(a (ptr i8))
+              (b (ptr i8))
+              (c (ptr i8))
+              (d (ptr i8))
+              (e (ptr i8))
+              (f (ptr i8))
+              (g (ptr i8))] (-> (ptr i8))
+  (runtime/append a
+                  (runtime/append b
+                                  (runtime/append c
+                                                  (runtime/append d
+                                                                  (runtime/append e
+                                                                                  (runtime/append f
+                                                                                                  g)))))))
 
 (defstruct Trial
   [(base (ptr i8))
@@ -29,7 +48,8 @@
    (widgets (ptr i8))
    (shipped (ptr i8))])
 
-;;; Release 0.2 ships a, b, c and d; 0.1 shipped older a, b and c; e is new to neither.
+;;; Release 0.2 ships the widgets a, b, c and d and the configuration k and n; 0.1
+;;; shipped older a, b, c and k.
 (defn trial [] (-> Trial)
   (let [base
           (runtime/join (msg (ptr i8)
@@ -47,10 +67,15 @@
         old (runtime/join base c"old")
         root (runtime/join base c"root")
         new-ones (runtime/join root c"widgets")
-        home (runtime/join base c"home")]
+        settings (runtime/join root c"config")
+        home (runtime/join base c"home")
+        w c"widgets"]
     (put! old c"a.coil" c"a1")
     (put! old c"b.coil" c"b1")
     (put! old c"c.coil" c"c1")
+    (put! old c"k" c"k1")
+    (put! settings c"k" c"k2")
+    (put! settings c"n" c"n2")
     (put! new-ones c"a.coil" c"a2")
     (put! new-ones c"b.coil" c"b2")
     (put! new-ones c"c.coil" c"c2")
@@ -63,22 +88,27 @@
       :home home
       :widgets (runtime/join home c"widgets")
       :shipped
-        (runtime/append (runtime/append (runtime/append (ns c"\n")
-                                                        (line c"0.1"
-                                                              old
-                                                              c"a.coil"))
-                                        (line c"0.1" old c"b.coil"))
-                        (line c"0.1" old c"c.coil")))))
+        (all-of (ns c"\n")
+                (line c"0.1" w old c"a.coil")
+                (line c"0.1" w old c"b.coil")
+                (line c"0.1" w old c"c.coil")
+                (line c"0.1" c"config" old c"k")
+                (line c"0.2" w new-ones c"a.coil")
+                (line c"0.2" c"config" settings c"k")))))
 
 (defn update! [(t Trial) (previous (ptr i8))] (-> void)
-  (assert (runtime/update-widgets! (.root t)
-                                   (.home t)
-                                   (.shipped t)
-                                   previous))
+  (assert (runtime/update-files! (.root t) (.home t) (.shipped t) previous))
   (do))
 
+(defn notice [(t Trial) (name (ptr i8))] (-> (ptr i8))
+  (runtime/kept-notice! (.root t)
+                        (.home t)
+                        (.shipped t)
+                        (ns c"0.1 Old news.\n0.2 Loops changed.\n0.3 Not yet.\n")
+                        name))
+
 (defn aside [(t Trial)] (-> (ptr i8))
-  (let [all (runtime/join (.base t) c"Replaced widgets")
+  (let [all (runtime/join (.base t) c"Replaced files")
         found
           (msg (ptr i8)
                (runtime/files)
@@ -103,9 +133,11 @@
     ; c was removed.
     (update! t (ns c"0.1"))
     (assert (holds? (.widgets t) c"a.coil" c"a2"))
-    (assert (holds? (aside t) c"a.coil" c"a1"))
+    (assert (holds? (runtime/join (aside t) c"widgets") c"a.coil" c"a1"))
     (assert (holds? (.widgets t) c"b.coil" c"b1 and mine"))
-    (assert (not (runtime/exists? (runtime/join (aside t) c"b.coil"))))
+    (assert (not (runtime/exists? (runtime/join (runtime/join (aside t)
+                                                              c"widgets")
+                                                c"b.coil"))))
     (assert (gone? t c"c.coil"))
     (assert (holds? (.widgets t) c"d.coil" c"d2"))
     (assert (holds? (.widgets t) c"mine.coil" c"mine"))))
@@ -146,7 +178,7 @@
 
 (deftest a-second-update-in-a-day-keeps-both-copies
   (let [t (trial)
-        all (runtime/join (.base t) c"Replaced widgets")]
+        all (runtime/join (.base t) c"Replaced files")]
     (put! (.widgets t) c"a.coil" c"a1")
     (update! t (ns c"0.1"))
     (put! (.widgets t) c"a.coil" c"a1")
@@ -169,24 +201,60 @@
     (put! (.widgets t) c"b-0-2.coil" c"also mine")
     (put! (.widgets t) c"mine.coil" c"mine")
     (update! t (ns c"0.1"))
-    (let [said (runtime/kept-notice! (.root t) (.home t) name)]
+    (let [said (notice t name)]
       (assert (runtime/has? said (ns c"open the widget b-0-2-2.")))
       (assert (holds? (.widgets t) c"b-0-2.coil" c"also mine"))
       (assert (holds? (.widgets t) c"b-0-2-2.coil" c"b2"))
       (assert (holds? (.widgets t) c"b.coil" c"b1 and mine"))
       (assert (runtime/same-text? said
-                                  (runtime/kept-notice! (.root t)
-                                                        (.home t)
-                                                        name))))
+                                  (notice t name))))
     ; Removed, it isn't made again.
     (runtime/remove! (runtime/join (.widgets t) c"b-0-2-2.coil"))
-    (let [said (runtime/kept-notice! (.root t) (.home t) name)]
+    (let [said (notice t name)]
       (assert (not (runtime/has? said (ns c"open the widget")))))
     (assert (gone? t c"b-0-2-2.coil"))
-    ; Edited since, or never a release's: the compiler's own words are enough.
+    ; Edited since: the compiler's own words are enough.
     (put! (.widgets t) c"b.coil" c"b edited again")
-    (assert (= (p/cast i64 (runtime/kept-notice! (.root t) (.home t) name))
-               0))
-    (assert (= (p/cast i64
-                       (runtime/kept-notice! (.root t) (.home t) (ns c"mine")))
-               0))))
+    (assert (= (p/cast i64 (notice t name)) 0))))
+
+(deftest configuration-follows-the-same-rule
+  (let [t (trial)
+        config (runtime/join (.home t) c"config")]
+    ; Untouched, and with a file of the person's own.
+    (put! config c"k" c"k1")
+    (put! config c"k.local" c"local")
+    (update! t (ns c"0.1"))
+    (assert (holds? config c"k" c"k2"))
+    (assert (holds? (runtime/join (aside t) c"config") c"k" c"k1"))
+    (assert (holds? config c"n" c"n2"))
+    (assert (holds? config c"k.local" c"local"))
+    ; Changed.
+    (put! config c"k" c"k1 and mine")
+    (update! t (ns c"0.1"))
+    (assert (holds? config c"k" c"k1 and mine"))
+    ; Removed.
+    (runtime/remove! (runtime/join config c"k"))
+    (update! t (ns c"0.1"))
+    (assert (not (runtime/exists? (runtime/join config c"k"))))))
+
+(deftest a-persons-own-widget-that-fails-says-what-changed
+  (let [t (trial)
+        mine (ns c"mine")]
+    (put! (.widgets t) c"mine.coil" c"mine")
+    (update! t (ns c"0.1"))
+    (let [said (notice t mine)]
+      (assert (runtime/has? said
+                            (ns c"Your mine widget is from before Jim 0.2")))
+      (assert (runtime/has? said (ns c" Loops changed. Jim 0.1 is still at ")))
+      (assert (not (runtime/has? said (ns c"Old news"))))
+      (assert (not (runtime/has? said (ns c"Not yet"))))
+      (assert (not (runtime/has? said (ns c"open the widget")))))
+    (assert (holds? (.widgets t) c"mine.coil" c"mine"))
+    ; From a release nobody published, what changed isn't known, so isn't said.
+    (update! t (ns c"abc1234"))
+    (assert (not (runtime/has? (notice t mine) (ns c"Loops changed"))))
+    ; Written since the update, it isn't from before.
+    (put! (.widgets t) c"later.coil" c"later")
+    (update! t (ns c"0.2"))
+    (assert (= (p/cast i64 (notice t (ns c"later"))) 0))
+    (assert (!= (p/cast i64 (notice t mine)) 0))))
