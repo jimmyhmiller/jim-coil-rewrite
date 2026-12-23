@@ -192,6 +192,10 @@ def main():
         else:
             raise SystemExit('The toolchain has no ' + str(source))
 
+    # Built with `jit = "native"`, Jim needs no LLVM, which would add 170 MB.
+    llvm = [d for d in dependencies(app_binary) if 'LLVM' in d]
+    if llvm:
+        raise SystemExit('The app links ' + ', '.join(llvm) + '; it must be built with --jit=native.')
     libraries = bundle_libraries([app_binary], contents / 'Frameworks')
     if libraries:
         add_rpath(app_binary, '@executable_path/../Frameworks')

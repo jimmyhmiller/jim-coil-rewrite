@@ -10,7 +10,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / 'build/JimCoil.app'
 (APP / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
-subprocess.run(['coil', 'build', '-o', 'build/jim-next'], cwd=ROOT, check=True)  # also builds build/jim-session and build/bin/jimc
+# --jit=native repeats Coil.toml's `jit`, which coil 451caf843 ignores, linking LLVM.
+subprocess.run(['coil', 'build', '--jit=native', '-o', 'build/jim-next'], cwd=ROOT, check=True)  # also builds build/jim-session and build/bin/jimc
 # Widgets built ahead of time, so Jim loads them at launch instead of compiling them.
 subprocess.run([sys.executable, 'scripts/widget_cache.py'], cwd=ROOT, check=True)
 # Rename a completed executable atomically; never truncate a running image.
