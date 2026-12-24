@@ -93,10 +93,10 @@
   (let [at (flag-at line name)]
     (if (>= at 0) (.value (get (.flags line) at)) "")))
 
-(defn word [(line (ptr Parsed)) (i i64)] (-> (slice u8))
+(defn word [(line (ptr Parsed)) (i i64)] (-> String)
   (if (< i (len (.words line)))
-      (cast (slice u8) (get (.words line) i))
-      (cast (slice u8) "")))
+      (get (.words line) i)
+      ""))
 
 (defn word-count [(line (ptr Parsed))] (-> i64)
   (len (.words line)))

@@ -220,7 +220,7 @@
 
 ;;; The repository the command names with --repo, or the one holding this directory.
 ;;; "" after setting the reply's error.
-(defn resolve-repo [(line (ptr Parsed)) (r (ptr Reply))] (-> (slice u8))
+(defn resolve-repo [(line (ptr Parsed)) (r (ptr Reply))] (-> String)
   (let [start
           (if (flag? line "--repo")
               (flag-value line "--repo")
@@ -229,7 +229,7 @@
     (when (= (len root) 0)
       (fail! r (join3 "not inside a git repository: " start ""))
       0)
-    (cast (slice u8) root)))
+    root))
 
 ;;; FNV-1a, 64 bits: a repository's stable key, from its canonical root.
 (defn fnv1a [(s String)] (-> i64)

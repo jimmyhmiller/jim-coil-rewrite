@@ -75,7 +75,7 @@ SPEC is what the palette's Diff: Open diff wall takes:
 The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
 ")
 
-(defn usage-failure [(problem (slice u8)) (detail (slice u8))] (-> i64)
+(defn usage-failure [(problem String) (detail String)] (-> i64)
   (print! (: 2 i32) "jimc: ")
   (print! (: 2 i32) problem)
   (print! (: 2 i32) detail)
@@ -83,7 +83,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
   (print! (: 2 i32) USAGE)
   USAGE-EXIT)
 
-(defn begin! [(out (ptr (ArrayList u8))) (action (slice u8))] (-> void)
+(defn begin! [(out (ptr (ArrayList u8))) (action String)] (-> void)
   (wire/open-object! out "")
   (wire/field-string! out "action" action))
 

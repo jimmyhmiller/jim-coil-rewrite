@@ -238,10 +238,10 @@ holding this directory. F is relative to the repository's root.
     (cast String (into-slice (mut out)))))
 
 ;;; Replace ROOT's store with STORE: written beside it, then renamed over it.
-(defn save! [(root (slice u8)) (store (ptr Store)) (r (ptr Reply))] (-> bool)
+(defn save! [(root String) (store (ptr Store)) (r (ptr Reply))] (-> bool)
   (if (not (ensure-dir!))
       (do (fail! r (join3 "could not make " (reviews-dir) "")) false)
-      (let [path (store-path (cast String root))
+      (let [path (store-path root)
             partial (join3 path ".tmp" "")]
         (match (fs/write-file (heap) partial (store-json store))
           (Err [_] (do (fail! r (join3 "could not write " partial "")) false))
@@ -379,7 +379,7 @@ holding this directory. F is relative to the repository's root.
           (wire/close-array! out))
         (let [root (resolve-repo line r)]
           (when (not (failed? r))
-            (let [loaded (load-store (cast String root) r)
+            (let [loaded (load-store root r)
                   (mut store) (.store loaded)]
               (when (.ok loaded)
                 (wire/open-array! out "threads")
@@ -415,7 +415,7 @@ holding this directory. F is relative to the repository's root.
   (let [root (resolve-repo line r)
         id (thread-id line r)]
     (when (not (failed? r))
-      (let [loaded (load-store (cast String root) r)
+      (let [loaded (load-store root r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           (let [at (thread-index (mut store) id r)]
@@ -446,13 +446,12 @@ holding this directory. F is relative to the repository's root.
               (do (fail! r "--body is required") ""))
         who (author line r)]
     (when (not (failed? r))
-      (let [loaded (load-store (cast String root) r)
+      (let [loaded (load-store root r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           ;; The file as it is now gives the anchor its context. A file that isn't
           ;; there gives none.
-          (let [(mut lines)
-                  (text-lines (read-or-empty (join3 (cast String root) "/" file)))
+          (let [(mut lines) (text-lines (read-or-empty (join3 root "/" file)))
                 at (if (> number 0) (- number 1) 0)
                 (mut before) (ArrayList::new [(slice u8)] (heap))
                 (mut after) (ArrayList::new [(slice u8)] (heap))
@@ -468,7 +467,7 @@ holding this directory. F is relative to the repository's root.
             (push! (mut (.threads store))
                    (Thread
                      :id id
-                     :repo (canonical (cast String root))
+                     :repo (canonical root)
                      :base-ref
                        (if (flag? line "--base-ref")
                            (flag-value line "--base-ref")
@@ -501,7 +500,7 @@ holding this directory. F is relative to the repository's root.
               (do (fail! r "--body is required") ""))
         who (author line r)]
     (when (not (failed? r))
-      (let [loaded (load-store (cast String root) r)
+      (let [loaded (load-store root r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           (let [at (thread-index (mut store) id r)]
@@ -532,7 +531,7 @@ holding this directory. F is relative to the repository's root.
         id (thread-id line r)
         reopen (flag? line "--reopen")]
     (when (not (failed? r))
-      (let [loaded (load-store (cast String root) r)
+      (let [loaded (load-store root r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           (let [at (thread-index (mut store) id r)]
@@ -608,14 +607,14 @@ holding this directory. F is relative to the repository's root.
 (defn reanchor! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
   (let [root (resolve-repo line r)]
     (when (not (failed? r))
-      (let [loaded (load-store (cast String root) r)
+      (let [loaded (load-store root r)
             (mut store) (.store loaded)]
         (when (.ok loaded)
           (let [(mut stale) 0]
             (for [i (range 0 (len (.threads store)))]
               (let [t (elem (field store threads) i)
                     (mut lines)
-                      (text-lines (read-or-empty (join3 (cast String root)
+                      (text-lines (read-or-empty (join3 root
                                                         "/"
                                                         (.file t))))]
                 (reanchor-thread! t (mut lines))
@@ -632,12 +631,12 @@ holding this directory. F is relative to the repository's root.
   (print! (: 2 i32) USAGE)
   2)
 
-(defn run! [(verb (slice u8))] (-> i64)
-  (if (or (= (cast String verb) "")
-          (= (cast String verb) "help")
-          (= (cast String verb) "--help")
-          (= (cast String verb) "-h"))
-      (if (= (cast String verb) "") (usage!) (do (print! (: 1 i32) USAGE) 0))
+(defn run! [(verb String)] (-> i64)
+  (if (or (= verb "")
+          (= verb "help")
+          (= verb "--help")
+          (= verb "-h"))
+      (if (= verb "") (usage!) (do (print! (: 1 i32) USAGE) 0))
       (let [(mut line)
               (parse-from 3
                           "--repo --status --file --id --line --body --base-ref --author"
@@ -650,17 +649,17 @@ holding this directory. F is relative to the repository's root.
           (> (word-count l) 0)
           (fail! reply
                  (join3 "review "
-                        (cast String verb)
+                        verb
                         " takes no words, only flags: see jimc review help"))
-          (= (cast String verb) "list") (list! l reply)
-          (= (cast String verb) "show") (show! l reply)
-          (= (cast String verb) "add") (add! l reply)
-          (= (cast String verb) "reply") (reply! l reply)
-          (= (cast String verb) "resolve") (resolve! l reply)
-          (= (cast String verb) "reanchor") (reanchor! l reply)
+          (= verb "list") (list! l reply)
+          (= verb "show") (show! l reply)
+          (= verb "add") (add! l reply)
+          (= verb "reply") (reply! l reply)
+          (= verb "resolve") (resolve! l reply)
+          (= verb "reanchor") (reanchor! l reply)
           :else
           (fail! reply
                  (join3 "unknown subcommand '"
-                        (cast String verb)
+                        verb
                         "' (see jimc review help)")))
         (finish! reply))))

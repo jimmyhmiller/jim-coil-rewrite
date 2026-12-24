@@ -263,8 +263,8 @@ P defaults to the repository holding this directory.
 
 (defn worktrees! [(line (ptr Parsed)) (r (ptr Reply))] (-> void)
   (let [root (resolve-repo line r)]
-    (when (and (not (failed? r)) (work-tree? (cast String root) r))
-      (let [(mut trees) (worktrees (canonical (cast String root)))]
+    (when (and (not (failed? r)) (work-tree? root r))
+      (let [(mut trees) (worktrees (canonical root))]
         (worktrees-json! (field r out) (mut trees))
         0))
     (do)))
@@ -273,7 +273,7 @@ P defaults to the repository holding this directory.
   (let [root (resolve-repo line r)]
     (when (not (failed? r))
       (let [ran
-              (git (cast String root)
+              (git root
                    true
                    ["for-each-ref"
                     "refs/heads"
@@ -341,7 +341,7 @@ P defaults to the repository holding this directory.
         (when (flag? line "--path")
           (push! (mut args) "--")
           (push! (mut args) (flag-value line "--path")))
-        (let [ran (git (cast String root) true (slice args))]
+        (let [ran (git root true (slice args))]
           (if (not (.ok ran))
               (fail! r (.err ran))
               (do
@@ -758,12 +758,12 @@ P defaults to the repository holding this directory.
     (when (not (failed? r))
       (let [(mut set)
               (cond
-                (= mode "working") (working-diff (cast String root))
-                (= mode "staged") (staged-diff (cast String root))
-                (= mode "unstaged") (unstaged-diff (cast String root))
+                (= mode "working") (working-diff root)
+                (= mode "staged") (staged-diff root)
+                (= mode "unstaged") (unstaged-diff root)
                 (= mode "range")
                 (if (flag? line "--base")
-                    (range-diff (cast String root)
+                    (range-diff root
                                 (flag-value line "--base")
                                 (if (flag? line "--head")
                                     (flag-value line "--head")
@@ -790,9 +790,9 @@ P defaults to the repository holding this directory.
 
 ;;; Run a git command that changes the repository, failing the reply with what git
 ;;; said if it fails.
-(defn change! [(root (slice u8)) (r (ptr Reply)) (args (slice String))]
+(defn change! [(root String) (r (ptr Reply)) (args (slice String))]
   (-> bool)
-  (let [ran (git (cast String root) false args)]
+  (let [ran (git root false args)]
     (when (not (.ok ran)) (fail! r (.err ran)) 0)
     (.ok ran)))
 
@@ -957,8 +957,8 @@ P defaults to the repository holding this directory.
     (when (not (failed? r))
       (let [(mut set)
               (if stage
-                  (unstaged-diff (cast String root))
-                  (staged-diff (cast String root)))
+                  (unstaged-diff root)
+                  (staged-diff root))
             (mut at) -1]
         (for [i (range 0 (len (.files set)))]
           (when (= (.path (get (.files set) i)) file) (set! at i)))
@@ -997,7 +997,7 @@ P defaults to the repository holding this directory.
         0))
     (do)))
 
-(defn apply-hunk! [(root (slice u8))
+(defn apply-hunk! [(root String)
                    (r (ptr Reply))
                    (f (ptr FileDiff))
                    (h td/Hunk)
@@ -1029,7 +1029,7 @@ P defaults to the repository holding this directory.
                      (push! (mut check) "--check")
                      (push! (mut check) patch-path)
                      (push! (mut args) patch-path)
-                     (let [checked (git (cast String root) false (slice check))]
+                     (let [checked (git root false (slice check))]
                        (cond
                          (not (.ok checked))
                          (do
@@ -1054,12 +1054,12 @@ P defaults to the repository holding this directory.
   2)
 
 ;;; `jimc git VERB …`: the flags each verb takes, then the verb.
-(defn run! [(verb (slice u8))] (-> i64)
-  (if (or (= (cast String verb) "")
-          (= (cast String verb) "help")
-          (= (cast String verb) "--help")
-          (= (cast String verb) "-h"))
-      (if (= (cast String verb) "") (usage!) (do (print! (: 1 i32) USAGE) 0))
+(defn run! [(verb String)] (-> i64)
+  (if (or (= verb "")
+          (= verb "help")
+          (= verb "--help")
+          (= verb "-h"))
+      (if (= verb "") (usage!) (do (print! (: 1 i32) USAGE) 0))
       (let [(mut line)
               (parse-from 3
                           "--repo --limit --path --mode --base --head --ref --name --from --remote --file --hunk-header"
@@ -1072,25 +1072,25 @@ P defaults to the repository holding this directory.
           (> (word-count l) 0)
           (fail! reply
                  (join3 "git "
-                        (cast String verb)
+                        verb
                         " takes no words, only flags: see jimc git help"))
-          (= (cast String verb) "status") (status! l reply)
-          (= (cast String verb) "branches") (branches! l reply)
-          (= (cast String verb) "worktrees") (worktrees! l reply)
-          (= (cast String verb) "log") (log! l reply)
-          (= (cast String verb) "diff") (diff! l reply)
-          (= (cast String verb) "checkout") (checkout! l reply)
-          (= (cast String verb) "branch-new") (branch-new! l reply)
-          (= (cast String verb) "worktree-add") (worktree-add! l reply)
-          (= (cast String verb) "worktree-rm") (worktree-rm! l reply)
-          (= (cast String verb) "fetch") (fetch! l reply)
-          (= (cast String verb) "stage-hunk") (hunk! l reply true)
-          (= (cast String verb) "unstage-hunk") (hunk! l reply false)
-          (= (cast String verb) "stage-file") (whole-file! l reply true)
-          (= (cast String verb) "unstage-file") (whole-file! l reply false)
+          (= verb "status") (status! l reply)
+          (= verb "branches") (branches! l reply)
+          (= verb "worktrees") (worktrees! l reply)
+          (= verb "log") (log! l reply)
+          (= verb "diff") (diff! l reply)
+          (= verb "checkout") (checkout! l reply)
+          (= verb "branch-new") (branch-new! l reply)
+          (= verb "worktree-add") (worktree-add! l reply)
+          (= verb "worktree-rm") (worktree-rm! l reply)
+          (= verb "fetch") (fetch! l reply)
+          (= verb "stage-hunk") (hunk! l reply true)
+          (= verb "unstage-hunk") (hunk! l reply false)
+          (= verb "stage-file") (whole-file! l reply true)
+          (= verb "unstage-file") (whole-file! l reply false)
           :else
           (fail! reply
                  (join3 "unknown subcommand '"
-                        (cast String verb)
+                        verb
                         "' (see jimc git help)")))
         (finish! reply))))
