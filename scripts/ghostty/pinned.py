@@ -136,8 +136,10 @@ def build():
         raise SystemExit('Expected exactly one native GhosttyKit library.')
     (DEST / 'lib').mkdir(parents=True, exist_ok=True)
     shutil.copy2(artifacts[0], LIBRARIES['internal'])
+    # Without its xcframework, which adds iOS builds Jim has no use for and Xcode
+    # 27.2 cannot compile.
     run([zig(), 'build', '-Dversion-string=' + version(src),
-         '-Demit-lib-vt=true', '-Doptimize=ReleaseFast',
+         '-Demit-lib-vt=true', '-Demit-xcframework=false', '-Doptimize=ReleaseFast',
          '-Demit-docs=false', '--prefix', str(DEST)], cwd=src)
     (DEST / 'revision').write_text(REV + '\n')
 

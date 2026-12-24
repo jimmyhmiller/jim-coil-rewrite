@@ -52,6 +52,7 @@ commands:
   term new [--project P] [--dir D] [--at X,Y,W,H]
   term send ID TEXT [--enter] [--project P]
   term read ID [--project P]                 the text on screen
+  term capture ID [--project P]              save what is drawn and held, if it looks wrong
   term scroll ID LINES [--project P]         turn the wheel over it; LINES > 0 is up
   widget list
   widget open NAME [ARGS...] [--project P] [--at X,Y,W,H]
@@ -318,6 +319,14 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
             (project-flag! out l)
             (wire/field-i64! out "pane" (integer-of (word l 0)))
             ""))
+      (= verb "capture")
+      (if (not (integer? (word l 0)))
+          "term capture needs a pane ID; see jimc pane list"
+          (do
+            (begin! out "capture_terminal")
+            (project-flag! out l)
+            (wire/field-i64! out "pane" (integer-of (word l 0)))
+            ""))
       (= verb "scroll")
       (cond
         (not (integer? (word l 0)))
@@ -331,7 +340,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
           (wire/field-i64! out "pane" (integer-of (word l 0)))
           (wire/field-i64! out "lines" (integer-of (word l 1)))
           ""))
-      :else "term takes new, send, read or scroll")))
+      :else "term takes new, send, read, capture or scroll")))
 
 ;;; The words from FIRST, joined by spaces, as member KEY.
 (defn joined-field! [(out (ptr (ArrayList u8)))

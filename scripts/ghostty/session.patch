@@ -340,7 +340,7 @@
      export fn ghostty_surface_free(ptr: *Surface) void {
          ptr.app.closeSurface(ptr);
      }
-@@ -2140,6 +2160,225 @@
+@@ -2140,6 +2160,320 @@
  
      /// Returns true if the surface currently has mouse capturing
      /// enabled.
@@ -513,8 +513,8 @@
 +        if (pixels == 0 or data.len != pixels * channels) return false;
 +        const rgba = surface.app.core_app.alloc.alloc(u8, pixels * 4) catch return false;
 +        for (0..pixels) |i| {
-+            const from = data[i * channels..][0..channels];
-+            const to = rgba[i * 4..][0..4];
++            const from = data[i * channels ..][0..channels];
++            const to = rgba[i * 4 ..][0..4];
 +            switch (image.format) {
 +                .gray => to.* = .{ from[0], from[0], from[0], 255 },
 +                .gray_alpha => to.* = .{ from[0], from[0], from[0], from[1] },
@@ -561,6 +561,101 @@
 +            .overflow => |o| o.end,
 +        };
 +        return readTextLocked(surface, terminal.Selection.init(first, last, false), result);
++    }
++
++    /// What a terminal holds and what the renderer built from it, as text, taken
++    /// together so the two can be compared. Free it with ghostty_surface_free_text.
++    export fn ghostty_surface_capture_state(surface: *Surface, result: *Text) bool {
++        var out: std.Io.Writer.Allocating = .init(global.alloc());
++        defer out.deinit();
++        writeCapture(surface, &out.writer) catch |err| {
++            log.warn("error capturing surface state err={}", .{err});
++            return false;
++        };
++        const text = out.toOwnedSliceSentinel(0) catch |err| {
++            log.warn("error capturing surface state err={}", .{err});
++            return false;
++        };
++        result.* = .{
++            .tl_px_x = -1,
++            .tl_px_y = -1,
++            .offset_start = 0,
++            .offset_len = 0,
++            .text = text.ptr,
++            .text_len = text.len,
++        };
++        return true;
++    }
++
++    fn writeCapture(surface: *Surface, w: *std.Io.Writer) !void {
++        const core = &surface.core_surface;
++        // In the order rendering takes them.
++        core.renderer_state.mutex.lockUncancelable(global.io());
++        defer core.renderer_state.mutex.unlock(global.io());
++        core.renderer.draw_mutex.lockUncancelable(global.io());
++        defer core.renderer.draw_mutex.unlock(global.io());
++
++        const t = &core.io.terminal;
++        const r = &core.renderer;
++        const screen = t.screens.active;
++        const grid = core.size.grid();
++        try w.print("terminal {d}x{d}\n", .{ t.cols, t.rows });
++        try w.print("surface {d}x{d}\n", .{ grid.columns, grid.rows });
++        switch (core.io.backend) {
++            .session => |*session| try w.print("session {d}x{d}\n", .{ session.cols, session.rows }),
++            .exec => {},
++        }
++        try w.print("renderer {d}x{d}\n", .{ r.cells.size.columns, r.cells.size.rows });
++        try w.print("cell-pixels {d}x{d}\n", .{ core.size.cell.width, core.size.cell.height });
++        try w.print("screen {t}\n", .{t.screens.active_key});
++        try w.print("synchronized-output {}\n", .{t.modes.get(.synchronized_output)});
++        try w.print("grapheme-cluster {}\n", .{t.modes.get(.grapheme_cluster)});
++        try w.print("cursor {d},{d}\n", .{ screen.cursor.x, screen.cursor.y });
++        // Unread changes and undrawn cells mean a frame was on its way.
++        try w.print("terminal-dirty {}\n", .{t.flags.dirty != @as(@TypeOf(t.flags.dirty), .{})});
++        try w.print("screen-dirty {}\n", .{screen.dirty != @as(@TypeOf(screen.dirty), .{})});
++        try w.print("undrawn {}\n", .{r.cells_rebuilt});
++        try w.print("font-grid {x}\n", .{@intFromPtr(r.font_grid)});
++
++        // Each cell is CODEPOINT[+][w|t|h][/STYLE]: + has combining codepoints; w is
++        // wide, t and h are a wide character's tail and head spacers.
++        for (0..t.rows) |y| {
++            const pin = screen.pages.pin(.{ .viewport = .{ .x = 0, .y = @intCast(y) } }) orelse continue;
++            const row = pin.rowAndCell().row;
++            try w.print("row {d} dirty={}", .{ y, row.dirty or pin.node.page().dirty });
++            for (pin.cells(.all)) |cell| {
++                try w.print(" {x}", .{cell.codepoint()});
++                if (cell.hasGrapheme()) try w.writeByte('+');
++                switch (cell.wide) {
++                    .narrow => {},
++                    .wide => try w.writeByte('w'),
++                    .spacer_tail => try w.writeByte('t'),
++                    .spacer_head => try w.writeByte('h'),
++                }
++                if (cell.hasStyling()) try w.print("/{d}", .{cell.style_id});
++            }
++            try w.writeByte('\n');
++        }
++
++        // Each glyph is X:ATLAS@LEFT,TOP+WIDTHxHEIGHT. The same character in the same
++        // font has the same place in the atlas, so an old glyph stands out. The first
++        // and last lists hold the cursor.
++        for (r.cells.fg_rows, 0..) |list, i| {
++            if (i == 0 or i + 1 == r.cells.fg_rows.len) {
++                try w.writeAll("cursor-glyphs");
++            } else {
++                try w.print("glyphs {d}", .{i - 1});
++            }
++            for (list.items) |g| try w.print(" {d}:{t}@{d},{d}+{d}x{d}", .{
++                g.grid_pos[0],
++                g.atlas,
++                g.glyph_pos[0],
++                g.glyph_pos[1],
++                g.glyph_size[0],
++                g.glyph_size[1],
++            });
++            try w.writeByte('\n');
++        }
 +    }
 +
      export fn ghostty_surface_mouse_captured(surface: *Surface) bool {

@@ -1229,6 +1229,38 @@
     (wall/spec-free! (mut spec))
     (load wrong)))
 
+;;; A directory for one capture.
+(defn capture-directory [] (-> (ptr i8))
+  (msg (ptr i8)
+       (terminal/append (ns c"~/.jim-coil/captures/") (sessions/identifier))
+       (sel c"stringByExpandingTildeInPath")
+       []))
+
+;;; Save what the focused terminal shows and holds, and show the files in Finder.
+(defn capture-focused! [] (-> void)
+  (let [s (shell)
+        pane
+          (if (>= (.selected s) 0)
+              (.focused (current))
+              (p/cast (ptr canvas/Pane) 0))]
+    (if (or (= (p/cast i64 pane) 0) (canvas/widget? pane))
+        (do (status! c"Focus the terminal to capture first") (do))
+        (let [directory (capture-directory)]
+          (if (terminal/capture! (canvas/term-of pane) directory)
+              (do
+                (printf c"Jim: terminal captured in %s\n" (utf8 directory))
+                (msg i8
+                     (msg (ptr i8)
+                          (class c"NSWorkspace")
+                          (sel c"sharedWorkspace")
+                          [])
+                     (sel c"selectFile:inFileViewerRootedAtPath:")
+                     [(ptr i8) (ptr i8)]
+                     (terminal/append directory (ns c"/shown.png"))
+                     (ns c""))
+                (do))
+              (do (status! c"The terminal could not be captured") (do)))))))
+
 (defn invoke! [(id i64)] (-> void)
   (let [s (shell)
         model (.model s)]
@@ -1319,6 +1351,7 @@
             (do
               (status! c"Cannot reconnect terminal; saved session retained")
               (do))))
+      (= id 36) (capture-focused!)
       (= id 28)
       (if (>= (.selected s) 0)
           (palette/prompt! 28
@@ -1954,6 +1987,20 @@
       (push-string-field! out "text" (terminal/visible-text t)))
     (load problem)))
 
+;;; Save what a terminal shows and holds, for one drawn wrongly, and say where.
+(defn remote-capture-terminal! [(r (ptr kit-json/Reply))
+                                (out (ptr (al/ArrayList u8)))] (-> (ptr i8))
+  (let [(mut problem) (nil)
+        t (target-terminal r (mut problem))
+        directory (capture-directory)]
+    (cond
+      (= (p/cast i64 t) 0) (load problem)
+      (not (terminal/drawn? t))
+      (ns c"That terminal has not been drawn yet; bring it on screen first")
+      (terminal/capture! t directory)
+      (do (push-string-field! out "directory" directory) (nil))
+      :else (ns c"That terminal could not be captured"))))
+
 (defn remote-list-widgets! [(out (ptr (al/ArrayList u8)))] (-> (ptr i8))
   (let [names
           (msg (ptr i8)
@@ -2156,6 +2203,8 @@
           (action-is? action c"new_terminal") (remote-new-terminal! r out)
           (action-is? action c"send_text") (remote-send-text! r)
           (action-is? action c"read_terminal") (remote-read-terminal! r out)
+          (action-is? action c"capture_terminal")
+          (remote-capture-terminal! r out)
           (action-is? action c"scroll_terminal") (remote-scroll-terminal! r)
           (action-is? action c"list_widgets") (remote-list-widgets! out)
           (action-is? action c"open_widget") (remote-open-widget! r out)

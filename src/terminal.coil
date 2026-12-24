@@ -1432,6 +1432,123 @@
 (defn accessibility-value [(self (ptr i8)) (cmd (ptr i8))] (-> (ptr i8))
   (visible-text (terminal self)))
 
+;;; Straight RGBA from W by H pixels of BGRA, whose rows are STRIDE bytes apart.
+(defn rgba-of! [(out (ptr u32)) (from (ptr i8)) (w i64) (h i64) (stride i64)]
+  (-> void)
+  (for [y (range 0 h)]
+    (let [row (p/cast (ptr u32) (index from (* y stride)))
+          into (index out (* y w))]
+      (for [x (range 0 w)]
+        (let [bgra (load (index row x))]
+          (store! (index into x)
+                  (| (& bgra (: 4278255360 u32))
+                     (| (& (>> bgra (: 16 u32)) (: 255 u32))
+                        (<< (& bgra (: 255 u32)) (: 16 u32))))))))))
+
+;;; PNG bytes of the frame T is showing, or nil if it has none.
+(defn shown-png [(t (ptr Terminal))] (-> (ptr i8))
+  (let [surface (msg (ptr i8) (layer (.view t)) (sel c"contents") [])]
+    (if (nil? surface)
+        (nil)
+        (let [w (msg i64 surface (sel c"width") [])
+              h (msg i64 surface (sel c"height") [])
+              held
+                (msg (ptr i8)
+                     (class c"NSMutableData")
+                     (sel c"dataWithLength:")
+                     [i64]
+                     (* 4 (* w h)))
+              pixels (msg (ptr i8) held (sel c"mutableBytes") [])]
+          ; 1 is kIOSurfaceLockReadOnly.
+          (if (!= (msg i32
+                       surface
+                       (sel c"lockWithOptions:seed:")
+                       [u32 (ptr i8)]
+                       (: 1 u32)
+                       (nil))
+                  (: 0 i32))
+              (nil)
+              (do
+                (rgba-of! (p/cast (ptr u32) pixels)
+                          (msg (ptr i8) surface (sel c"baseAddress") [])
+                          w
+                          h
+                          (msg i64 surface (sel c"bytesPerRow") []))
+                (msg i32
+                     surface
+                     (sel c"unlockWithOptions:seed:")
+                     [u32 (ptr i8)]
+                     (: 1 u32)
+                     (nil))
+                (png-of w h pixels)))))))
+
+;;; Whether T has a frame on screen. One that has been off screen since Jim opened
+;;; has none.
+(defn drawn? [(t (ptr Terminal))] (-> bool)
+  (not (nil? (msg (ptr i8) (layer (.view t)) (sel c"contents") []))))
+
+;;; What T's terminal holds and what its renderer built from it, or nil.
+(defn state-text [(t (ptr Terminal))] (-> (ptr i8))
+  (let [(mut text) (zeroed g/Text)]
+    (if (g/ghostty_surface_capture_state (.surface t) (mut text))
+        (let [value (ns (.text text))]
+          (g/ghostty_surface_free_text (.surface t) (mut text))
+          value)
+        (nil))))
+
+(defn write-private! [(data (ptr i8)) (path (ptr i8))] (-> bool)
+  (and (not (nil? data))
+       (!= (msg i8
+                data
+                (sel c"writeToFile:atomically:")
+                [(ptr i8) i8]
+                path
+                (: 1 i8))
+           (: 0 i8))))
+
+;;; Save the evidence for a terminal drawn wrongly: shown.png is the frame on screen,
+;;; state.txt what the terminal holds and the glyphs built from it. The frame is taken
+;;; first, since anything else may redraw it. DIRECTORY is made readable only by the
+;;; user: it holds whatever the terminal showed. False if any of it could not be saved.
+(defn capture! [(t (ptr Terminal)) (directory (ptr i8))] (-> bool)
+  (if (or (= (p/cast i64 t) 0) (= (p/cast i64 (.surface t)) 0))
+      false
+      (let [png (shown-png t)
+            state (state-text t)]
+        (and (not (nil? png))
+             (not (nil? state))
+             (!= (msg i8
+                      (msg (ptr i8)
+                           (class c"NSFileManager")
+                           (sel c"defaultManager")
+                           [])
+                      (sel c"createDirectoryAtPath:withIntermediateDirectories:attributes:error:")
+                      [(ptr i8) i8 (ptr i8) (ptr i8)]
+                      directory
+                      (: 1 i8)
+                      (msg (ptr i8)
+                           (class c"NSDictionary")
+                           (sel c"dictionaryWithObject:forKey:")
+                           [(ptr i8) (ptr i8)]
+                           (msg (ptr i8)
+                                (class c"NSNumber")
+                                (sel c"numberWithInt:")
+                                [i32]
+                                (: 448 i32))
+                           (ns c"NSFilePosixPermissions"))
+                      (nil))
+                 (: 0 i8))
+             (write-private! png (append directory (ns c"/shown.png")))
+             (write-private! (msg (ptr i8)
+                                  (append (append (ns c"session ")
+                                                  (append (.session-id t)
+                                                          (ns c"\n")))
+                                          state)
+                                  (sel c"dataUsingEncoding:")
+                                  [u64]
+                                  (: 4 u64))
+                             (append directory (ns c"/state.txt")))))))
+
 ;;; Type TEXT into T as if pasted, then press Return if ENTER: Return inside a paste
 ;;; would not submit it. False when T has no live session to type into.
 (defn type-text! [(t (ptr Terminal)) (text (ptr i8)) (enter bool)] (-> bool)

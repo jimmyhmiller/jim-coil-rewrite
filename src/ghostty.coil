@@ -343,3 +343,10 @@
         (cc/NativeCc::C)
         [(ptr i8) (ptr ImageBox) u32 u32 (ptr Text)]
         (-> bool))
+
+;;; What the terminal holds beside what the renderer built from it, as text.
+(extern ghostty_surface_capture_state
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr Text)]
+        (-> bool))

@@ -195,6 +195,7 @@ jimc pane list --project Recursion
 jimc term new --dir . --at 100,100,800,500  # prints the new pane, and its id
 jimc term send 3 'cargo test' --enter
 jimc term read 3
+jimc term capture 3                         # when it is drawn wrongly, before resizing it
 jimc widget open markdown README.md
 jimc action run 'Canvas: Fit all panes'     # anything the palette does
 jimc action run 'Project: Set directory' --answer ~/code/x
@@ -432,6 +433,12 @@ terminal multiplexer. Closing the app detaches all renderers, and force quitting
 terminals opened by this build running. Opening it reconnects the same shells; explicitly closing a pane terminates its session. “Terminal:
 Reconnect focused terminal” retries an unavailable connection without discarding
 its saved identity. An exited shell remains readable until its pane is closed.
+
+When a terminal shows wrong or stale letters, run “Terminal: Capture wrong rendering”
+or `jimc term capture ID` before resizing it, since a resize redraws it. That saves
+`shown.png`, the frame on screen, and `state.txt`, the cells the terminal holds beside
+the glyphs drawn for them, in a new directory under `~/.jim-coil/captures`. They hold
+whatever the terminal showed, and nothing deletes them.
 
 Recovery uses an ordered in-memory journal of output and resizes that keeps the newest
 64 MiB of each session, so disk use and replay time

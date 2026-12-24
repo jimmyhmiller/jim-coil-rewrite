@@ -166,3 +166,19 @@
       (remove-file! original)
       (remove-file! mirrored)
       (remove-file! tall))))
+
+;;; Two rows of one BGRA pixel, each followed by padding that must not be read.
+(deftest shown-pixels-become-rgba
+  (let [(mut from) (zeroed (array u32 4))
+        (mut into) (zeroed (array u32 2))]
+    (set! (index (mut from) 0) (: 4279312947 u32))
+    (set! (index (mut from) 1) (: 4294967295 u32))
+    (set! (index (mut from) 2) (: 4294901760 u32))
+    (terminal/rgba-of! (p/cast (ptr u32) (mut into))
+                       (p/cast (ptr i8) (mut from))
+                       1
+                       2
+                       8)
+    ; ff112233 read as a word is B=33 G=22 R=11, so RGBA is 11 22 33 ff.
+    (assert (= (load (index (mut into) 0)) (: 4281541137 u32)))
+    (assert (= (load (index (mut into) 1)) (: 4278190335 u32)))))
