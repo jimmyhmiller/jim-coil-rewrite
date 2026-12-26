@@ -14,7 +14,7 @@
       (load (jim-shim-primitive/cast (ptr (ptr jim-shim-debug/DebugAllocator))
                                      (mut heap)))
       8388608))
-  (boot (jim-shim-primitive/cast (ptr jim-shim-api/Snapshot) saved)
-        (jim-shim-primitive/cast (ptr (dyn jim-shim-api/Widget)) out)))
+  (boot (jim-shim-primitive/claim (ptr jim-shim-api/Snapshot) saved)
+        (jim-shim-primitive/claim (ptr (dyn jim-shim-api/Widget)) out)))
 
 (export-c [jim-shim-boot :as "jim_shim_boot"])

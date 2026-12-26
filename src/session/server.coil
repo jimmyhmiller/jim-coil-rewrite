@@ -506,7 +506,7 @@
                       (userdata (ptr i8))
                       (data (ptr i8))
                       (length u64)] (-> void)
-  (let [s (p/cast (ptr Session) userdata)]
+  (let [s (p/claim (ptr Session) userdata)]
     (queue-input s data (p/cast i64 length))
     (do)))
 

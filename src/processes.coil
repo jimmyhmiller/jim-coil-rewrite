@@ -231,7 +231,7 @@
 (const QOS-USER-INITIATED 25)
 
 (defn worker [(arg (ptr i8))] (-> (ptr i8))
-  (let [l (p/cast (ptr Launcher) arg)]
+  (let [l (p/claim (ptr Launcher) arg)]
     ; Below the main thread, which runs user-interactive: never compete with it.
     (pthread_set_qos_class_self_np (p/cast u32 QOS-USER-INITIATED)
                                    (: 0 i32))
@@ -285,7 +285,7 @@
     l))
 
 (defn proc-of [(handle i64)] (-> (ptr Proc))
-  (p/cast (ptr Proc) handle))
+  (p/claim (ptr Proc) handle))
 
 (defn spawn-process [(argv (slice String)) (cwd String)] (-> i64)
   (let [l (launcher)

@@ -464,7 +464,7 @@
 (const QOS-USER-INITIATED 25)
 
 (defn worker [(arg (ptr i8))] (-> (ptr i8))
-  (let [s (p/cast (ptr Service) arg)]
+  (let [s (p/claim (ptr Service) arg)]
     ; Below the main thread, which runs user-interactive: never compete with it.
     (pthread_set_qos_class_self_np (p/cast u32 QOS-USER-INITIATED)
                                    (: 0 i32))

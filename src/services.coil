@@ -58,7 +58,7 @@
 (const QOS-USER-INITIATED 25)
 
 (defn worker [(arg (ptr i8))] (-> (ptr i8))
-  (let [pool (p/cast (ptr Pool) arg)]
+  (let [pool (p/claim (ptr Pool) arg)]
     ; Below the main thread, which runs user-interactive: never compete with it.
     (pthread_set_qos_class_self_np (p/cast u32 QOS-USER-INITIATED)
                                    (: 0 i32))
@@ -133,10 +133,10 @@
     (p/cast i64 record)))
 
 (defn task-done? [(handle i64)] (-> bool)
-  (= (atomic/read (field (p/cast (ptr Record) handle) state)) FINISHED))
+  (= (atomic/read (field (p/claim (ptr Record) handle) state)) FINISHED))
 
 (defn release-task [(handle i64)] (-> void)
-  (let [record (p/cast (ptr Record) handle)]
+  (let [record (p/claim (ptr Record) handle)]
     ; Still running: the worker frees it when it finishes.
     (when (!= (atomic/cas (field record state) PENDING ABANDONED)
               PENDING)

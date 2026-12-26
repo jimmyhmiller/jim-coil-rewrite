@@ -570,7 +570,7 @@
   (p/alloc-static i8))
 
 (defn pane-of-view [(view (ptr i8))] (-> (ptr Pane))
-  (p/cast (ptr Pane) (objc_getAssociatedObject view (pane-key))))
+  (p/claim (ptr Pane) (objc_getAssociatedObject view (pane-key))))
 
 (extern class_getMethodImplementation
         :cc

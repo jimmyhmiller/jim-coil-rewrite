@@ -61,7 +61,7 @@
   (p/alloc-static i8))
 
 (defn pane-of [(view (ptr i8))] (-> (ptr WidgetPane))
-  (p/cast (ptr WidgetPane) (objc_getAssociatedObject view (pane-key))))
+  (p/claim (ptr WidgetPane) (objc_getAssociatedObject view (pane-key))))
 
 (defn live-pane? [(w (ptr WidgetPane))] (-> bool)
   (!= (p/cast i64 w) 0))
@@ -1023,7 +1023,7 @@
 ;;; Deliver an edit from native view V (a field or text view carrying the pane
 ;;; and element id), then re-render.
 (defn deliver-field! [(v (ptr i8)) (text (ptr i8)) (submit bool)] (-> void)
-  (let [w (p/cast (ptr WidgetPane) (objc_getAssociatedObject v (pane-key)))
+  (let [w (p/claim (ptr WidgetPane) (objc_getAssociatedObject v (pane-key)))
         id (objc_getAssociatedObject v (id-key))]
     (when (and (live-pane? w) (!= (p/cast i64 id) 0))
       (widgets/input! (.runtime w) (string-bytes id) (string-bytes text) submit)
@@ -1838,7 +1838,7 @@
                      (paths (ptr (ptr i8)))
                      (flags (ptr u32))
                      (ids (ptr u64))] (-> void)
-  (let [w (p/cast (ptr WidgetPane) info)
+  (let [w (p/claim (ptr WidgetPane) info)
         n (p/cast i64 count)
         (mut changed) (ArrayList::new [u8] (alloc/malloc-allocator))]
     (for [k (range 0 (if (< n 64) n 64))]

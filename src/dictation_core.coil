@@ -160,8 +160,9 @@
   (when (> wanted (.cap b))
     (let [cap (if (> wanted (* 2 (.cap b))) wanted (* 2 (.cap b)))]
       (set! (.data b)
-            (p/cast (ptr f32)
-                    (realloc (p/cast (ptr i8) (.data b)) (p/cast u64 (* cap 4)))))
+            (p/claim (ptr f32)
+                     (realloc (p/cast (ptr i8) (.data b))
+                              (p/cast u64 (* cap 4)))))
       (set! (.cap b) cap)
       0))
   0)
@@ -206,9 +207,9 @@
   (when (>= (.len q) (.cap q))
     (let [cap (if (= (.cap q) 0) 8 (* 2 (.cap q)))]
       (set! (.items q)
-            (p/cast (ptr Samples)
-                    (realloc (p/cast (ptr i8) (.items q))
-                             (p/cast u64 (* cap (p/cast i64 (sizeof Samples)))))))
+            (p/claim (ptr Samples)
+                     (realloc (p/cast (ptr i8) (.items q))
+                              (p/cast u64 (* cap (p/cast i64 (sizeof Samples)))))))
       (set! (.cap q) cap)
       0))
   (set! (index (.items q) (.len q)) phrase)
@@ -1167,8 +1168,8 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
               (break)
               (set! count (+ (load count) 1))))
     (let [env
-            (p/cast (ptr (ptr i8))
-                    (malloc (p/cast u64 (* (+ (load count) 3) 8))))
+            (p/claim (ptr (ptr i8))
+                     (malloc (p/cast u64 (* (+ (load count) 3) 8))))
           path-line (malloc (: 8192 u64))
           home-line (malloc (: 1200 u64))
           (mut at) 0
@@ -1294,7 +1295,7 @@ echo \"[install-phonon] done: $VENV/bin/phonon\"
     (if (< port (: 0 i32))
         false
         (let [count (/ RATE 2)
-              quiet (p/cast (ptr f32) (malloc (p/cast u64 (* count 4))))]
+              quiet (p/claim (ptr f32) (malloc (p/cast u64 (* count 4))))]
           (for [i (range 0 count)]
             (set! (index quiet i)
                   (* (sinf (* (p/cast f32 i) (: 0.37 f32))) (: 0.001 f32))))
