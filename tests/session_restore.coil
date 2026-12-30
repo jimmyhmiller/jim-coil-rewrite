@@ -1,0 +1,241 @@
+(module jim.session-restore-test)
+(import "coil.cc" :as cc)
+(import "coil.primitive" :as p)
+(import "jim.session.restore" :as restore)
+
+;;; A session's service has seen all its output. A client that attaches after some was
+;;; trimmed has seen only the end. Each test gives one terminal all of it and another the
+;;; end, restores the second, and asks both for a restore: the same bytes mean the same
+;;; screens, modes, margins, tab stops and cursor.
+
+(extern ghostty_terminal_new
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr (ptr i8)) u16 u16]
+        (-> i32))
+
+(extern ghostty_terminal_set
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) i32 (ptr i8)]
+        (-> i32))
+
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> u64))
+
+(extern memcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> i32))
+
+(defn write! [(t (ptr i8)) (bytes (ptr i8)) (length i64)] (-> void)
+  (restore/ghostty_terminal_vt_write t bytes (p/cast u64 length)))
+
+(defn terminal [(cols i64) (rows i64)] (-> (ptr i8))
+  (let [(mut t) (p/cast (ptr i8) 0)
+        (mut unfinished) (: 65536 u64)]
+    (assert (= (ghostty_terminal_new (p/cast (ptr i8) 0)
+                                     (mut t)
+                                     (p/cast u16 cols)
+                                     (p/cast u16 rows))
+               (: 0 i32)))
+    ; GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES
+    (assert (= (ghostty_terminal_set t 31 (p/cast (ptr i8) (mut unfinished)))
+               (: 0 i32)))
+    t))
+
+;;; Take the choices of ASCII out of R. A terminal starts with none made, which looks the
+;;; same, and nothing sent to it can take one back.
+(defn without-ascii! [(r (ptr restore/Restore))] (-> void)
+  (let [(mut from) 0
+        (mut to) 0]
+    (while (< (load from) (.length r))
+      (let [at (index (.bytes r) (load from))]
+        (if (and (<= (+ (load from) 3) (.length r))
+                 (or (= (memcmp at c"\x1b;(B" (: 3 u64)) (: 0 i32))
+                     (= (memcmp at c"\x1b;)B" (: 3 u64)) (: 0 i32))
+                     (= (memcmp at c"\x1b;*B" (: 3 u64)) (: 0 i32))
+                     (= (memcmp at c"\x1b;+B" (: 3 u64)) (: 0 i32))))
+            (set! from (+ (load from) 3))
+            (do
+              (set! (index (.bytes r) (load to)) (load at))
+              (set! from (+ (load from) 1))
+              (set! to (+ (load to) 1))))))
+    (set! (.length r) (load to))))
+
+(defn seen [(t (ptr i8))] (-> restore/Restore)
+  (let [(mut r) (restore/restore-of t)]
+    (without-ascii! (mut r))
+    r))
+
+(defn same? [(a (ptr i8)) (b (ptr i8))] (-> bool)
+  (let [(mut x) (seen a)
+        (mut y) (seen b)
+        result
+          (and (not (.failed x))
+               (not (.failed y))
+               (= (.length x) (.length y))
+               (= (memcmp (.bytes x) (.bytes y) (p/cast u64 (.length x)))
+                  (: 0 i32)))]
+    (restore/discard! (mut x))
+    (restore/discard! (mut y))
+    result))
+
+;;; Whether a terminal that saw only BYTES from TAIL on, then the restore, is the same as
+;;; one that saw all of them, and still is after both are sent MORE.
+(defn restores? [(cols i64)
+                 (rows i64)
+                 (bytes (ptr i8))
+                 (length i64)
+                 (tail i64)
+                 (more (ptr i8))] (-> bool)
+  (let [service (terminal cols rows)
+        client (terminal cols rows)]
+    (write! service bytes length)
+    (write! client (index bytes tail) (- length tail))
+    (let [(mut r) (restore/restore-of service)]
+      (write! client (.bytes r) (.length r))
+      (restore/discard! (mut r)))
+    (let [before (same? service client)]
+      (write! service more (p/cast i64 (strlen more)))
+      (write! client more (p/cast i64 (strlen more)))
+      (let [after (same? service client)]
+        (restore/ghostty_terminal_free service)
+        (restore/ghostty_terminal_free client)
+        (and before after)))))
+
+(defn restored? [(lost (ptr i8)) (kept (ptr i8)) (more (ptr i8))] (-> bool)
+  (let [(mut all) (zeroed restore/Restore)]
+    (restore/text! (mut all) lost)
+    (restore/text! (mut all) kept)
+    (let [ok
+            (restores? 24
+                       6
+                       (.bytes all)
+                       (.length all)
+                       (p/cast i64 (strlen lost))
+                       more)]
+      (restore/discard! (mut all))
+      ok)))
+
+;;; What was reported: a program draws a filled box with text on it, later clears the
+;;; letters alone, since the blanks between them are already right.
+(deftest blanks-a-program-never-repaints-keep-their-background
+  (let [lost
+          c"\x1b;[3;1H\x1b;[48;5;236m\x1b;[Kdo not care\x1b;[0m\x1b;[6;1Hstatus"
+        kept
+          c"\x1b;[3;1H\x1b;[48;5;236m  \x1b;[3;4H   \x1b;[3;8H    \x1b;[0m\x1b;[6;1HSTATUS"
+        service (terminal 24 6)
+        client (terminal 24 6)]
+    (write! service lost (p/cast i64 (strlen lost)))
+    (write! service kept (p/cast i64 (strlen kept)))
+    (write! client kept (p/cast i64 (strlen kept)))
+    (assert (not (same? service client)))
+    (let [(mut r) (restore/restore-of service)]
+      (write! client (.bytes r) (.length r))
+      (restore/discard! (mut r)))
+    (assert (same? service client))
+    (restore/ghostty_terminal_free service)
+    (restore/ghostty_terminal_free client)))
+
+(deftest text-style-and-cursor-from-lost-output-come-back
+  (assert (restored? c"one\r\n\x1b;[1;31mtwo\x1b;[0m\r\n\x1b;[4:3;44mthree"
+                     c"!"
+                     c"more\r\n"))
+  (assert (restored? c"\x1b;[2;3H\x1b;[7mhere" c"" c"\x1b;[Kand on")))
+
+(deftest a-line-that-wraps-is-still-one-line
+  (assert (restored? c"a line longer than twenty-four columns\r\nnext" c"" c"x"))
+  (assert (restored? c"twenty-three columns...漢字 after" c"" c"x"))
+  (assert (restored? c"exactly twenty-four long" c"" c"goes on")))
+
+(deftest a-full-screen-program-and-the-screen-under-it-come-back
+  (assert (restored? c"$ ls\r\nfile\r\n$ vim\x1b;[?1049h\x1b;[H\x1b;[44mtext\x1b;[K"
+                     c"\x1b;[4;4Hedit"
+                     c"\x1b;[?1049l$ back"))
+  (assert (restored? c"\x1b;[?1049hfull" c"\x1b;[?1049lout" c"\r\n$ "))
+  (assert (restored? c"shell\x1b;[?1049hfull"
+                     c"\x1b;[?1049l\x1b;[?1049hagain"
+                     c"\x1b;[?1049l$ ")))
+
+(deftest modes-margins-and-tab-stops-come-back
+  (assert (restored? c"\x1b;[?2004h\x1b;[?1002h\x1b;[?1006h\x1b;[?25l\x1b;[>1u"
+                     c"x"
+                     c"y"))
+  (assert (restored? c"top\x1b;[2;4r\x1b;[4;1H" c"a" c"\r\nb\r\nc\r\nd"))
+  (assert (restored? c"top\x1b;[2;4r\x1b;[?6h\x1b;[2;2H" c"a" c"\x1b;[1;1Hb"))
+  (assert (restored? c"abcdef\x1b;[4h\x1b;[1;2H" c"" c"XY"))
+  (assert (restored? c"\x1b;[?7l" c"" c"far too long for this narrow screen"))
+  (assert (restored? c"\x1b;[3g\x1b;[5G\x1b;H\r" c"" c"\tstop"))
+  (assert (restored? c"\x1b;(0" c"" c"lqqk")))
+
+(deftest an-unfinished-sequence-goes-on
+  (assert (restored? c"ab" c"\x1b;[3" c"1mred"))
+  (assert (restored? c"ab" c"\xf0;\x9f;" c"\x91;\xa8;z"))
+  (assert (restored? c"ab\x1b;]0;half a ti" c"tle" c"\x07;z")))
+
+;;; ---- random output ----------------------------------------------------------------
+(defn random! [(state (ptr i64)) (below i64)] (-> i64)
+  (set! state (% (+ (* (load state) 1103515245) 12345) 2147483648))
+  (% (/ (load state) 65536) below))
+
+(defn piece [(which i64)] (-> (ptr i8))
+  (get [c"word "
+        c"x"
+        c"   "
+        c"some longer text here"
+        c"é─"
+        c"\x1b;[0m"
+        c"\x1b;[1;33m"
+        c"\x1b;[7m"
+        c"\x1b;[4m"
+        c"\x1b;[45m"
+        c"\x1b;[48;2;9;80;70m"
+        c"\x1b;[K"
+        c"\x1b;[1K"
+        c"\x1b;[J"
+        c"\x1b;[5X"
+        c"\x1b;[2P"
+        c"\x1b;[3@"
+        c"\r\n"
+        c"\n"
+        c"\r"
+        c"\x1b;M"
+        c"\x1b;[L"
+        c"\x1b;[M"
+        c"\x1b;[2S"
+        c"\t"
+        c"\x1b;[2;5r"
+        c"\x1b;[r"
+        c"\x1b;[2;3H"
+        c"\x1b;[5;9H"
+        c"\x1b;[4;20H"
+        c"\x1b;[H"
+        c"\x1b;[?6h"
+        c"\x1b;[?6l"
+        c"\x1b;[?7l"
+        c"\x1b;[?7h"
+        c"\x1b;[4h"
+        c"\x1b;[4l"
+        c"\x1b;[?1049h"
+        c"\x1b;[?1049l"
+        c"\x1b;(0"
+        c"\x1b;(B"]
+       which))
+
+(deftest random-output-cut-anywhere-comes-back
+  (let [(mut state) 7
+        (mut wrong) 0]
+    (for [run (range 0 400)]
+      (let [(mut all) (zeroed restore/Restore)
+            pieces (+ 10 (random! (mut state) 120))]
+        (for [i (range 0 pieces)]
+          (restore/text! (mut all) (piece (random! (mut state) 41))))
+        (let [length (- (.length all) (random! (mut state) 3))
+              tail (random! (mut state) length)]
+          (when (not (restores? (+ 8 (random! (mut state) 24))
+                                (+ 6 (random! (mut state) 6))
+                                (.bytes all)
+                                length
+                                tail
+                                c"q\x1b;\\\x1b;[1;1Hz"))
+            (println "run {} is wrong" run)
+            (set! wrong (+ wrong 1))))
+        (restore/discard! (mut all))))
+    (assert (= wrong 0))))

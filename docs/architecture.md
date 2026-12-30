@@ -109,9 +109,14 @@ The journal keeps the newest 64 MiB of frames. Trimmed frames
 leave from the front on a frame boundary and fresh pages replace theirs, returning the memory,
 so offsets never move and nothing is copied. Frames a client has yet to read are kept
 until it falls 256 MiB behind, when it loses its connection instead. Replay after a
-trim starts with the size and directory the trimmed frames established, and ends with
-the input modes and Kitty keyboard flags the session's core reports as set, so keys
-and mice keep working. It may begin mid-sequence.
+trim starts with the size and directory the trimmed frames established. It may begin
+mid-sequence, and lacks whatever a program painted before the trim and never repainted:
+a TUI sends only the cells it changed. So it ends with a restore, taken from the session's
+own core when the client attaches (`src/session/restore.coil`): both screens, wrapped
+lines, modes, margins, tab stops, cursor and any unfinished sequence. It doesn't bring back
+scrollback, images, a changed palette or a saved cursor from trimmed history. One known
+cosmetic gap is the blank cell left at a line's end when the wide character that did not
+fit there is gone: it can lose its background.
 The service sends as many frames as fit in 1 MiB at once, on a socket with a 1 MiB send
 buffer. One frame per send had the service and the app taking turns a kilobyte at a
 time, and a full journal took up to 20 seconds to replay. It now takes about half a second.

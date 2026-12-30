@@ -379,9 +379,11 @@ class SessionTest(unittest.TestCase):
 
     def test_history_keeps_the_newest_64_mib(self):
         client, _ = self.attach()
-        # A mode and a directory set before the history that gets trimmed.
+        # A mode, a directory and a painted row set before the history that gets trimmed. The
+        # rest is written below that row, so nothing paints it again.
         code = ("import os; os.chdir(os.environ['PWD']+'/moved'); os.write(1,b'\\x1b[?2004h'); "
-                "os.write(1,b'OLDEST_HISTORY'); [os.write(1,b'y'*(1<<20)) for _ in range(90)]; "
+                "os.write(1,b'OLDEST_HISTORY\\x1b[2J\\x1b[2;1H\\x1b[44mPAINTED_ONCE\\x1b[K\\x1b[0m\\x1b[4;24r\\x1b[4;1H'); "
+                "[os.write(1,b'y'*(1<<20)) for _ in range(90)]; "
                 "os.write(1,b'NEWEST_HISTORY'); open('../finished','w').write('yes'); "
                 "import time; time.sleep(30)")
         (self.directory / 'moved').mkdir()
@@ -416,8 +418,11 @@ class SessionTest(unittest.TestCase):
         self.assertGreater(len(replay), 60 * 1024 * 1024)
         self.assertNotIn(b'OLDEST_HISTORY', replay)
         self.assertIn(b'NEWEST_HISTORY', replay)
-        # The mode was set in trimmed history, so it arrives after the replay.
+        # What only trimmed history set arrives after the replay, with the cursor where it was.
         self.assertIn(b'\x1b[?2004h', output[-1])
+        self.assertRegex(output[-1], rb'\x1b\[2;1H[^H]*44?[^H]*PAINTED_ONCE')
+        self.assertIn(b'NEWEST_HISTORY', output[-1])
+        self.assertIn(b'\x1b[4;24r', output[-1])
         sock.close()
         # A second attach sees the same bounded history and stays usable.
         again, second = self.attach()

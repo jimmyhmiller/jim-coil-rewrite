@@ -1,6 +1,7 @@
 (module jim.session.server)
 (import "coil.cc" :as cc)
 (import "jim.session.transport" :as transport)
+(import "jim.session.restore" :as restore)
 (import "coil.alloc" :as alloc)
 (import "coil.os" :as os)
 (import "coil.primitive" :as p)
@@ -89,10 +90,9 @@
 ;;; session's terminal keeps.
 (const SCROLLBACK-MAX-LINES 28)
 
-;;; GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS and GHOSTTY_TERMINAL_DATA_MODE.
-(const DATA-KITTY-FLAGS 8)
-
-(const DATA-MODE 37)
+;;; GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES: how much of an unfinished escape
+;;; sequence it keeps, for a client that attaches in the middle of one.
+(const CONTINUATION-MAX-BYTES 31)
 
 ;;; ---- bounded history ------------------------------------------------------------
 ;;; A session keeps the newest 64 MiB of its output.
@@ -126,8 +126,6 @@
 (defstruct Timespec [(seconds i64) (nanoseconds i64)])
 
 (defstruct Winsize [(rows u16) (cols u16) (width u16) (height u16)])
-
-(defstruct ModeQuery [(mode u16) (value bool)])
 
 (defstruct Passwd
   [(name (ptr i8))
@@ -190,7 +188,8 @@
    (base-directory (array i8 3136))
    (base-directory-length i64)
    (base-owed i64)
-   (modes-owed bool)
+   (restore restore/Restore)
+   (restored i64)
    (initial-cols u16)
    (initial-rows u16)])
 
@@ -201,8 +200,6 @@
 (static-assert (= (sizeof Winsize) 8) "Darwin winsize ABI size")
 
 (static-assert (= (sizeof GhosttyColor) 3) "Ghostty RGB ABI size")
-
-(static-assert (= (sizeof ModeQuery) 4) "GhosttyTerminalModeConfig ABI size")
 
 (extern socket :cc (cc/NativeCc::C) [i32 i32 i32] (-> i32))
 
@@ -352,12 +349,6 @@
 
 (extern ghostty_terminal_free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
 
-(extern ghostty_terminal_get
-        :cc
-        (cc/NativeCc::C)
-        [(ptr i8) i32 (ptr i8)]
-        (-> i32))
-
 (defn bytes [(array (ptr i8))] (-> (ptr i8))
   array)
 
@@ -379,6 +370,8 @@
   (set! (.tx-at s) 0)
   (set! (.tx-len s) 0)
   (set! (.ready s) false)
+  (restore/discard! (field s restore))
+  (set! (.restored s) 0)
   0)
 
 (defn put-byte! [(base (ptr i8)) (offset i64) (value u8)] (-> i64)
@@ -684,8 +677,8 @@
             0
             (if (and (not (.ready s)) (= (.cursor s) (.replay-end s)))
                 (let [out (index (field s tx) 0)]
-                  (if (.modes-owed s)
-                      (do (prepare-modes s) (set! (.modes-owed s) false) 0)
+                  (if (< (.restored s) (.length (.restore s)))
+                      (pack-restore s)
                       (do
                         (write-header out (p/cast u32 transport/JIM-READY) 1)
                         (put-byte! out 12 (: 1 u8))
@@ -739,62 +732,34 @@
       0)
     0))
 
-(defn mode-set? [(s (ptr Session)) (mode u16)] (-> bool)
-  (let [(mut query) (ModeQuery :mode mode :value false)]
-    (and (= (ghostty_terminal_get (.terminal s)
-                                  DATA-MODE
-                                  (p/cast (ptr i8) (mut query)))
-            (: 0 i32))
-         (.value query))))
+;;; What the client's terminal is missing because the history that set it was trimmed.
+;;; It was taken when the client attached, where the replay ends, so it follows the replay.
+(defn pack-restore [(s (ptr Session))] (-> i64)
+  (loop (if (or (>= (.restored s) (.length (.restore s)))
+                (> (+ (.tx-len s) FRAME-CAPACITY) TX-CAPACITY))
+            (break)
+            (let [out (index (field s tx) (.tx-len s))
+                  length
+                    (min transport/MAX-PAYLOAD
+                         (- (.length (.restore s)) (.restored s)))]
+              (write-header out (p/cast u32 transport/JIM-OUTPUT) length)
+              (memcpy (index out 12)
+                      (index (.bytes (.restore s)) (.restored s))
+                      (p/cast isize length))
+              (set! (.restored s) (+ (.restored s) length))
+              (set! (.tx-len s) (+ (.tx-len s) length 12)))))
+  0)
 
-(defn append-number [(out (ptr i8)) (at i64) (value i64)] (-> i64)
-  (if (>= value 10)
-      (let [next (append-number out at (/ value 10))]
-        (put-byte! out next (p/cast u8 (+ 48 (% value 10))))
-        (+ next 1))
-      (do
-        (put-byte! out at (p/cast u8 (+ 48 value)))
-        (+ at 1))))
-
-;;; How keys and mouse events must be encoded can depend on a mode that was set in
-;;; trimmed history. The session's terminal core still knows, so a client replaying
-;;; a trimmed journal is told. This runs only after the replay, so it cannot be undone
-;;; by it, and it only sets modes: anything the kept frames turned off stays off.
-(defn prepare-modes [(s (ptr Session))] (-> i64)
-  (let [out (index (field s tx) 0)
-        modes [1 66 1000 1002 1003 1004 1005 1006 1015 1016 2004]
-        (mut at) 12
-        (mut flags) (zeroed u8)]
-    (for [i (range 0 11)]
-      (let [mode (get modes i)]
-        (when (mode-set? s (p/cast u16 mode))
-          (put-byte! out (load at) (: 27 u8))
-          (put-byte! out (+ (load at) 1) (: 91 u8))
-          (put-byte! out (+ (load at) 2) (: 63 u8))
-          (set! at (append-number out (+ (load at) 3) mode))
-          (put-byte! out (load at) (: 104 u8))
-          (set! at (+ (load at) 1))
-          0)))
-    (when (and (= (ghostty_terminal_get (.terminal s)
-                                        DATA-KITTY-FLAGS
-                                        (p/cast (ptr i8) (mut flags)))
-                  (: 0 i32))
-               (!= flags (: 0 u8)))
-      ; CSI = FLAGS ; 1 u replaces the current flags without adding to the stack.
-      (put-byte! out (load at) (: 27 u8))
-      (put-byte! out (+ (load at) 1) (: 91 u8))
-      (put-byte! out (+ (load at) 2) (: 61 u8))
-      (set! at (append-number out (+ (load at) 3) (p/cast i64 flags)))
-      (put-byte! out (load at) (: 59 u8))
-      (put-byte! out (+ (load at) 1) (: 49 u8))
-      (put-byte! out (+ (load at) 2) (: 117 u8))
-      (set! at (+ (load at) 3))
-      0)
-    (when (> (load at) 12)
-      (write-header out (p/cast u32 transport/JIM-OUTPUT) (- (load at) 12))
-      (set! (.tx-len s) (load at))
-      0)
-    0))
+;;; Have the client told what its terminal should hold once it has seen the replay. The
+;;; replay is all it needs unless some history is gone.
+(defn owe-restore [(s (ptr Session))] (-> i64)
+  (when (> (.start s) 0)
+    (set! (.restore s) (restore/restore-of (.terminal s)))
+    (when (.failed (.restore s))
+      (survived! c"restore-screen")
+      (restore/discard! (field s restore)))
+    (transport/log! c"restore bytes=%lld" (.length (.restore s)) 0 0 0))
+  0)
 
 ;;; Drop frames from the front of the journal until the newest HISTORY-LIMIT bytes
 ;;; remain, and return their disk space. Offsets never move, so the client's cursor
@@ -1094,7 +1059,7 @@
                                   (set! (.replay-end s) (.end s))
                                   (set! (.base-owed s)
                                         (if (> (.start s) 0) 2 0))
-                                  (set! (.modes-owed s) (> (.start s) 0))
+                                  (owe-restore s)
                                   (set! (.microseconds timeout) 0)
                                   (setsockopt fd
                                               SOL-SOCKET
@@ -1549,6 +1514,13 @@
                                                                                    i32))
                                                                             1
                                                                             (do
+                                                                              (let [(mut unfinished)
+                                                                                      (: HISTORY-LIMIT
+                                                                                         u64)]
+                                                                                (ghostty_terminal_set (.terminal s)
+                                                                                                      CONTINUATION-MAX-BYTES
+                                                                                                      (p/cast (ptr i8)
+                                                                                                              (mut unfinished))))
                                                                               (ghostty_terminal_set (.terminal s)
                                                                                                     SCROLLBACK-MAX-LINES
                                                                                                     (p/cast (ptr i8)

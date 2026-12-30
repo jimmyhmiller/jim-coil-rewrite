@@ -1,0 +1,505 @@
+;;; What a terminal holds now, as output that makes another terminal hold the same.
+;;;
+;;; A session's history is bounded, so its oldest output is gone, and a program that
+;;; repaints only what it changed never sends that part of its screen again. Replaying
+;;; what is left would leave holes. The service's own terminal has seen everything.
+(module jim.session.restore)
+(import "coil.cc" :as cc)
+(import "coil.primitive" :as p)
+
+;;; ---- libghostty-vt ----------------------------------------------------------------
+(defstruct GridRef [(size i64) (node (ptr i8)) (x u16) (y u16)])
+
+(defstruct Point [(tag i32) (reserved i32) (x u16) (y u32) (padding u64)])
+
+(defstruct Selection
+  [(size i64) (start GridRef) (end GridRef) (rectangle bool)])
+
+(defstruct ScreenExtra
+  [(size i64)
+   (cursor bool)
+   (style bool)
+   (hyperlink bool)
+   (protection bool)
+   (kitty-keyboard bool)
+   (charsets bool)])
+
+(defstruct TerminalExtra
+  [(size i64)
+   (palette bool)
+   (modes bool)
+   (scrolling-region bool)
+   (tabstops bool)
+   (pwd bool)
+   (keyboard bool)
+   (screen ScreenExtra)])
+
+(defstruct FormatOptions
+  [(size i64)
+   (emit i32)
+   (unwrap bool)
+   (trim bool)
+   (extra TerminalExtra)
+   (selection (ptr Selection))])
+
+(defstruct ModeQuery [(mode u16) (value bool)])
+
+(static-assert (= (sizeof GridRef) 24) "GhosttyGridRef ABI size")
+
+(static-assert (= (sizeof Point) 24) "GhosttyPoint ABI size")
+
+(static-assert (= (sizeof Selection) 64) "GhosttySelection ABI size")
+
+(static-assert (= (sizeof FormatOptions) 56)
+               "GhosttyFormatterTerminalOptions ABI size")
+
+(static-assert (= (sizeof ModeQuery) 4) "GhosttyTerminalModeConfig ABI size")
+
+(extern ghostty_terminal_get
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) i32 (ptr i8)]
+        (-> i32))
+
+(extern ghostty_terminal_vt_write
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) u64]
+        (-> void))
+
+(extern ghostty_terminal_free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
+
+(extern ghostty_terminal_grid_ref
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) Point (ptr GridRef)]
+        (-> i32))
+
+(extern ghostty_grid_ref_row
+        :cc
+        (cc/NativeCc::C)
+        [(ptr GridRef) (ptr u64)]
+        (-> i32))
+
+(extern ghostty_grid_ref_cell
+        :cc
+        (cc/NativeCc::C)
+        [(ptr GridRef) (ptr u64)]
+        (-> i32))
+
+(extern ghostty_row_get :cc (cc/NativeCc::C) [u64 i32 (ptr i8)] (-> i32))
+
+(extern ghostty_cell_get :cc (cc/NativeCc::C) [u64 i32 (ptr i8)] (-> i32))
+
+(extern ghostty_formatter_terminal_new
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr (ptr i8)) (ptr i8) FormatOptions]
+        (-> i32))
+
+(extern ghostty_formatter_format_alloc
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) (ptr (ptr i8)) (ptr u64)]
+        (-> i32))
+
+(extern ghostty_formatter_free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
+
+(extern ghostty_terminal_continuation_alloc
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) (ptr (ptr i8)) (ptr u64)]
+        (-> i32))
+
+(extern ghostty_snapshot_encode_alloc
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr i8) (ptr (ptr i8)) (ptr u64)]
+        (-> i32))
+
+(extern ghostty_snapshot_decoder_new_buf
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr (ptr i8)) (ptr i8) u64]
+        (-> i32))
+
+(extern ghostty_snapshot_decoder_decode
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) (ptr (ptr i8))]
+        (-> i32))
+
+(extern ghostty_snapshot_decoder_free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
+
+(extern ghostty_free :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> void))
+
+(extern realloc :cc (cc/NativeCc::C) [(ptr i8) u64] (-> (ptr i8)))
+
+(extern free :cc (cc/NativeCc::C) [(ptr i8)] (-> void))
+
+(extern memcpy :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> (ptr i8)))
+
+(extern memcmp :cc (cc/NativeCc::C) [(ptr i8) (ptr i8) u64] (-> i32))
+
+(extern memmem
+        :cc
+        (cc/NativeCc::C)
+        [(ptr i8) u64 (ptr i8) u64]
+        (-> (ptr i8)))
+
+(extern strlen :cc (cc/NativeCc::C) [(ptr i8)] (-> u64))
+
+(extern snprintf :cc (cc/NativeCc::C) [(ptr i8) u64 (ptr i8) ...] (-> i32))
+
+;;; GHOSTTY_TERMINAL_DATA_COLS, _ROWS, _ACTIVE_SCREEN and _MODE.
+(const DATA-COLS 1)
+
+(const DATA-ROWS 2)
+
+(const DATA-ACTIVE-SCREEN 6)
+
+(const DATA-MODE 37)
+
+;;; GHOSTTY_ROW_DATA_WRAP, GHOSTTY_CELL_DATA_WIDE and _HAS_TEXT.
+(const ROW-WRAP 1)
+
+(const CELL-WIDE 3)
+
+(const CELL-HAS-TEXT 4)
+
+;;; GhosttyCellWide.
+(const WIDE 1)
+
+(const SPACER-TAIL 2)
+
+(const SPACER-HEAD 3)
+
+(const FORMAT-VT 1)
+
+;;; Modes that are ANSI's, not DEC's, have the top bit set.
+(const MODE-INSERT 32772)
+
+(const MODE-LINEFEED 32788)
+
+;;; ---- output -----------------------------------------------------------------------
+;;; Bytes to send. FAILED once anything that had to be in them could not be.
+(defstruct Restore
+  [(bytes (ptr i8)) (length i64) (capacity i64) (failed bool)])
+
+(defn nothing [] (-> (ptr i8))
+  (p/cast (ptr i8) 0))
+
+(defn nothing? [(pointer (ptr i8))] (-> bool)
+  (= (p/cast i64 pointer) 0))
+
+(defn discard! [(r (ptr Restore))] (-> void)
+  (free (.bytes r))
+  (set! r (zeroed Restore)))
+
+(defn add! [(r (ptr Restore)) (bytes (ptr i8)) (length i64)] (-> void)
+  (when (and (> (+ (.length r) length) (.capacity r)) (not (.failed r)))
+    (let [capacity (* 2 (+ (.length r) length))
+          grown (realloc (.bytes r) (p/cast u64 capacity))]
+      (if (nothing? grown)
+          (set! (.failed r) true)
+          (do (set! (.bytes r) grown) (set! (.capacity r) capacity)))))
+  (when (and (> length 0) (not (.failed r)))
+    (memcpy (index (.bytes r) (.length r)) bytes (p/cast u64 length))
+    (set! (.length r) (+ (.length r) length))))
+
+(defn text! [(r (ptr Restore)) (text (ptr i8))] (-> void)
+  (add! r text (p/cast i64 (strlen text))))
+
+(defn move-to! [(r (ptr Restore)) (x i64) (y i64)] (-> void)
+  (let [(mut buffer) (zeroed (array i8 48))
+        out (p/cast (ptr i8) (mut buffer))]
+    (snprintf out (: 48 u64) c"\x1b;[%lld;%lldH" (+ y 1) (+ x 1))
+    (text! r out)))
+
+;;; ---- reading the terminal ---------------------------------------------------------
+(defn cells [(t (ptr i8)) (what i32)] (-> i64)
+  (let [(mut value) (zeroed u16)]
+    (ghostty_terminal_get t what (p/cast (ptr i8) (mut value)))
+    (p/cast i64 value)))
+
+(defn full-screen? [(t (ptr i8))] (-> bool)
+  (let [(mut value) (zeroed i32)]
+    (ghostty_terminal_get t DATA-ACTIVE-SCREEN (p/cast (ptr i8) (mut value)))
+    (= value (: 1 i32))))
+
+(defn mode-set? [(t (ptr i8)) (mode i64)] (-> bool)
+  (let [(mut query) (ModeQuery :mode (p/cast u16 mode) :value false)]
+    (and (= (ghostty_terminal_get t DATA-MODE (p/cast (ptr i8) (mut query)))
+            (: 0 i32))
+         (.value query))))
+
+(defn cell-at! [(r (ptr Restore)) (t (ptr i8)) (x i64) (y i64)] (-> GridRef)
+  (let [(mut found)
+          (GridRef
+            :size (sizeof GridRef)
+            :node (nothing)
+            :x (: 0 u16)
+            :y (: 0 u16))
+        point
+          (Point
+            :tag (: 0 i32)
+            :reserved (: 0 i32)
+            :x (p/cast u16 x)
+            :y (p/cast u32 y)
+            :padding (: 0 u64))]
+    (when (!= (ghostty_terminal_grid_ref t point (mut found)) (: 0 i32))
+      (set! (.failed r) true))
+    found))
+
+(defn wide-of! [(r (ptr Restore)) (t (ptr i8)) (x i64) (y i64)] (-> i64)
+  (let [(mut at) (cell-at! r t x y)
+        (mut cell) (zeroed u64)
+        (mut wide) (zeroed i32)]
+    (if (.failed r)
+        0
+        (do
+          (ghostty_grid_ref_cell (mut at) (mut cell))
+          (ghostty_cell_get cell CELL-WIDE (p/cast (ptr i8) (mut wide)))
+          (p/cast i64 wide)))))
+
+(defn text-at? [(r (ptr Restore)) (t (ptr i8)) (x i64) (y i64)] (-> bool)
+  (let [(mut at) (cell-at! r t x y)
+        (mut cell) (zeroed u64)
+        (mut text) false]
+    (if (.failed r)
+        false
+        (do
+          (ghostty_grid_ref_cell (mut at) (mut cell))
+          (ghostty_cell_get cell CELL-HAS-TEXT (p/cast (ptr i8) (mut text)))
+          text))))
+
+(defn wraps? [(r (ptr Restore)) (t (ptr i8)) (y i64)] (-> bool)
+  (let [(mut at) (cell-at! r t 0 y)
+        (mut row) (zeroed u64)
+        (mut wrap) false]
+    (if (.failed r)
+        false
+        (do
+          (ghostty_grid_ref_row (mut at) (mut row))
+          (ghostty_row_get row ROW-WRAP (p/cast (ptr i8) (mut wrap)))
+          wrap))))
+
+;;; Add T's row Y, up to column LAST. STATE is what goes around it: the cursor, its
+;;; style and the margins; MODES also the modes and the tab stops.
+(defn add-row! [(r (ptr Restore))
+                (t (ptr i8))
+                (y i64)
+                (last i64)
+                (state bool)
+                (modes bool)] (-> void)
+  (let [(mut selection)
+          (Selection
+            :size (sizeof Selection)
+            :start (cell-at! r t 0 y)
+            :end (cell-at! r t last y)
+            :rectangle false)
+        options
+          (FormatOptions
+            :size (sizeof FormatOptions)
+            :emit FORMAT-VT
+            :unwrap false
+            :trim false
+            :extra
+              (TerminalExtra
+                :size (sizeof TerminalExtra)
+                :palette false
+                :modes modes
+                :scrolling-region state
+                :tabstops modes
+                :pwd false
+                :keyboard state
+                :screen
+                  (ScreenExtra
+                    :size (sizeof ScreenExtra)
+                    :cursor state
+                    :style state
+                    :hyperlink state
+                    :protection state
+                    :kitty-keyboard state
+                    :charsets state))
+            :selection (p/cast (ptr Selection) (mut selection)))
+        (mut formatter) (nothing)
+        (mut text) (nothing)
+        (mut length) (zeroed u64)]
+    (when (not (.failed r))
+      (if (or (!= (ghostty_formatter_terminal_new (nothing)
+                                                  (mut formatter)
+                                                  t
+                                                  options)
+                  (: 0 i32))
+              (!= (ghostty_formatter_format_alloc formatter
+                                                  (nothing)
+                                                  (mut text)
+                                                  (mut length))
+                  (: 0 i32)))
+          (set! (.failed r) true)
+          (do
+            (add! r text (p/cast i64 length))
+            (ghostty_free (nothing) text length)))
+      (ghostty_formatter_free formatter))))
+
+;;; ---- the screen -------------------------------------------------------------------
+;;; Leave the full screen, whichever way a program entered it.
+(defn leave-full-screen! [(r (ptr Restore))] (-> void)
+  (text! r c"\x1b;[?47l\x1b;[?1047l\x1b;[?1049l"))
+
+;;; An empty screen on which text lands where it is put: no style, link, protection,
+;;; character set, margins, origin mode, insert mode or linefeed mode, and lines wrap.
+(defn blank-screen! [(r (ptr Restore))] (-> void)
+  (text! r
+         c"\x1b;[0m\x1b;]8;;\x1b;\\\x1b;[0\"q\x1b;(B\x1b;)B\x1b;*B\x1b;+B\x0f;\x1b;}")
+  (text! r
+         c"\x1b;[?6l\x1b;[?69h\x1b;[s\x1b;[?69l\x1b;[r\x1b;[4l\x1b;[20l\x1b;[?7h")
+  (text! r c"\x1b;[H\x1b;[J"))
+
+;;; Mark row Y as going on in the next, as text running past its end does, so that a
+;;; resize or a copy joins them. The next row is drawn over what this prints there.
+(defn wrap-row! [(r (ptr Restore)) (t (ptr i8)) (y i64) (last i64)] (-> void)
+  (let [end (wide-of! r t last y)]
+    (cond
+      (= end SPACER-HEAD)
+      ; A wide character that did not fit. Without it there is nothing to wrap.
+      (when (= (wide-of! r t 0 (+ y 1)) WIDE)
+        (move-to! r last y)
+        (add-row! r t (+ y 1) 1 false false))
+      (or (= end SPACER-TAIL) (text-at? r t last y)) (text! r c" \r\x1b;[X")
+      :else (do))))
+
+(defn add-rows! [(r (ptr Restore)) (t (ptr i8))] (-> void)
+  (let [last (- (cells t DATA-COLS) 1)
+        rows (cells t DATA-ROWS)]
+    (for [y (range 0 rows)]
+      (move-to! r 0 y)
+      (add-row! r t y last false false)
+      (when (and (< y (- rows 1)) (wraps? r t y)) (wrap-row! r t y last))
+      (text! r c"\x1b;[0m\x1b;]8;;\x1b;\\"))))
+
+;;; The screen T shows, then its cursor. MODES also restores T's modes, which come first
+;;; because entering the full screen clears it; the ones that move text wait for the end.
+(defn add-screen! [(r (ptr Restore)) (t (ptr i8)) (modes bool)] (-> void)
+  (let [(mut around) (zeroed Restore)
+        (mut inside) (zeroed Restore)]
+    ; Ghostty writes state only around some text. Take one cell's, and leave the text out.
+    (add-row! (mut around) t 0 0 true modes)
+    (add-row! (mut inside) t 0 0 false false)
+    (if (or (.failed around) (.failed inside))
+        (set! (.failed r) true)
+        (let [home
+                (if modes
+                    (memmem (.bytes around)
+                            (p/cast u64 (.length around))
+                            c"\x1b;[H"
+                            (: 3 u64))
+                    (.bytes around))
+              before
+                (if modes
+                    (+ (- (p/cast i64 home) (p/cast i64 (.bytes around))) 3)
+                    0)
+              after (+ before (.length inside))]
+          (if (or (and modes (nothing? home))
+                  (> after (.length around))
+                  (and (> (.length inside) 0)
+                       (!= (memcmp (index (.bytes around) before)
+                                   (.bytes inside)
+                                   (p/cast u64 (.length inside)))
+                           (: 0 i32))))
+              (set! (.failed r) true)
+              (do
+                (add! r (.bytes around) before)
+                (when modes
+                  (let [entered
+                          (or (mode-set? t 1049)
+                              (mode-set? t 1047)
+                              (mode-set? t 47))]
+                    (cond
+                      (and (full-screen? t) (not entered))
+                      (text! r c"\x1b;[?1049h")
+                      (and entered (not (full-screen? t)))
+                      (leave-full-screen! r)
+                      :else (do))))
+                (blank-screen! r)
+                (add-rows! r t)
+                (when modes
+                  (when (mode-set? t MODE-INSERT) (text! r c"\x1b;[4h"))
+                  (when (mode-set? t MODE-LINEFEED) (text! r c"\x1b;[20h"))
+                  (when (mode-set? t 69) (text! r c"\x1b;[?69h"))
+                  (when (mode-set? t 6) (text! r c"\x1b;[?6h"))
+                  (when (not (mode-set? t 7)) (text! r c"\x1b;[?7l")))
+                (text! r c"\x1b;[=0;1u")
+                (add! r
+                      (index (.bytes around) after)
+                      (- (.length around) after))))))
+    (discard! (mut around))
+    (discard! (mut inside))))
+
+;;; Another terminal with everything in T, or nil.
+(defn copy-of [(t (ptr i8))] (-> (ptr i8))
+  (let [(mut snapshot) (nothing)
+        (mut length) (zeroed u64)
+        (mut decoder) (nothing)
+        (mut copy) (nothing)]
+    (when (= (ghostty_snapshot_encode_alloc t
+                                            (nothing)
+                                            (mut snapshot)
+                                            (mut length))
+             (: 0 i32))
+      (when (= (ghostty_snapshot_decoder_new_buf (nothing)
+                                                 (mut decoder)
+                                                 snapshot
+                                                 length)
+               (: 0 i32))
+        (when (!= (ghostty_snapshot_decoder_decode decoder (mut copy))
+                  (: 0 i32))
+          (set! copy (nothing)))
+        (ghostty_snapshot_decoder_free decoder))
+      (ghostty_free (nothing) snapshot length))
+    copy))
+
+;;; What a full-screen program will leave behind when it ends: the screen it covered.
+;;; Only a copy of T can be taken out of the full screen to look.
+(defn add-covered-screen! [(r (ptr Restore)) (t (ptr i8))] (-> void)
+  (let [copy (copy-of t)
+        leave
+          (cond
+            (mode-set? t 1049) c"\x18;\x1b;[?1049l"
+            (mode-set? t 1047) c"\x18;\x1b;[?1047l"
+            (mode-set? t 47) c"\x18;\x1b;[?47l"
+            :else c"\x18;\x1b;[?1049l")]
+    (if (nothing? copy)
+        (set! (.failed r) true)
+        (do
+          (ghostty_terminal_vt_write copy leave (strlen leave))
+          (add-screen! r copy false)
+          ; Now, because this saves the cursor to come back to, and the modes that
+          ; add-screen! restores next can move it.
+          (text! r c"\x1b;[?1049h")
+          (ghostty_terminal_free copy)))))
+
+;;; Output that makes a terminal which saw only the end of T's output look and act like
+;;; T: both screens, modes, margins, tab stops, cursor, and an unfinished sequence. T
+;;; must keep unfinished sequences (GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES). FAILED
+;;; if any of it could not be had; either way, discard! it.
+(defn restore-of [(t (ptr i8))] (-> Restore)
+  (let [(mut r) (zeroed Restore)
+        (mut unfinished) (nothing)
+        (mut length) (zeroed u64)]
+    ; The other terminal may be inside a sequence of its own.
+    (text! (mut r) c"\x18;")
+    (leave-full-screen! (mut r))
+    (when (full-screen? t) (add-covered-screen! (mut r) t))
+    (add-screen! (mut r) t true)
+    (if (= (ghostty_terminal_continuation_alloc t
+                                                (nothing)
+                                                (mut unfinished)
+                                                (mut length))
+           (: 0 i32))
+        (do
+          (add! (mut r) unfinished (p/cast i64 length))
+          (ghostty_free (nothing) unfinished length))
+        (set! (.failed r) true))
+    r))
