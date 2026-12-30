@@ -1,0 +1,7 @@
+#!/bin/sh
+# Keep FEED holding the shared jim-bus roster + recent messages for as long as
+# process OWNER runs. Used by widgets/agents.coil.
+feed=$1
+owner=$2
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+exec python3 -u "$here/bus.py" watch-feed "$feed" "$owner"

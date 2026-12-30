@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "jim": {
+      "command": "${HOME}/.local/bin/jim-bus",
+      "args": ["channel"]
+    }
+  }
+}

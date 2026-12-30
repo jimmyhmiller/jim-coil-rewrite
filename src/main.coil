@@ -31,6 +31,7 @@
 (import "jim.pane-menu" :as pane-menu)
 (import "jim.remote" :as remote)
 (import "jim.remote-wire" :as wire)
+(import "jim.processes" :as processes)
 (import "jim.widget-kit.json" :as kit-json)
 
 ;;; FACE holds the project in 3D: its PLATE, the solid wall of the cube that
@@ -1379,6 +1380,10 @@
       (if (>= (.selected s) 0)
           (do (canvas/add-widget-visible! (current) (ns c"remote")) (do))
           (do (status! c"Create or show a project first") (do)))
+      (= id 37)
+      (if (>= (.selected s) 0)
+          (do (canvas/add-widget-visible! (current) (ns c"agents")) (do))
+          (do (status! c"Create or show a project first") (do)))
       (= id 31)
       (palette/prompt! 31
                        c"Diff wall: working, staged, unstaged, range BASE, or pr N; per=hunk path=GLOB exclude=GLOB repo=PATH"
@@ -1509,6 +1514,39 @@
     (remote/close! (load (remote-cell)))
     (store! (remote-cell) (p/cast (ptr remote/Server) 0))
     (do)))
+
+(defn codex-bridge-cell [] (-> (ptr i64))
+  (p/alloc-static i64))
+
+;;; Run `jim-bus codex` as a child of Jim Coil so it inherits Local Network
+;;; permission to reach Gatekeeper on computer.jimmyhmiller.com and exits cleanly
+;;; when Jim quits.
+(defn codex-bridge-start! [] (-> void)
+  (when (and (= (load (codex-bridge-cell)) 0)
+             (runtime/exists? (ns c"build/ghostty/share/jim/bus/bus.py")))
+    (let [(mut pid-buf) (al/ArrayList::new [u8] (alloc/malloc-allocator))]
+      (text/push-i64! (mut pid-buf) (p/cast i64 (getpid)))
+      (store! (codex-bridge-cell)
+              (processes/spawn-process ["python3"
+                                        "-u"
+                                        "build/ghostty/share/jim/bus/bus.py"
+                                        "codex"
+                                        "--owner-pid"
+                                        (text/str pid-buf)
+                                        "--log-file"
+                                        "~/.jim-coil/bus/codex.log"]
+                                       "."))
+      (free! (mut pid-buf)))
+    0)
+  (do))
+
+(defn codex-bridge-stop! [] (-> void)
+  (let [h (load (codex-bridge-cell))]
+    (when (!= h 0)
+      (processes/release-process h)
+      (store! (codex-bridge-cell) 0)
+      0))
+  (do))
 
 (defn joined [(start (ptr i8)) (end (ptr i8))] (-> (ptr i8))
   (msg (ptr i8) (ns start) (sel c"stringByAppendingString:") [(ptr i8)] end))
@@ -2881,6 +2919,7 @@
         (let [s (shell)]
           (do
             (remote-start!)
+            (codex-bridge-start!)
             (while (and (.running s)
                         (!= (msg i8 (.window s) (sel c"isVisible") [])
                             (: 0 i8)))
@@ -2947,6 +2986,7 @@
                                          (* 1000.0
                                             (- (timings/now) start)))))
                     (release frame-pool)))))
+            (codex-bridge-stop!)
             (remote-stop!)
             (remember-window-frame!)
             (save-layout!)

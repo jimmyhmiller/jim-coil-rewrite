@@ -125,6 +125,7 @@
   (assert (boots? "diffwall"))
   (assert (boots? "run"))
   (assert (boots-with? "remote" "feed=build/widget-tests"))
+  (assert (boots-with? "agents" "feed=build/widget-tests"))
   (widgets/set-cache! true))
 
 (defn probe-source [(label String) (extra bool)] (-> String)
@@ -1354,4 +1355,23 @@
     (assert (widgets/settle! r))
     (assert (widgets/render! r 400.0 300.0 0.0))
     (assert (has-text? r "no route to host"))
+    (widgets/free! r)))
+
+(deftest the-agents-widget-lists-online-agents-and-targets-replies
+  (write-feed! "{\"ok\":true,\"seq\":2,\"agents\":[{\"id\":\"claude-mac\",\"name\":\"Mac\",\"runtime\":\"claude\",\"host\":\"mac\",\"cwd\":\"~/Code\"},{\"id\":\"codex-computer\",\"name\":\"Remote\",\"runtime\":\"codex\",\"host\":\"computer\",\"cwd\":\"/home/jimmy\"}],\"messages\":[{\"seq\":1,\"from\":\"claude-mac\",\"topic\":\"agent.all\",\"text\":\"hello team\"},{\"seq\":2,\"from\":\"codex-computer\",\"topic\":\"agent.inbox.claude-mac\",\"text\":\"build green\"}]}")
+  (let [r (widgets/create "agents" "." "feed=build/widget-tests")]
+    (widgets/reload! r)
+    (assert (widgets/settle! r))
+    (assert (widgets/render! r 420.0 400.0 0.0))
+    (assert (has-text? r "To: all"))
+    (assert (has-text? r "claude-mac"))
+    (assert (has-text? r "codex-computer"))
+    (assert (has-text? r "claude-mac -> all"))
+    (assert (has-text? r "codex-computer -> @claude-mac"))
+    (assert (has-text? r "build green"))
+    ; Clicking an agent targets replies to it; clicking All clears back to broadcast.
+    (click! r "agent:1")
+    (assert (has-text? r "To: @codex-computer"))
+    (click! r "target-all")
+    (assert (has-text? r "To: all"))
     (widgets/free! r)))

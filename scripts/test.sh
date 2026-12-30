@@ -15,3 +15,4 @@ coil test tests/session_restore.coil --jit=native \
 python3 tests/session_test.py
 python3 tests/jimc_test.py
 python3 tests/remote_terminal_test.py
+python3 tests/bus_test.py

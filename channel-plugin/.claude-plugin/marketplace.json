@@ -1,0 +1,12 @@
+{
+  "name": "jim-local",
+  "owner": { "name": "Jimmy Miller" },
+  "description": "Local-only marketplace for the Jim Coil cross-machine agent bus channel.",
+  "plugins": [
+    {
+      "name": "jim",
+      "source": "./jim",
+      "description": "Bridges this Claude Code session to the shared Gatekeeper-backed Jim agent bus (Mac + computer.jimmyhmiller.com)."
+    }
+  ]
+}

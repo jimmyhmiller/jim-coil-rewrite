@@ -1,0 +1,423 @@
+(module widgets.agents)
+(import "coil.alloc" :as alloc)
+(import "coil.arraylist" :use *)
+(import "coil.fs" :as fs)
+(import "coil.libc" :as libc)
+(import "coil.primitive" :as p)
+(import "coil.slice" :use *)
+(import "coil.string" :as str)
+(import "jim.widget-api" :use *)
+(import "jim.widget-kit.text" :as text)
+(import "jim.widget-kit.json" :as json)
+(import "jim.widget-kit.proc" :as proc)
+(import "jim.widget-kit.git-view" :as gv)
+
+;;; Live roster and shared chat for Claude, Codex, and Antigravity agents across
+;;; this Mac and computer.jimmyhmiller.com via Gatekeeper /bus.
+;;;
+;;; Opening it: "agents", or "agents feed=DIR" for tests.
+(const WATCHER "build/ghostty/share/jim/bus/watch-bus")
+
+(const BUS-CLI "build/ghostty/share/jim/bus/bus.py")
+
+(const CARD-SELECTED 0x223244)
+
+(defstruct Agent
+  [(id (ArrayList u8))
+   (name (ArrayList u8))
+   (runtime (ArrayList u8))
+   (host (ArrayList u8))
+   (cwd (ArrayList u8))])
+
+(defstruct ChatMsg
+  [(seq i64)
+   (sender (ArrayList u8))
+   (topic (ArrayList u8))
+   (text (ArrayList u8))])
+
+(defstruct Agents
+  [(watcher proc/Job)
+   (sender-job proc/Job)
+   (feed (ArrayList u8))
+   (owns-feed bool)
+   (heard bool)
+   (problem (ArrayList u8))
+   (agents (ArrayList Agent))
+   (messages (ArrayList ChatMsg))
+   ;; Empty means broadcast ("all"); otherwise an agent id.
+   (target (ArrayList u8))
+   (draft (ArrayList u8))])
+
+(defn empty-text [] (-> (ArrayList u8))
+  (ArrayList::new [u8] (alloc/malloc-allocator)))
+
+(defn free-agent! [(a (ptr Agent))] (-> void)
+  (free! (mut (.id a)))
+  (free! (mut (.name a)))
+  (free! (mut (.runtime a)))
+  (free! (mut (.host a)))
+  (free! (mut (.cwd a))))
+
+(defn clear-agents! [(w (ptr Agents))] (-> void)
+  (for [i (range 0 (len (.agents w)))]
+    (free-agent! (elem (field w agents) i)))
+  (clear! (mut (.agents w))))
+
+(defn free-msg! [(m (ptr ChatMsg))] (-> void)
+  (free! (mut (.sender m)))
+  (free! (mut (.topic m)))
+  (free! (mut (.text m))))
+
+(defn clear-messages! [(w (ptr Agents))] (-> void)
+  (for [i (range 0 (len (.messages w)))]
+    (free-msg! (elem (field w messages) i)))
+  (clear! (mut (.messages w))))
+
+(defn member [(reply (ptr json/Reply)) (object i64) (key String)]
+  (-> (ArrayList u8))
+  (let [(mut out) (empty-text)]
+    (json/field-into! reply object key (mut out) "")
+    out))
+
+(defn push-id! [(out (ptr (ArrayList u8))) (prefix String) (i i64)] (-> void)
+  (clear! (mut out))
+  (text/push-str! out prefix)
+  (text/push-i64! out i))
+
+;;; ---- feed ---------------------------------------------------------------------------
+
+(defn take-feed! [(w (ptr Agents)) (source String)] (-> void)
+  (let [(mut reply) (json/parse source)
+        root (json/root (mut reply))]
+    (set! (.heard w) true)
+    (clear! (mut (.problem w)))
+    (if (json/ok? (mut reply))
+        (let [alist (json/get (mut reply) root "agents")
+              mlist (json/get (mut reply) root "messages")]
+          (clear-agents! w)
+          (for [i (range 0 (json/count (mut reply) alist))]
+            (let [a (json/nth (mut reply) alist i)]
+              (push! (mut (.agents w))
+                     (Agent
+                       :id (member (mut reply) a "id")
+                       :name (member (mut reply) a "name")
+                       :runtime (member (mut reply) a "runtime")
+                       :host (member (mut reply) a "host")
+                       :cwd (member (mut reply) a "cwd")))))
+          (clear-messages! w)
+          (for [i (range 0 (json/count (mut reply) mlist))]
+            (let [m (json/nth (mut reply) mlist i)]
+              (push! (mut (.messages w))
+                     (ChatMsg
+                       :seq (json/field-i64 (mut reply) m "seq" 0)
+                       :sender (member (mut reply) m "from")
+                       :topic (member (mut reply) m "topic")
+                       :text (member (mut reply) m "text"))))))
+        (json/error-into! (mut reply) (field w problem)))
+    (json/free! (mut reply))))
+
+(defn feed-path [(w (ptr Agents)) (out (ptr (ArrayList u8)))] (-> void)
+  (text/push-str! out (text/str (.feed w)))
+  (text/push-str! out "/feed.json"))
+
+(defn read-feed! [(w (ptr Agents))] (-> void)
+  (let [(mut path) (empty-text)]
+    (feed-path w (mut path))
+    (match (fs/read-file (alloc/malloc-allocator) (text/str path))
+      (Err [_] (do))
+      (Ok [bytes]
+          (take-feed! w (cast String bytes))
+          (alloc/free [u8] (alloc/malloc-allocator) bytes)
+          (do)))
+    (free! (mut path))))
+
+(defn watch-bus! [(w (ptr Agents))] (-> void)
+  (when (.owns-feed w)
+    (let [(mut path) (empty-text)
+          (mut owner) (empty-text)]
+      (feed-path w (mut path))
+      (text/push-i64! (mut owner) (p/cast i64 (libc/getpid)))
+      (proc/start! (field w watcher)
+                   ["/bin/sh" WATCHER (text/str path) (text/str owner)]
+                   "."
+                   0)
+      (free! (mut path))
+      (free! (mut owner)))
+    0)
+  (do))
+
+;;; ---- sending ------------------------------------------------------------------------
+
+(defn send-draft! [(w (ptr Agents))] (-> void)
+  (let [body (text/trim (text/str (.draft w)))]
+    (when (and (> (len body) 0) (not (proc/running? (field w sender-job))))
+      (let [(mut dest) (empty-text)]
+        (if (= (len (.target w)) 0)
+            (text/push-str! (mut dest) "all")
+            (do
+              (text/push-str! (mut dest) "agent:")
+              (text/push-str! (mut dest) (text/str (.target w)))))
+        (proc/start! (field w sender-job)
+                     ["python3"
+                      BUS-CLI
+                      "send"
+                      "--to"
+                      (text/str dest)
+                      "--from"
+                      "jim-ui"
+                      "--text"
+                      body]
+                     "."
+                     0)
+        (free! (mut dest)))
+      0))
+  (do))
+
+(defn sent! [(w (ptr Agents))] (-> void)
+  (if (= (.code (field w sender-job)) 0)
+      (do (clear! (mut (.draft w))) (clear! (mut (.problem w))))
+      (let [said (text/trim (proc/output (field w sender-job)))]
+        (clear! (mut (.problem w)))
+        (text/push-str! (field w problem) "send failed")
+        (when (> (len said) 0)
+          (text/push-str! (field w problem) ": ")
+          (text/push-str! (field w problem) said)
+          0)))
+  (proc/reset! (field w sender-job)))
+
+;;; ---- drawing ------------------------------------------------------------------------
+
+(defn compose-row! [(w (ptr Agents)) (ui (ptr Ui))] (-> void)
+  (let [(mut to-label) (empty-text)
+        (mut placeholder) (empty-text)]
+    (if (= (len (.target w)) 0)
+        (do
+          (text/push-str! (mut to-label) "To: all")
+          (text/push-str! (mut placeholder) "Broadcast to all agents…"))
+        (do
+          (text/push-str! (mut to-label) "To: @")
+          (text/push-str! (mut to-label) (text/str (.target w)))
+          (text/push-str! (mut placeholder) "Message @")
+          (text/push-str! (mut placeholder) (text/str (.target w)))
+          (text/push-str! (mut placeholder) "…")))
+    (hstack! ui 6.0 0.0)
+    (align! ui CENTER)
+    (text! ui (text/str to-label) 11.5 gv/ACCENT true)
+    (when (> (len (.target w)) 0)
+      (button! ui "target-all" "All")
+      (variant! ui GHOST)
+      0)
+    (end! ui)
+    (hstack! ui 8.0 0.0)
+    (input! ui "draft" (text/str (.draft w)) (text/str placeholder))
+    (grow! ui 1.0)
+    (button! ui
+             "send"
+             (if (proc/running? (field w sender-job)) "Sending…" "Send"))
+    (variant! ui PRIMARY)
+    (end! ui)
+    (free! (mut to-label))
+    (free! (mut placeholder))))
+
+(defn agent-row! [(w (ptr Agents)) (ui (ptr Ui)) (i i64)] (-> void)
+  (let [a (elem (field w agents) i)
+        aid (text/str (.id a))
+        name (text/str (.name a))
+        runtime (text/str (.runtime a))
+        host (text/str (.host a))
+        cwd (text/str (.cwd a))
+        selected (= (text/str (.target w)) aid)
+        (mut click-id) (empty-text)
+        (mut meta) (empty-text)]
+    (when (> (len runtime) 0) (text/push-str! (mut meta) runtime) 0)
+    (when (> (len host) 0)
+      (when (> (len meta) 0) (text/push-str! (mut meta) " · ") 0)
+      (text/push-str! (mut meta) host)
+      0)
+    (when (and (> (len name) 0) (!= name aid))
+      (when (> (len meta) 0) (text/push-str! (mut meta) " · ") 0)
+      (text/push-str! (mut meta) name)
+      0)
+    (hstack! ui 10.0 8.0)
+    (bg! ui (if selected CARD-SELECTED gv/CARD))
+    (radius! ui 6.0)
+    (align! ui CENTER)
+    (push-id! (mut click-id) "agent:" i)
+    (clickable! ui (text/str click-id) false)
+    (vstack! ui 2.0 0.0)
+    (grow! ui 1.0)
+    (text! ui aid 12.5 (if selected gv/ACCENT gv/INK) true)
+    (clip! ui)
+    (when (> (len cwd) 0)
+      (text! ui cwd 10.5 gv/MUTED false)
+      (clip! ui)
+      0)
+    (end! ui)
+    (when (> (len meta) 0)
+      (text! ui
+             (text/str meta)
+             11.0
+             (if (= host "computer") gv/WARN gv/ACCENT)
+             true)
+      0)
+    (end! ui)
+    (free! (mut click-id))
+    (free! (mut meta))))
+
+(defn format-scope [(topic String) (out (ptr (ArrayList u8)))] (-> void)
+  (cond
+    (= topic "agent.all") (text/push-str! out "all")
+    (text/starts-with? topic "agent.inbox.")
+    (do
+      (text/push-str! out "@")
+      (text/push-str! out (String::sub topic 12 (len topic))))
+    :else (text/push-str! out topic)))
+
+(defn message-row! [(w (ptr Agents)) (ui (ptr Ui)) (i i64)] (-> void)
+  (let [m (elem (field w messages) i)
+        (mut header) (empty-text)]
+    (text/push-str! (mut header) (text/str (.sender m)))
+    (text/push-str! (mut header) " -> ")
+    (format-scope (text/str (.topic m)) (mut header))
+    (vstack! ui 3.0 8.0)
+    (bg! ui gv/CARD)
+    (radius! ui 6.0)
+    (text! ui (text/str header) 11.0 gv/ACCENT true)
+    (text! ui (text/str (.text m)) 12.5 gv/INK false)
+    (wrap! ui)
+    (end! ui)
+    (free! (mut header))))
+
+(defn body! [(w (ptr Agents)) (ui (ptr Ui))] (-> void)
+  (compose-row! w ui)
+  (when (> (len (.problem w)) 0)
+    (text! ui (text/str (.problem w)) 11.5 gv/ERR false)
+    (wrap! ui)
+    0)
+  (cond
+    (not (.heard w)) (text! ui "Connecting to bus…" 12.0 gv/MUTED false)
+    :else
+    (do
+      (text! ui "Online agents" 11.0 gv/MUTED true)
+      (if (= (len (.agents w)) 0)
+          (text! ui "No agents online." 11.5 gv/MUTED false)
+          (for [i (range 0 (len (.agents w)))] (agent-row! w ui i)))
+      (divider! ui)
+      (text! ui "Recent messages" 11.0 gv/MUTED true)
+      (if (= (len (.messages w)) 0)
+          (text! ui "No messages yet." 11.5 gv/MUTED false)
+          (let [count (len (.messages w))]
+            (for [k (range 0 count)]
+              (message-row! w ui (- (- count 1) k))))))))
+
+;;; ---- widget -------------------------------------------------------------------------
+
+(impl Widget Agents
+  (render [(self (ptr Agents)) (ui (ptr Ui))]
+    (-> void)
+    (let [(mut title) (empty-text)]
+      (text/push-str! (mut title) "Agents")
+      (when (> (len (.agents self)) 0)
+        (text/push-str! (mut title) " · ")
+        (text/push-i64! (mut title) (len (.agents self)))
+        (text/push-str! (mut title) " online")
+        0)
+      (title! ui (text/str title))
+      (free! (mut title)))
+    (watch! ui (text/str (.feed self)))
+    (vstack! ui 8.0 12.0)
+    (body! self ui)
+    (end! ui))
+  (event [(self (ptr Agents)) (e (ptr Event))]
+    (-> void)
+    (cond
+      (files-changed? e) (read-feed! self)
+      (tick? e)
+      (when (proc/running? (field self sender-job))
+        (when (proc/poll! (field self sender-job)) (sent! self)))
+      (changed? e "draft") (text/set-str! (field self draft) (.text e))
+      (submitted? e "draft")
+      (do
+        (text/set-str! (field self draft) (.text e))
+        (send-draft! self))
+      (clicked? e "send") (send-draft! self)
+      (clicked? e "target-all") (clear! (mut (.target self)))
+      (id-prefix? e "agent:")
+      (let [i (id-number e "agent:")]
+        (when (and (>= i 0) (< i (len (.agents self))))
+          (let [aid (text/str (.id (elem (field self agents) i)))]
+            (if (= (text/str (.target self)) aid)
+                (clear! (mut (.target self)))
+                (text/set-str! (field self target) aid)))))
+      :else (do)))
+  (save [(self (ptr Agents)) (s (ptr Snapshot))] (-> void)
+    (do))
+  (animating? [(self (ptr Agents))]
+    (-> bool)
+    (proc/running? (field self sender-job)))
+  (destroy! [(self (ptr Agents))]
+    (-> void)
+    (proc/free! (field self watcher))
+    (proc/free! (field self sender-job))
+    (when (.owns-feed self)
+      (let [(mut path) (empty-text)]
+        (feed-path self (mut path))
+        (text/push-byte! (mut path) (: 0 u8))
+        (libc/unlink (p/cast (ptr i8) (data (slice path))))
+        (text/set-str! (mut path) (text/str (.feed self)))
+        (text/push-byte! (mut path) (: 0 u8))
+        (libc/rmdir (p/cast (ptr i8) (data (slice path))))
+        (free! (mut path)))
+      0)
+    (clear-agents! self)
+    (free! (mut (.agents self)))
+    (clear-messages! self)
+    (free! (mut (.messages self)))
+    (free! (mut (.feed self)))
+    (free! (mut (.problem self)))
+    (free! (mut (.target self)))
+    (free! (mut (.draft self)))
+    (alloc/destroy [Agents] (alloc/malloc-allocator) self)
+    (do)))
+
+(defn make-feed! [(out (ptr (ArrayList u8)))] (-> bool)
+  (let [base (libc/getenv c"TMPDIR")]
+    (text/push-str! out
+                    (if (= (p/cast i64 base) 0) "/tmp/" (str/from-cstr base)))
+    (text/push-str! out "/jim-agents.XXXXXX")
+    (text/push-byte! out (: 0 u8))
+    (let [made (libc/mkdtemp (p/cast (ptr i8) (data (slice (load out)))))]
+      (set! (.len out) (- (len (load out)) 1))
+      (!= (p/cast i64 made) 0))))
+
+(defn boot [(saved (ptr Snapshot)) (out (ptr (dyn Widget)))] (-> void)
+  (let [args (text/trim (get-text saved "jim.args" ""))
+        given-feed (text/starts-with? args "feed=")
+        w
+          (alloc/box! (alloc/malloc-allocator)
+                      Agents
+                      (Agents
+                        :watcher (proc/job-new (host saved))
+                        :sender-job (proc/job-new (host saved))
+                        :feed (empty-text)
+                        :owns-feed (not given-feed)
+                        :heard false
+                        :problem (empty-text)
+                        :agents
+                          (ArrayList::new [Agent] (alloc/malloc-allocator))
+                        :messages
+                          (ArrayList::new [ChatMsg] (alloc/malloc-allocator))
+                        :target (empty-text)
+                        :draft (empty-text)))]
+    (if given-feed
+        (do
+          (text/set-str! (field w feed) (text/from args 5))
+          (read-feed! w))
+        (do
+          (when (not (make-feed! (field w feed)))
+            (set! (.owns-feed w) false)
+            (text/set-str! (field w problem)
+                           "Could not make a directory for the feed in $TMPDIR."))
+          (watch-bus! w)))
+    (set! out w)
+    (do)))

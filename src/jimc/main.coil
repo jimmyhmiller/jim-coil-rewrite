@@ -22,6 +22,14 @@
 
 (extern getcwd :cc (cc/NativeCc::C) [(ptr i8) u64] (-> (ptr i8)))
 
+(extern _NSGetExecutablePath :cc (cc/NativeCc::C) [(ptr i8) (ptr u32)] (-> i32))
+
+(extern realpath :cc (cc/NativeCc::C) [(ptr i8) (ptr i8)] (-> (ptr i8)))
+
+(extern access :cc (cc/NativeCc::C) [(ptr i8) i32] (-> i32))
+
+(extern execvp :cc (cc/NativeCc::C) [(ptr i8) (ptr (ptr i8))] (-> i32))
+
 (const USAGE-EXIT 2)
 
 (const FAILED-EXIT 1)
@@ -60,6 +68,7 @@ commands:
   canvas fit [--project P]
   action list
   action run TITLE|ID [--answer TEXT]        anything the palette does
+  bus [ARGS...]                              cross-machine agent bus (status, roster, send, read, wait, channel, mcp, codex, agy-watch)
   msg TOPIC [BODY]                           broadcast to every widget
   raw JSON                                   send one request as written
 
@@ -536,6 +545,91 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
             (print! (: 1 i32) text)
             (if (reply-ok? (trimmed-line text)) 0 FAILED-EXIT)))))))
 
+;;; ---- cross-machine agent bus ----------------------------------------------------
+
+;;; Resolve bus.py beside this jimc binary (checkout or release root), or $JIM_BUS_SCRIPT.
+(defn push-bus-script! [(out (ptr (ArrayList u8)))] (-> bool)
+  (let [override (getenv c"JIM_BUS_SCRIPT")]
+    (if (and (!= (p/cast i64 override) 0)
+             (= (access override (: 4 i32)) (: 0 i32)))
+        (do
+          (wire/push-str! out (str/from-cstr override))
+          (push! out (: 0 u8))
+          true)
+        (let [(mut raw) (zeroed (array i8 4096))
+              (mut resolved) (zeroed (array i8 4096))
+              (mut sz) (: 4096 u32)
+              (mut found) false]
+          (when (= (_NSGetExecutablePath (p/cast (ptr i8) (mut raw)) (mut sz))
+                   (: 0 i32))
+            (let [rp
+                    (realpath (p/cast (ptr i8) (mut raw))
+                              (p/cast (ptr i8) (mut resolved)))
+                  exe
+                    (str/from-cstr (if (!= (p/cast i64 rp) 0)
+                                       rp
+                                       (p/cast (ptr i8) (mut raw))))
+                  ;; Strip /build/bin/jimc -> root (3 slashes), or /bin/jimc -> build (2 slashes).
+                  (mut slash1) -1
+                  (mut slash2) -1
+                  (mut slash3) -1]
+              (for [i (range 0 (len exe))]
+                (when (= (get exe i) (: 47 u8))
+                  (set! slash3 (load slash2))
+                  (set! slash2 (load slash1))
+                  (set! slash1 i)))
+              ;; Candidate 1: <build>/ghostty/share/jim/bus/bus.py
+              (when (and (not (load found)) (> (load slash2) 0))
+                (clear! out)
+                (wire/push-str! out (String::sub exe 0 (load slash2)))
+                (wire/push-str! out "/ghostty/share/jim/bus/bus.py")
+                (push! out (: 0 u8))
+                (when (= (access (p/cast (ptr i8) (data (slice (load out))))
+                                 (: 4 i32))
+                         (: 0 i32))
+                  (set! found true)))
+              ;; Candidate 2: <root>/shell-integration/bus/bus.py
+              (when (and (not (load found)) (> (load slash3) 0))
+                (clear! out)
+                (wire/push-str! out (String::sub exe 0 (load slash3)))
+                (wire/push-str! out "/shell-integration/bus/bus.py")
+                (push! out (: 0 u8))
+                (when (= (access (p/cast (ptr i8) (data (slice (load out))))
+                                 (: 4 i32))
+                         (: 0 i32))
+                  (set! found true)))
+              ;; Candidate 3: ~/.local/bin/jim-bus
+              (when (not (load found))
+                (let [home (getenv c"HOME")]
+                  (when (!= (p/cast i64 home) 0)
+                    (clear! out)
+                    (wire/push-str! out (str/from-cstr home))
+                    (wire/push-str! out "/.local/bin/jim-bus")
+                    (push! out (: 0 u8))
+                    (when (= (access (p/cast (ptr i8) (data (slice (load out))))
+                                     (: 4 i32))
+                             (: 0 i32))
+                      (set! found true)))))))
+          (load found)))))
+
+(defn bus-command! [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
+  (let [a (alloc/malloc-allocator)
+        (mut script) (ArrayList::new [u8] a)]
+    (if (not (push-bus-script! (mut script)))
+        (do
+          (ArrayList::free! (mut script))
+          (failed "Could not locate shell-integration/bus/bus.py"))
+        (let [(mut exec-argv) (ArrayList::new [(ptr i8)] a)]
+          (push! (mut exec-argv) c"python3")
+          (push! (mut exec-argv) (p/cast (ptr i8) (data (slice script))))
+          (for [i (range 2 (p/cast i64 argc))]
+            (push! (mut exec-argv) (load (index argv i))))
+          (push! (mut exec-argv) (p/cast (ptr i8) 0))
+          (execvp c"python3" (data (slice exec-argv)))
+          (ArrayList::free! (mut exec-argv))
+          (ArrayList::free! (mut script))
+          (failed "Could not exec python3 for jimc bus")))))
+
 (defn main [(argc i32) (argv (ptr (ptr i8)))] (-> i64)
   (args/init! argc argv)
   (let [noun (args/nth 1)
@@ -561,6 +655,7 @@ The socket is ~/.jim-coil/control/socket, or $JIM_COIL_SOCKET.
       (do (print! (: 1 i32) USAGE) 0)
       (= noun "git") (git/run! verb)
       (= noun "review") (review/run! verb)
+      (= noun "bus") (bus-command! argc argv)
       (= noun "raw")
       (if (= (args/count) 3)
           (exchange verb)

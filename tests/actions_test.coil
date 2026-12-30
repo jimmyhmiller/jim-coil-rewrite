@@ -83,3 +83,8 @@
   (assert (>= (actions/match-score (ns c"run") 34) 0))
   (assert (>= (actions/match-score (ns c"test") 34) 0))
   (assert (>= (actions/match-score (ns c"build") 34) 0)))
+
+(deftest the-agent-bus-widget-is-found-by-what-it-connects
+  (assert (>= (actions/match-score (ns c"agents") 37) 0))
+  (assert (>= (actions/match-score (ns c"codex") 37) 0))
+  (assert (>= (actions/match-score (ns c"bus") 37) 0)))

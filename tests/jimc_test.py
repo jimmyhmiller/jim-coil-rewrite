@@ -323,6 +323,16 @@ class RepositoryTest(unittest.TestCase):
         self.jimc('review', 'add', '--file', 'f.txt', '--line', '1', '--body', 'y', ok=False)
         self.assertEqual(store.read_text(), '[1, 2, 3]')
 
+    def test_bus_forwards_arguments_to_bus_script(self):
+        fake = Path(self.tmp.name) / 'fake_bus.py'
+        fake.write_text('import json, sys; print(json.dumps({"ok": True, "argv": sys.argv[1:]}))\n')
+        result = subprocess.run([str(JIMC), 'bus', 'send', '--to', 'all', '--text', 'hi'],
+                                capture_output=True, text=True, timeout=10,
+                                env={**os.environ, 'JIM_BUS_SCRIPT': str(fake)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout),
+                         {'ok': True, 'argv': ['send', '--to', 'all', '--text', 'hi']})
+
 
 if __name__ == '__main__':
     unittest.main()

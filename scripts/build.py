@@ -53,13 +53,16 @@ holder_next.replace(APP / 'Contents/Helpers/jim-coalition')
 subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', 'dev.jim.coil', str(APP)], check=True)
 subprocess.run(['codesign', '--verify', '--strict', str(APP)], check=True)
 
-# `jimc` on PATH follows this checkout's build. Something else already called jimc
-# isn't ours to replace.
-LINK = Path.home() / '.local/bin/jimc'
-if LINK.is_symlink() or not LINK.exists():
-    LINK.parent.mkdir(parents=True, exist_ok=True)
-    LINK.unlink(missing_ok=True)
-    LINK.symlink_to(ROOT / 'build/bin/jimc')
-else:
-    print('Not linking jimc: ' + str(LINK) + ' already exists and is not a link')
+# `jimc` and `jim-bus` on PATH follow this checkout's build.
+for name, target in (
+    ('jimc', ROOT / 'build/bin/jimc'),
+    ('jim-bus', ROOT / 'shell-integration/bus/bus.py'),
+):
+    link = Path.home() / '.local/bin' / name
+    if link.is_symlink() or not link.exists():
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+    else:
+        print(f'Not linking {name}: {link} already exists and is not a link')
 print(APP)

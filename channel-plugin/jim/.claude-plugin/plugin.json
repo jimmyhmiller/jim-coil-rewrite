@@ -1,0 +1,8 @@
+{
+  "name": "jim",
+  "displayName": "Jim agent bus channel",
+  "version": "0.2.0",
+  "description": "Bidirectional cross-machine agent bus channel between Claude Code, Codex, Antigravity, and Jim Coil.",
+  "author": { "name": "Jimmy Miller" },
+  "license": "MIT"
+}

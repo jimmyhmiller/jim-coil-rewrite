@@ -105,3 +105,34 @@ exit 1' >/dev/null 2>&1; then
     fi
     TERM="$term" 'builtin' 'command' ssh "$@"
 }
+
+# claude: automatically enable the jim-bus channel for interactive sessions so plain
+# `claude` (and aliases like `cld`) joins the shared cross-machine bus without typing
+# `--channels plugin:jim@jim-local`. Set JIM_BUS_NO_CHANNELS=1 to bypass.
+function claude() {
+    'builtin' 'emulate' -L zsh
+    if [[ -n "${JIM_BUS_NO_CHANNELS:-}" || ! -t 0 || ! -t 1 ]] ||
+       [[ ! -x "$HOME/.local/bin/jim-bus" ]] ||
+       ! 'builtin' 'command' grep -q '"jim@jim-local"' "$HOME/.claude/plugins/installed_plugins.json" 2>/dev/null; then
+        'builtin' 'command' claude "$@"
+        return
+    fi
+
+    local arg first="${1:-}"
+    case "$first" in
+        (plugin|mcp|update|upgrade|doctor|config|setup-token|migrate-installer|auth|login|logout|install|help)
+            'builtin' 'command' claude "$@"
+            return
+            ;;
+    esac
+    for arg in "$@"; do
+        case "$arg" in
+            (-p|--print|-h|--help|-v|--version|--channels|--channels=*|--dangerously-load-development-channels)
+                'builtin' 'command' claude "$@"
+                return
+                ;;
+        esac
+    done
+
+    'builtin' 'command' claude --channels plugin:jim@jim-local "$@"
+}
