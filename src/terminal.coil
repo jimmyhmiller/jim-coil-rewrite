@@ -1442,8 +1442,8 @@
         (let [bgra (load (index row x))]
           (store! (index into x)
                   (| (& bgra (: 4278255360 u32))
-                     (| (& (>> bgra (: 16 u32)) (: 255 u32))
-                        (<< (& bgra (: 255 u32)) (: 16 u32))))))))))
+                     (& (>> bgra (: 16 u32)) (: 255 u32))
+                     (<< (& bgra (: 255 u32)) (: 16 u32)))))))))
 
 ;;; PNG bytes of the frame T is showing, or nil if it has none.
 (defn shown-png [(t (ptr Terminal))] (-> (ptr i8))
@@ -2085,9 +2085,13 @@
             (do)))
       t)))
 
+;;; Draw T at BOUNDS with SCALE pixels per point, at least 1: Ghostty takes no less.
+;;; The layer must agree on the scale. Ghostty sets the layer's only when it makes it,
+;;; and sizes its frames by the layer's.
 (defn resize! [(t (ptr Terminal)) (bounds Rect) (scale f64)] (-> void)
   (when (!= (p/cast i64 (.surface t)) 0)
     (frame! (.view t) bounds)
+    (msg i64 (layer (.view t)) (sel c"setContentsScale:") [f64] scale)
     (g/ghostty_surface_set_content_scale (.surface t) scale scale)
     (g/ghostty_surface_set_size (.surface t)
                                 (p/cast u32 (* (.w bounds) scale))

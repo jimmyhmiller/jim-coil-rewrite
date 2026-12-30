@@ -1,0 +1,37 @@
+(module jim.terminal-zoom-test)
+(import "jim.terminal" :as terminal)
+(import "jim.terminal-typing-test" :as typing)
+(import "jim.native" :use *)
+
+;;; A real Ghostty surface's frame and its layer agree on the scale after a zoom, so
+;;; the frame covers its pane instead of a corner of it.
+
+(defn frame-size [(view (ptr i8))] (-> Size)
+  (let [frame (msg (ptr i8) (layer view) (sel c"contents") [])]
+    (if (terminal/nil? frame)
+        (Size :w 0.0 :h 0.0)
+        (Size
+          :w (cast f64 (msg i64 frame (sel c"width") []))
+          :h (cast f64 (msg i64 frame (sel c"height") []))))))
+
+;;; Whether VIEW shows a frame W by H pixels within twenty seconds.
+(defn shows? [(view (ptr i8)) (w f64) (h f64)] (-> bool)
+  (let [(mut tries) 0
+        (mut found) false]
+    (loop (let [size (frame-size view)]
+            (cond
+              (and (= (.w size) w) (= (.h size) h))
+              (do (set! found true) (break))
+              (>= tries 2000) (break)
+              :else (do (typing/pump! 0.01) (set! tries (+ tries 1))))))
+    found))
+
+(deftest a-frame-is-drawn-at-the-scale-its-layer-shows
+  (let [r (typing/rig)
+        view (.view r)
+        bounds (rect 0.0 0.0 400.0 200.0)]
+    (for [i (range 0 3)]
+      (let [scale (get (: [2.0 3.0 1.0] (array f64 3)) i)]
+        (terminal/resize! (terminal/terminal view) bounds scale)
+        (assert (= (msg f64 (layer view) (sel c"contentsScale") []) scale))
+        (assert (shows? view (* 400.0 scale) (* 200.0 scale)))))))

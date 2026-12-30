@@ -51,6 +51,13 @@
                     :y (- (.y world) (/ (.y anchor) zoom))
                     :zoom zoom))))
 
+;;; The pixels per canvas unit a terminal draws at. Its cells are whole pixels, so
+;;; drawing at another scale changes how many fit and resizes the program in it.
+;;; Zoomed out, it keeps drawing as at zoom 1 and the compositor shrinks the frame;
+;;; zoomed in, it draws larger to stay sharp.
+(defn terminal-scale [(backing f64) (zoom f64)] (-> f64)
+  (if (> zoom 1.0) (* backing zoom) backing))
+
 (defn edges [(c Camera) (width f64) (height f64) (distance f64)] (-> Edges)
   (Edges
     :left (clamp (/ (.x c) distance) 0.0 1.0)

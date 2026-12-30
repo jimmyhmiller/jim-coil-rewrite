@@ -11,7 +11,9 @@ uses top-left coordinates, with a wall at the top and left; it has no right or
 bottom wall. Native pane frames are projected from world coordinates. Pane bounds
 remain in world units, preserving native mouse/IME coordinate conversion through
 zoom. Moving a pane or camera changes its position without resizing its terminal.
-Zoom updates content scale; pane resize updates PTY dimensions. Offscreen panes
+Zooming out shrinks a terminal's finished frame, so its text scales with its pane and
+its PTY keeps its dimensions. Zooming in raises the content scale to keep text sharp,
+which can change the dimensions by a few cells. Pane resize updates PTY dimensions. Offscreen panes
 retain their sessions and suspend Ghostty drawing.
 
 Each dynamic project has its own camera, pane collection, z-order, focus, and
