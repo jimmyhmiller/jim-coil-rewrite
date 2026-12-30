@@ -30,33 +30,32 @@
 
 ;;; Read TEXT into OUT, which gets the host. False when it names none.
 (defn parse! [(text String) (out (ptr (ArrayList u8)))] (-> bool)
-  (match (sexp/from-sexp [Remote] (alloc/malloc-allocator) text)
-    (Err [_] false)
-    (Ok [r]
-        (let [host (.host r)]
-          (and (usable? host)
-               (do
-                 (clear! (mut out))
-                 (extend! (mut out) (data host) (len host))
-                 true))))))
+  (try
+    (let [r (try-or! (sexp/from-sexp [Remote] (alloc/malloc-allocator) text)
+                     false)]
+      (let [host (.host r)]
+        (and (usable? host)
+             (do
+               (clear! (mut out))
+               (extend! (mut out) (data host) (len host))
+               true))))))
 
 ;;; The host the file at LOCAL names or, when there is no such file, the one at SHARED,
 ;;; into OUT. False when the file that counts is missing or names none.
 (defn load-from! [(local String)
                   (shared String)
                   (out (ptr (ArrayList u8)))] (-> bool)
-  (match (fs/read-file (alloc/malloc-allocator) local)
-    (Ok [text]
-        (let [ok (parse! (cast String text) out)]
-          (alloc/free [u8] (alloc/malloc-allocator) text)
-          ok))
-    (Err [_]
-         (match (fs/read-file (alloc/malloc-allocator) shared)
-           (Err [_] false)
-           (Ok [text]
-               (let [ok (parse! (cast String text) out)]
-                 (alloc/free [u8] (alloc/malloc-allocator) text)
-                 ok))))))
+  (try
+    (let [text (try-or! (fs/read-file (alloc/malloc-allocator) local)
+                        (match (fs/read-file (alloc/malloc-allocator) shared)
+                          (Err [_] false)
+                          (Ok [text]
+                              (let [ok (parse! (cast String text) out)]
+                                (alloc/free [u8] (alloc/malloc-allocator) text)
+                                ok))))]
+      (let [ok (parse! (cast String text) out)]
+        (alloc/free [u8] (alloc/malloc-allocator) text)
+        ok))))
 
 ;;; The configured host into OUT. False when none is named.
 (defn load! [(out (ptr (ArrayList u8)))] (-> bool)
